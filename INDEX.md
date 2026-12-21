@@ -426,6 +426,8 @@
 - **Classes**:
   - `class CppiGovernorConfig(BaseModel)`: Adaptive linear CPPI sizing governor configuration (strict extra='forbid').
     - `get(key: str, default: object) -> object`
+  - `class SelectiveVixShieldConfig(BaseModel)`: Selective VIX/VIX3M term-structure backwardation shield configuration.
+    - `get(key: str, default: object) -> object`
 
 #### `_schemas_orchestration.py` - *Pydantic configuration schema for the Autonomous Executive Orchestrator.*
 - **Path**: [`src/monika/core/config/_schemas_orchestration.py`](src/monika/core/config/_schemas_orchestration.py)
@@ -1476,6 +1478,7 @@
   - `get_rolling_brier_tracker() -> RollingBrierTracker`: Return process-wide RollingBrierTracker singleton.
   - `fuse_binary_probabilities(p_primary: float | None, p_secondary: float | None) -> BinaryEnsembleVerdict`: Fuse primary and secondary binary probabilities with smoothing and JSD disagreement escalation.
   - `async run_decision_ensemble() -> BinaryEnsembleVerdict`: Execute Decision fusion (Selective-Uncertainty or Always-On) with vision guard & Brier weighting.
+  - `resolve_calibration_target(question_key: str, y_win: int) -> int | None`: Map trade outcome y_win to a valid calibration target, skipping factual event detectors.
 
 #### `decision_primitives.py` - *Decision Model Primitives & Question Builders for Quantitative Trading Agent.*
 - **Path**: [`src/monika/core/primitives/decision_primitives.py`](src/monika/core/primitives/decision_primitives.py)
@@ -4641,6 +4644,9 @@
 #### `__init__.py` - *Monika Domain Ports & Interfaces.*
 - **Path**: [`src/monika/domain/ports/__init__.py`](src/monika/domain/ports/__init__.py)
 
+#### `_factor_families.py` - *Built-in strategy-to-factor-family registry constants shared by domain ports.*
+- **Path**: [`src/monika/domain/ports/_factor_families.py`](src/monika/domain/ports/_factor_families.py)
+
 #### `agent_chat_runtime_port.py` - *Typed Domain Runtime Port for Conversational Chat Agent (PR R3.5 Slice D3).*
 - **Path**: [`src/monika/domain/ports/agent_chat_runtime_port.py`](src/monika/domain/ports/agent_chat_runtime_port.py)
 - **Classes**:
@@ -5784,7 +5790,7 @@
 #### `risk_ports.py` - *Domain Risk, Market & Pattern-Similarity Ports & Plug-in Registry.*
 - **Path**: [`src/monika/domain/ports/risk_ports.py`](src/monika/domain/ports/risk_ports.py)
 - **Classes**:
-  - `class RiskDataProviderProtocol(Protocol)`: Pure domain protocol for retrieving historical data, open positions,
+  - `class RiskDataProviderProtocol(VixTermStructurePort, Protocol)`: Pure domain protocol for retrieving historical data, open positions,
     - `async get_open_positions(is_paper: bool, session: Any | None) -> list[dict[str, Any]]` - *Return list of active open positions as standardized dictionary records.*
     - `async get_account_equity_and_balance(is_paper: bool, session: Any | None) -> tuple[float, float]` - *Return (equity, balance) in account base currency (USD).*
     - `async get_daily_trades_count(symbol: str | None, is_paper: bool, session: Any | None, ...) -> int` - *Return number of executed trades for today.*
@@ -6696,6 +6702,12 @@
     - `market_data() -> MarketDataRepositoryPort` - *Market data, OHLCV bars, and rate indicators repository.*
     - `user_preferences() -> UserPreferenceRepositoryPort` - *User persistent preferences and chart workspaces repository.*
 
+#### `vix_term_structure_port.py` - *Domain port protocol for VIX / VIX3M term-structure lookups.*
+- **Path**: [`src/monika/domain/ports/vix_term_structure_port.py`](src/monika/domain/ports/vix_term_structure_port.py)
+- **Classes**:
+  - `class VixTermStructurePort(Protocol)`: Typed port returning ``(vix, vix3m, nyse_trading_days_age)`` with fail-closed None sentinels.
+    - `async get_recent_vix_term_structure(session: object, as_of: datetime | None) -> tuple[float | None, float | None, int | None]`
+
 ### Folder: `src/monika/domain/risk` <a id="folder-srcmonikadomainrisk"></a>
 
 #### `__init__.py` - *Monika Risk Domain Core.*
@@ -6733,7 +6745,7 @@
 - **Path**: [`src/monika/domain/risk/_cppi_sizing_hook.py`](src/monika/domain/risk/_cppi_sizing_hook.py)
 - **Top-Level Functions**:
   - `async apply_readonly_cppi_sizing() -> tuple[float, float | None, dict[str, Any] | None]`: Apply read-only linear Decimal CPPI multiplier outside `min_risk_multiplier_floor`.
-  - `async resolve_session_risk_and_cppi() -> tuple[float, float | None, bool, float, dict[str, Any] | None]`: Run session/TimesFM multipliers followed once by read-only CPPI outside global floor.
+  - `async resolve_session_risk_and_cppi() -> tuple[float, float | None, bool, float, dict[str, Any] | None]`: Run session/TimesFM/SelectiveVixShield multipliers followed once by read-only CPPI outside global floor.
   - `build_sizing_result() -> Any`
 
 #### `_mandate_manager.py` - *Bounded Mandate Validation, Issuance, Revocation, and Persistence Helpers for ApprovalHub.*
@@ -6899,7 +6911,7 @@
 - **Top-Level Functions**:
   - `async compute_portfolio_correlation_matrix(session: Any, symbols: list[str], as_of: datetime | None) -> dict[str, dict[str, float]]`: Menghitung matriks korelasi penuh N x N antar instrumen portofolio aktif.
   - `resolve_group_position_limits(settings: dict[str, Any] | None) -> dict[str, int]`: Return profile-aware per-sector concurrent position caps from config/defaults.
-  - `check_single_proposal_concentration(symbol: str, direction: str, open_positions: list[Any], ...) -> tuple[bool, str]`: Enforce systemic net-USD and sector/group position limits for one candidate trade.
+  - `check_single_proposal_concentration(symbol: str, direction: str, open_positions: list[Any], ...) -> tuple[bool, str]`: Enforce portfolio-wide net-USD/net-JPY caps and leg-scoped sector/group position limits.
   - `async fetch_open_exposure_positions(session: Any | None, is_paper: bool | None, exclude_order_id: Any | None) -> list[Any]`: Fetch open portfolio exposures (Position / PaperTradeRecord / active Orders) via RiskRepositoryPort.
   - `async filter_correlated_proposals(session: Any | None, actionable_trades: list, threshold: float, ...) -> tuple[list, list]`: Menyaring proposal trade yang berkorelasi tinggi atau menumpuk risiko sistemik USD agregat,
 
@@ -7033,6 +7045,13 @@
   - `async build_current_scorecard(gate: Any, session: Any, symbol: str, ...) -> dict[str, Any]`: Generate deterministic Risk Gate scorecard evaluation for live inspection.
   - `async fetch_current_risk_state(session: Any | None, settings: dict | None) -> dict`: Return portfolio risk & drawdown status snapshot via RiskRepositoryPort.
 
+#### `selective_vix_shield.py` - *Pure domain evaluation of the selective VIX/VIX3M term-structure risk shield.*
+- **Path**: [`src/monika/domain/risk/selective_vix_shield.py`](src/monika/domain/risk/selective_vix_shield.py)
+- **Top-Level Functions**:
+  - `extract_selective_vix_shield_config(risk_cfg: Mapping[str, Any] | None) -> dict[str, Any] | None`: Normalize ``trading.risk.selective_vix_shield`` from dict or Pydantic model into a plain dict.
+  - `is_strategy_vix_shielded(strategy_id: str | None, cfg: Mapping[str, Any] | None) -> bool`: Return True only when shield is enabled and ``strategy_id`` belongs to the active shielded set.
+  - `evaluate_selective_vix_shield() -> tuple[float, str]`: Return ``(multiplier, reason)`` for selective VIX/VIX3M backwardation protection.
+
 #### `spread_limits.py` - *Canonical per-symbol max-spread limits and fail-closed settings resolution.*
 - **Path**: [`src/monika/domain/risk/spread_limits.py`](src/monika/domain/risk/spread_limits.py)
 - **Top-Level Functions**:
@@ -7075,6 +7094,7 @@
   - `classify_engine_leg(source_strategy_id: str | None, decision_source: str | None, symbol: str | None) -> str`: Classify a candidate or open position into its isolated hybrid engine leg.
   - `scope_entries_to_engine_leg(entries: list[Any]) -> list[Any]`: Filter exposure entries to the candidate's engine leg while keeping untagged manual positions fail-closed.
   - `check_per_leg_position_cap(entries: list[Any]) -> tuple[bool, str]`: Enforce per-leg concurrency ceilings (6 US Eq / 3 Index IBS / 8 AI Council) inside global cap.
+  - `resolve_currency_concentration_limits(risk_cfg: dict[str, Any] | None, corr_limit_val: float) -> tuple[int, int | None]`: Resolve systemic net-USD and optional net-JPY directional concentration limits from risk config.
   - `check_index_overlap_policy(entries: list[Any]) -> tuple[bool, str]`: Enforce ``quant_priority_exclusive`` on US100/US500/US30 so Quant IBS never starves.
   - `validate_council_spread_to_tp() -> tuple[bool, str]`: Enforce ``spread_cost / tp_dist <= max_spread_to_tp_ratio`` (fail-closed) when applicable.
   - `extract_analysis_strategy_slots(analysis: Any | None) -> tuple[str | None, str | None]`: Extract (source_strategy_id, decision_source) from an analysis object or dict.
@@ -7096,7 +7116,8 @@
 - **Path**: [`src/monika/domain/risk/evaluators/_xau_exclusivity.py`](src/monika/domain/risk/evaluators/_xau_exclusivity.py)
 - **Top-Level Functions**:
   - `check_xau_metals_exclusivity(entries: Iterable[Any]) -> tuple[bool, str]`: Reject concurrent XAUUSD entries across metals_donchian_trend and london_gold_breakout.
-  - `check_overlap_and_xau_exclusivity(entries: list[Any]) -> tuple[bool, str]`: Run index overlap policy followed by exclusive XAUUSD metals sleeve guard.
+  - `check_us_equity_opposite_exclusivity(entries: Iterable[Any]) -> tuple[bool, str]`: Reject simultaneous long and short US equity sleeves on the same symbol even when allow_hedging=True.
+  - `check_overlap_and_xau_exclusivity(entries: list[Any]) -> tuple[bool, str]`: Run index overlap policy, XAUUSD exclusivity, and US equity opposite-direction exclusivity.
 
 #### `base.py` - *Base typing and shared dependency resolution helpers for modular RiskGate evaluators.*
 - **Path**: [`src/monika/domain/risk/evaluators/base.py`](src/monika/domain/risk/evaluators/base.py)
@@ -9047,7 +9068,7 @@
 #### `_track1_decision_cascade.py` - *Track 1 System-1 Decision Ensemble Cascade (D2 primary + Jev 1.13 secondary + calibrator).*
 - **Path**: [`src/monika/application/analysis/council/_track1_decision_cascade.py`](src/monika/application/analysis/council/_track1_decision_cascade.py)
 - **Top-Level Functions**:
-  - `build_track1_decision_questions(symbol: str, strategy_id: str) -> dict[str, Any]`: Build Track 1 mean-reversion corporate/macro poison & escalation Noul/Score questions.
+  - `build_track1_decision_questions(symbol: str, strategy_id: str, direction: str) -> dict[str, Any]`: Build Track 1 mean-reversion corporate/macro poison & escalation Noul/Score questions.
   - `format_bounded_symbol_news(items: Optional[Sequence[Mapping[str, Any]]]) -> list[str]`: Compress up to `max_items` recent per-symbol headlines within a strict `max_chars` budget.
   - `async run_track1_decision_cascade() -> Optional[dict[str, Any]]`: Run Track 1 System-1 Decision Ensemble (D2 primary + Jev 1.13 secondary) with OOS calibration.
 
@@ -10307,6 +10328,14 @@
     - `__init__(settings: Optional[Dict[str, Any]]) -> None`
     - `async evaluate(session: Any, symbol: str, settings: Optional[Dict[str, Any]], ...) -> EdgeSignal`
 
+#### `crypto_asymmetric_trend.py` - *E3 Crypto Asymmetric D1 Multi-EMA Trend Strategy (long-only BTCUSD/ETHUSD/SOLUSD).*
+- **Path**: [`src/monika/application/analysis/strategies/crypto_asymmetric_trend.py`](src/monika/application/analysis/strategies/crypto_asymmetric_trend.py)
+- **Classes**:
+  - `class CryptoAsymmetricTrendStrategy(EdgeStrategy)`: Long-only D1 multi-horizon EMA trend forecast across BTCUSD/ETHUSD/SOLUSD with pip-converted friction guard.
+    - `__init__(settings: Optional[dict[str, Any]]) -> None`
+    - `is_enabled(symbol: str) -> bool`
+    - `async evaluate(session: Any, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
+
 #### `crypto_donchian_h4.py`
 - **Path**: [`src/monika/application/analysis/strategies/crypto_donchian_h4.py`](src/monika/application/analysis/strategies/crypto_donchian_h4.py)
 - **Classes**:
@@ -10359,6 +10388,14 @@
 - **Top-Level Functions**:
   - `get_strategy_decay_monitor() -> StrategyDecayMonitor`
 
+#### `equity_gap_fade_bear_short.py` - *E8 Bearish Equity Opening Gap-Fade Short Strategy (US Equities 303, 09:30-09:38 ET, mandatory Track 1).*
+- **Path**: [`src/monika/application/analysis/strategies/equity_gap_fade_bear_short.py`](src/monika/application/analysis/strategies/equity_gap_fade_bear_short.py)
+- **Classes**:
+  - `class EquityGapFadeBearShortStrategy(EdgeStrategy)`: Causal bearish-regime intraday gap-up fade short across 303 US Equity CFDs (mandatory Track 1 audit).
+    - `__init__(settings: Optional[dict[str, Any]]) -> None`
+    - `is_enabled(symbol: str) -> bool`
+    - `async evaluate(session: Any, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
+
 #### `equity_intraday_gap_fade.py`
 - **Path**: [`src/monika/application/analysis/strategies/equity_intraday_gap_fade.py`](src/monika/application/analysis/strategies/equity_intraday_gap_fade.py)
 - **Classes**:
@@ -10384,6 +10421,14 @@
     - `validate_strategy_for_trade(strategy_id: str, regime: str, symbol: Optional[str]) -> Tuple[bool, str]` - *Validates strategy trade eligibility against decay status, symbol edge, and regime performance.*
 - **Top-Level Functions**:
   - `compute_sizing_corrected_breakeven_bps(gross_return: float, total_trades: int, avg_position_size: float, ...) -> float`: Computes sizing-corrected breakeven fee in basis points:
+
+#### `fx_yield_carry_jpy.py` - *E5 FX Yield-Carry JPY D1 Trend Strategy across 7 JPY pairs using causal US10Y yields.*
+- **Path**: [`src/monika/application/analysis/strategies/fx_yield_carry_jpy.py`](src/monika/application/analysis/strategies/fx_yield_carry_jpy.py)
+- **Classes**:
+  - `class FxYieldCarryJpyStrategy(EdgeStrategy)`: Causal D1 US10Y yield-slope + vol-adjusted momentum trend across 7 JPY crosses.
+    - `__init__(settings: Optional[dict[str, Any]]) -> None`
+    - `is_enabled(symbol: str) -> bool`
+    - `async evaluate(session: Any, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
 
 #### `gap_fade.py`
 - **Path**: [`src/monika/application/analysis/strategies/gap_fade.py`](src/monika/application/analysis/strategies/gap_fade.py)
@@ -12690,6 +12735,11 @@
 - **Top-Level Functions**:
   - `generate_institutional_smc_chart(ohlcv_rows: list[dict] | pd.DataFrame | None, symbol: str, timeframe: str) -> tuple[AnnotatedChartBuffer, Optional[str]]`: Render TradingView-dark OHLCV+SMC chart and return `(AnnotatedChartBuffer, saved_path)`.
 
+#### `_paper_d1_atr_exit.py` - *Paper-trade exit evaluator for UTC closed-D1 Chandelier ATR14 trailing mode (E5 / E3).*
+- **Path**: [`src/monika/application/analytics/_paper_d1_atr_exit.py`](src/monika/application/analytics/_paper_d1_atr_exit.py)
+- **Top-Level Functions**:
+  - `async apply_d1_atr_trail_paper_exit() -> tuple[dict | None, bool]`: Replay closed D1 bars applying monotonic Chandelier ATR14 trailing and hold expiry.
+
 #### `_paper_equity_exits.py` - *Custom equity exit evaluators (`equity_intraday_eod`, `equity_sma5_d1`, profit-lock) for PaperFillEvaluator.*
 - **Path**: [`src/monika/application/analytics/_paper_equity_exits.py`](src/monika/application/analytics/_paper_equity_exits.py)
 - **Top-Level Functions**:
@@ -12896,6 +12946,8 @@
 - **Top-Level Functions**:
   - `resolve_backtest_exit_config() -> tuple[Optional[str], str, int]`: Resolve effective (exit_mode, timeframe, hold_hours) for OutcomeEvaluator.evaluate_trade.
   - `evaluate_london_gold_bars(evaluator: Any) -> Optional[dict[str, Any]]`: Replay M15/H1 bars with strict SL-before-TP-before-timeout & Friday 20:30 UTC cutoff.
+  - `evaluate_d1_atr_trail_bars(evaluator: Any) -> Optional[dict[str, Any]]`: Replay closed D1 bars with pessimistic SL-first, Chandelier ATR14 trail, and hold expiry.
+  - `step_equity_sma5_d1_bar() -> tuple[float, int, Optional[str]]`: Advance one closed D1 bar for equity_sma5_d1 exit, returning (new_sl, days_held, exit_reason).
 
 #### `alpha_validation.py` - *Alpha validation metrics for post-backtest and walk-forward validation.*
 - **Path**: [`src/monika/application/backtest/alpha_validation.py`](src/monika/application/backtest/alpha_validation.py)
@@ -13400,6 +13452,8 @@
   - `compute_calibration_metrics(probs: Sequence[float], outcomes: Sequence[int], n_bins: int) -> dict[str, float]`: Compute Brier score, Expected Calibration Error (ECE), and Brier Skill Score.
   - `get_decision_calibrator() -> DecisionModelCalibrator`: Return process-wide DecisionModelCalibrator singleton.
   - `reset_decision_calibrator() -> None`: Reset process-wide DecisionModelCalibrator singleton (primarily for tests).
+  - `record_closed_trade_decision_outcomes(cal: DecisionModelCalibrator, brier_tr: RollingBrierTracker, trade_record: Mapping[str, Any]) -> bool`: Record uncalibrated (or legacy) decision probabilities for non-factual questions.
+  - `async record_live_closed_position_learning(session: object, related_analysis: Any, db_pos: Any) -> None`: Update StrategyDecayMonitor and live decision calibration/Brier on reconciled closes.
 
 #### `prescreen_calibrator.py`
 - **Path**: [`src/monika/application/calibration/prescreen_calibrator.py`](src/monika/application/calibration/prescreen_calibrator.py)
@@ -14698,6 +14752,7 @@
   - `async on_tick(guardian: Any, event: Any) -> None`: EventBus subscriber handler for TickPriceEvent.
   - `async evaluate_position_threat_with_decision_model(guardian: Any, position: Any, current_price: Optional[float]) -> dict`: Sub-100ms real-time position threat assessment via Decision Model.
   - `async evaluate_positions_threat_batch(guardian: Any, pos_price_pairs: list[tuple[Any, Optional[float]]]) -> list[dict]`: Evaluate all open positions in a single batched Decision Model forward pass.
+  - `async evaluate_and_handle_threats(guardian: Any, eligible_pairs: list[tuple[Any, Any]], actions_taken: list[Any]) -> None`: Evaluate Decision Model adverse threat signals (including should_tighten_stop) and apply policy.
   - `async handle_threat_policy(guardian: Any, position: Any, current_price: float, ...) -> None`: Apply defensive SL tightening per scheduler.position_guardian_threat_policy.
 
 #### `_news_responder.py` - *Breaking-news reanalysis, Decision Model shock evaluation, and SL-tightening responder helpers.*
@@ -14773,6 +14828,7 @@
   - `async eval_equity_sma5_d1(manager: Any, session: Any, store: Any, ...) -> tuple[bool, Optional[float], str, Optional[dict[str, Any]]]`: Evaluate equity D1 SMA5 mean-reversion exit, max holding days, and profit-lock stop.
   - `async eval_r_trailing_mode(_tsm: Any, manager: Any, session: Any, ...) -> tuple[bool, Optional[float], str, Optional[dict[str, Any]]]`: Evaluate R-multiple ratchet trailing stops and metals_m15_be65 time/weekend cutoffs.
   - `async eval_metals_h4_ema20_trail(manager: Any, session: Any, store: Any, ...) -> tuple[bool, Optional[float], str, Optional[dict[str, Any]]]`: Evaluate H4 EMA20 runner trailing stop with ATR buffer for metals trends.
+  - `async eval_d1_atr_trail(manager: Any, session: Any, store: Any, ...) -> tuple[bool, Optional[float], str, Optional[dict[str, Any]]]`: Evaluate UTC closed-D1 Chandelier ATR14 trailing stop and trading/calendar hold expiry.
 
 #### `_trailing_stop_helpers.py` - *Helper functions decomposed from _trailing_stop_evaluators for trailing stops and custom exits.*
 - **Path**: [`src/monika/application/scheduler/_trailing_stop_helpers.py`](src/monika/application/scheduler/_trailing_stop_helpers.py)
@@ -14867,7 +14923,7 @@
 #### `cppi_nav_sync.py` - *Dedicated out-of-tx CPPI NAV watermark synchronization (cycle maintenance & post-fill hook).*
 - **Path**: [`src/monika/application/scheduler/cppi_nav_sync.py`](src/monika/application/scheduler/cppi_nav_sync.py)
 - **Top-Level Functions**:
-  - `async refresh_cppi_nav_state() -> dict[str, Any] | None`: Atomically advance and persist `cppi_nav_state_{paper|live}_v1` in its own write transaction.
+  - `async refresh_cppi_nav_state() -> dict[str, Any] | None`: Atomically advance and persist `cppi_nav_state_{paper|live}_v1` with out-of-tx MT5 RPC.
 
 #### `cron_nlp_parser.py` - *Natural Language Schedule Parser.*
 - **Path**: [`src/monika/application/scheduler/cron_nlp_parser.py`](src/monika/application/scheduler/cron_nlp_parser.py)
@@ -18901,6 +18957,11 @@
 #### `_tool_submission_queries.py` - *Read-only SQLAlchemy macro, brief, portfolio, trigger, and health queries for*
 - **Path**: [`src/monika/infrastructure/database/repositories/_tool_submission_queries.py`](src/monika/infrastructure/database/repositories/_tool_submission_queries.py)
 
+#### `_vix_term_structure_query.py` - *Dual-series fail-closed VIX / VIX3M term-structure query helper for SqlAlchemyRiskRepository.*
+- **Path**: [`src/monika/infrastructure/database/repositories/_vix_term_structure_query.py`](src/monika/infrastructure/database/repositories/_vix_term_structure_query.py)
+- **Top-Level Functions**:
+  - `async query_vix_term_structure(session: AsyncSession) -> tuple[float | None, float | None, int | None]`: Return ``(vix, vix3m, nyse_trading_days_age)`` failing closed on missing/skewed/non-finite series.
+
 #### `activity_log_repository.py` - *Activity Log Repository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/activity_log_repository.py`](src/monika/infrastructure/database/repositories/activity_log_repository.py)
 - **Classes**:
@@ -20812,9 +20873,9 @@
 - **Top-Level Functions**:
   - `timeframe_step_timedelta(timeframe: str) -> timedelta`: Return canonical bar duration for a TimesFM timeframe label.
   - `pinball_loss_bps(actual_ret: float, q_ret: Sequence[float] | np.ndarray) -> float`: Compute discrete multi-quantile Pinball Loss in basis points.
-  - `build_sota_pool_with_meta() -> tuple[dict[str, list[float]], dict[str, Any]]`: Combine LogRet + Yang-Zhang NeuralVol [t6] + CrossYZ and emit calibration metadata.
-  - `build_sota_pool_quantiles() -> dict[str, list[float]]`: Combine LogRet + Yang-Zhang NeuralVol [t6] + CrossYZ into calibrated quantile price paths.
-  - `update_split_tail_and_hedge_state(state: Mapping[str, Any] | None) -> dict[str, Any]`: Perform one strictly causal Split-Tail Asymmetric ACI + Online Hedge update step.
+  - `build_sota_pool_with_meta() -> tuple[dict[str, list[float]], dict[str, Any]]`: Combine LogRet + Jensen Yang-Zhang [t6] + CrossYZ + EWMA and emit calibration metadata.
+  - `build_sota_pool_quantiles() -> dict[str, list[float]]`: Combine LogRet + Jensen Yang-Zhang [t6] + CrossYZ + EWMA into calibrated quantile price paths.
+  - `update_split_tail_and_hedge_state(state: Mapping[str, Any] | None) -> dict[str, Any]`: Perform one strictly causal Split-Tail Asymmetric ACI + 4-expert Online Hedge update step.
   - `async load_calibration_state(session: AsyncSession, symbol: str, timeframe: str) -> dict[str, Any]`: Load per-(symbol, timeframe) calibration state JSON from SystemConfig.
   - `async save_calibration_state(session: AsyncSession, symbol: str, timeframe: str, ...) -> None`: Atomically upsert per-(symbol, timeframe) calibration state into SystemConfig.
   - `evaluate_and_update_calibration_state(state: Mapping[str, Any]) -> dict[str, Any]`: Update Split-Tail ACI, Hedge weights, and Rust residual white-noise diagnostics.

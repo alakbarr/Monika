@@ -17,9 +17,15 @@ const CORE_STRATEGIES = [
   { id: 'connors_rsi2_equity', title: 'S1: Connors RSI(2) D1 Equities', scope: '303 US CFDs · +2 ATR lock & 15:55 ET SMA5' },
   { id: 'index_ibs_pullback', title: 'S2: Index IBS Pullback D1', scope: 'US100 / US500 / US30 · VIX(D-1)<=33' },
   { id: 'metals_donchian_trend', title: 'S3: Metals Donchian(20) H4 Trend', scope: '5 Metals · 260-bar D1 52w>=0.96 + Soft DXY' },
+  { id: 'london_gold_breakout', title: 'S6: London Gold Breakout', scope: 'XAUUSD exclusive · 06-09 UTC, 14h & Fri 20:30' },
   { id: 'crypto_donchian_h4', title: 'S4: Crypto Donchian(20) H4 Trend', scope: 'BTC / ETH / SOL · US500>SMA200 + VIX<28' },
   { id: 'equity_intraday_gap_fade', title: 'S5: Intraday Equity Gap Fade', scope: '303 US CFDs · 09:30-15:55 ET (0 Swap, S1>S5)' },
+  { id: 'equity_gap_fade_bear_short', title: 'E8: Bear Gap-Fade Short', scope: '303 US CFDs · 09:30-09:38 ET, Track 1 veto' },
+  { id: 'fx_yield_carry_jpy', title: 'E5: FX Yield-Carry JPY Trend', scope: '7 JPY pairs · D1 US10Y slope + ATR trail' },
+  { id: 'crypto_asymmetric_trend', title: 'E3: Crypto Asymmetric D1 Trend', scope: 'BTC / ETH / SOL · Long-only EMA + 45d trail' },
 ];
+
+const PROFILE_RESET_RISK_KEYS = ['cppi_governor', 'selective_vix_shield', 'max_usd_exposure', 'max_jpy_exposure'] as const;
 
 function compactMetric(raw: string | number | null | undefined, fallback = '—'): string {
   if (raw === null || raw === undefined || raw === '') return fallback;
@@ -93,7 +99,14 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
       trading.asset_universe = [...(prof.asset_universe || [])];
       trading.symbols = [...(prof.asset_universe || [])];
       const existingRisk = trading.risk && typeof trading.risk === 'object' ? (trading.risk as Record<string, unknown>) : {};
-      trading.risk = { ...existingRisk, ...(prof.risk || {}) };
+      const incomingRisk = prof.risk && typeof prof.risk === 'object' ? (prof.risk as Record<string, unknown>) : {};
+      const nextRisk: Record<string, unknown> = { ...existingRisk, ...incomingRisk };
+      for (const resetKey of PROFILE_RESET_RISK_KEYS) {
+        if (!(resetKey in incomingRisk)) {
+          delete nextRisk[resetKey];
+        }
+      }
+      trading.risk = nextRisk;
       const prevEdge =
         trading.edge_strategy && typeof trading.edge_strategy === 'object'
           ? (trading.edge_strategy as Record<string, unknown>)

@@ -17,7 +17,7 @@ from monika.core.config.catalog_materializer import materialize_models_catalog
 
 logger = logging.getLogger("TradingAgent.Config.Migrations")
 
-CURRENT_CONFIG_VERSION = 7
+CURRENT_CONFIG_VERSION = 8
 SUPPORT_FLOOR_VERSION = 1
 
 _LEGACY_RETIRED_BUILTINS: frozenset[str] = frozenset(
@@ -558,12 +558,35 @@ def _apply_v6_to_v7(cfg: dict[str, Any]) -> dict[str, Any]:
     return settings
 
 
+def _normalize_v8_helium_ids(node: Any) -> Any:
+    if isinstance(node, str):
+        low = node.strip().lower()
+        if low.startswith("gemini-4-helium"):
+            return "gemini-helium" + node.strip()[len("gemini-4-helium") :]
+        return node
+    if isinstance(node, list):
+        return [_normalize_v8_helium_ids(x) for x in node]
+    if isinstance(node, dict):
+        return {k: _normalize_v8_helium_ids(v) for k, v in node.items()}
+    return node
+
+
+def _apply_v7_to_v8(cfg: dict[str, Any]) -> dict[str, Any]:
+    out = copy.deepcopy(cfg)
+    llm_sec = out.get("llm")
+    if isinstance(llm_sec, dict):
+        out["llm"] = _normalize_v8_helium_ids(llm_sec)
+    out["_config_version"] = 8
+    return out
+
+
 MIGRATION_REGISTRY[2] = _apply_v1_to_v2
 MIGRATION_REGISTRY[3] = _apply_v2_to_v3
 MIGRATION_REGISTRY[4] = _apply_v3_to_v4
 MIGRATION_REGISTRY[5] = _apply_v4_to_v5
 MIGRATION_REGISTRY[6] = _apply_v5_to_v6
 MIGRATION_REGISTRY[7] = _apply_v6_to_v7
+MIGRATION_REGISTRY[8] = _apply_v7_to_v8
 
 
 def migrate_settings(raw_settings: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
@@ -640,6 +663,13 @@ def migrate_settings(raw_settings: dict[str, Any]) -> tuple[dict[str, Any], list
         settings.update(migrated_v7)
         applied.append("Upgraded config version to 7 (Multi-Asset Core CPPI + London Gold + Tri-AI calibration)")
         version = 7
+
+    if version < 8:
+        migrated_v8 = _apply_v7_to_v8(settings)
+        settings.clear()
+        settings.update(migrated_v8)
+        applied.append("Upgraded config version to 8 (Hyper-Fortress 9 + official Gemini Helium wire IDs)")
+        version = 8
 
     applied.extend(_cleanup_legacy_keys(settings))
     return settings, applied

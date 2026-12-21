@@ -103,7 +103,7 @@ def get_profile_with_custom(
     raise ValueError(f"Unknown strategy profile '{name}'. Valid profiles: {valid}")
 
 
-_BUILTIN_PROFILE_ORDER = ("penta_multi_asset",)
+_BUILTIN_PROFILE_ORDER = ("penta_multi_asset", "hyper_fortress_9")
 
 
 def list_profiles_with_custom(

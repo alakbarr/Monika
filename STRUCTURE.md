@@ -336,12 +336,15 @@ Monika/
 │       │   │   │   ├── btcusd_dynamic_donchian.py
 │       │   │   │   ├── connors_rsi2_equity.py
 │       │   │   │   ├── crude_london_breakout.py
+│       │   │   │   ├── crypto_asymmetric_trend.py
 │       │   │   │   ├── crypto_donchian_h4.py
 │       │   │   │   ├── cta_d1_trend.py
 │       │   │   │   ├── custom_adapter.py
 │       │   │   │   ├── decay_monitor.py
+│       │   │   │   ├── equity_gap_fade_bear_short.py
 │       │   │   │   ├── equity_intraday_gap_fade.py
 │       │   │   │   ├── evidence_store.py
+│       │   │   │   ├── fx_yield_carry_jpy.py
 │       │   │   │   ├── gap_fade.py
 │       │   │   │   ├── gbpusd_trend_breakout.py
 │       │   │   │   ├── hypothesis_registry.py
@@ -571,6 +574,7 @@ Monika/
 │       │   ├── analytics/
 │       │   │   ├── __init__.py
 │       │   │   ├── _institutional_chart_renderer.py
+│       │   │   ├── _paper_d1_atr_exit.py
 │       │   │   ├── _paper_equity_exits.py
 │       │   │   ├── _workspace_chart_renderer.py
 │       │   │   ├── adversarial_outcome_tracker.py
@@ -1701,6 +1705,7 @@ Monika/
 │       │   │   └── usd_strength_proxy.py
 │       │   ├── ports/
 │       │   │   ├── __init__.py
+│       │   │   ├── _factor_families.py
 │       │   │   ├── agent_chat_runtime_port.py
 │       │   │   ├── agent_chat_store_port.py
 │       │   │   ├── agent_runtime_ops_port.py
@@ -1772,7 +1777,8 @@ Monika/
 │       │   │   ├── tool_trade_intel_runtime_port.py
 │       │   │   ├── tool_trade_intel_store_port.py
 │       │   │   ├── ui_bridge_port.py
-│       │   │   └── unit_of_work.py
+│       │   │   ├── unit_of_work.py
+│       │   │   └── vix_term_structure_port.py
 │       │   ├── risk/
 │       │   │   ├── evaluators/
 │       │   │   │   ├── __init__.py
@@ -1820,6 +1826,7 @@ Monika/
 │       │   │   ├── risk_gate.py
 │       │   │   ├── risk_rule_plugin.py
 │       │   │   ├── risk_state_manager.py
+│       │   │   ├── selective_vix_shield.py
 │       │   │   ├── spread_limits.py
 │       │   │   ├── timesfm_math.py
 │       │   │   └── trade_proposal.py
@@ -2060,6 +2067,7 @@ Monika/
 │       │   │   │   ├── _tool_market_macro_mixin.py
 │       │   │   │   ├── _tool_submission_market_queries.py
 │       │   │   │   ├── _tool_submission_queries.py
+│       │   │   │   ├── _vix_term_structure_query.py
 │       │   │   │   ├── activity_log_repository.py
 │       │   │   │   ├── agent_chat_repository.py
 │       │   │   │   ├── agent_runtime_repository.py
@@ -3676,6 +3684,7 @@ Monika/
 │   │   │   ├── calibration/
 │   │   │   │   ├── test_calibration_full_coverage.py
 │   │   │   │   ├── test_cds_threshold_calibrator.py
+│   │   │   │   ├── test_commit2_raw_prob_calibration.py
 │   │   │   │   ├── test_confidence_calibrator.py
 │   │   │   │   ├── test_p5_calibration_and_ev_decay.py
 │   │   │   │   └── test_platt_isotonic_calibration.py
@@ -4073,6 +4082,7 @@ Monika/
 │   │   │       ├── test_bounded_mandate_and_runcard.py
 │   │   │       ├── test_calendar_freshness.py
 │   │   │       ├── test_commit3_cppi_heat_and_timesfm.py
+│   │   │       ├── test_commit7_hyper_fortress_9.py
 │   │   │       ├── test_core_invariants.py
 │   │   │       ├── test_daily_rollover_ny_close.py
 │   │   │       ├── test_domain_risk_full_coverage.py
@@ -4123,6 +4133,7 @@ Monika/
 │   │   │   │   ├── test_auth_full_coverage.py
 │   │   │   │   ├── test_codex_device_flow.py
 │   │   │   │   ├── test_codex_provider.py
+│   │   │   │   ├── test_gemini_helium_parity.py
 │   │   │   │   └── test_oauth_store.py
 │   │   │   ├── brokers/
 │   │   │   │   ├── ea_bridge/
@@ -4342,6 +4353,8 @@ Monika/
 │   │   │   │   └── test_mcp_servers_full_coverage.py
 │   │   │   ├── ml/
 │   │   │   │   ├── test_commit2_timesfm_hardening.py
+│   │   │   │   ├── test_commit4_timesfm_edge_and_dedup.py
+│   │   │   │   ├── test_commit5_timesfm_4expert_and_gates.py
 │   │   │   │   ├── test_ml_full_coverage.py
 │   │   │   │   ├── test_timesfm_resilience.py
 │   │   │   │   └── test_timesfm_v3_calibration_and_batch.py
@@ -4360,6 +4373,7 @@ Monika/
 │   │   │   │   ├── test_capabilities_and_structured.py
 │   │   │   │   ├── test_claude_agent_provider.py
 │   │   │   │   ├── test_commit5_gemini_vision_and_telemetry.py
+│   │   │   │   ├── test_commit6_decision_pacing_and_signals.py
 │   │   │   │   ├── test_config_resolver.py
 │   │   │   │   ├── test_cost_tracker_and_budget_decoupling.py
 │   │   │   │   ├── test_error_classifier.py
@@ -4666,6 +4680,7 @@ Monika/
 │   │   ├── hitl_lifecycle_mt5_read_and_pnl_integrity.md
 │   │   ├── hybrid_8asset_profile_b_and_parallel_acp.md
 │   │   ├── hybrid_profitability_architecture.md
+│   │   ├── hyper_fortress_9_architecture.md
 │   │   ├── intelligence_and_cognitive_graph_hardening.md
 │   │   ├── llm_reliability_and_timeout_hardening.md
 │   │   ├── macro_regime_archetype_council.md
@@ -4799,4 +4814,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4300
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4315

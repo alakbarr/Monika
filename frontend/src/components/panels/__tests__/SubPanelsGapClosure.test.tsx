@@ -234,7 +234,13 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
         strategy_profile: 'ai_only',
         decision_mode: 'ai_only',
         paper_trading: { enabled: false },
-        risk: { max_positions: 3 },
+        risk: {
+          max_positions: 3,
+          cppi_governor: { enabled: true },
+          selective_vix_shield: { enabled: true },
+          max_usd_exposure: 3,
+          max_jpy_exposure: 2,
+        },
         edge_strategy: { strategies: { legacy_strat: { enabled: true } } },
       },
     };
@@ -249,7 +255,7 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
         ai_engine: 'macro_regime_council',
         auto_execute_min_confluence: 14,
         asset_universe: ['US500', 'DE30', 'XAUUSD'],
-        risk: { max_positions: 17 },
+        risk: { max_positions: 17, cppi_governor: { enabled: true, dd_floor_pct: 14.0 } },
         strategies: { connors_rsi2_equity: { enabled: true }, index_ibs_pullback: { enabled: true } },
         expected_trades_per_year: '1,170',
         expected_win_rate_pct: 'not claimed (7Y unified OOS)',
@@ -304,14 +310,22 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
     expect((configState.trading as Record<string, unknown>).strategy_profile).toBe('classic_alt');
     expect((configState.trading as Record<string, unknown>).ai_engine).toBe('classic_confluence');
     expect((configState.trading as Record<string, unknown>).paper_trading).toEqual({ enabled: false });
+    const classicRisk = (configState.trading as Record<string, unknown>).risk as Record<string, unknown>;
+    expect('cppi_governor' in classicRisk).toBe(false);
+    expect('selective_vix_shield' in classicRisk).toBe(false);
+    expect('max_usd_exposure' in classicRisk).toBe(false);
+    expect('max_jpy_exposure' in classicRisk).toBe(false);
 
     // Empty previous config + optional fields omitted
     configState = {};
     fireEvent.click(screen.getByRole('button', { name: /Pure Quant/i }));
     expect((configState.trading as Record<string, unknown>).strategy_profile).toBe('pure_quant');
 
-    // Strategy checkbox & non-admin viewer guard
+    // Strategy checkbox & non-admin viewer guard (including new Hyper-Fortress 9 core strategies)
     fireEvent.click(screen.getByLabelText(/Connors RSI\(2\)/i));
+    fireEvent.click(screen.getByLabelText(/E8: Bear Gap-Fade Short/i));
+    fireEvent.click(screen.getByLabelText(/E5: FX Yield-Carry JPY Trend/i));
+    fireEvent.click(screen.getByLabelText(/E3: Crypto Asymmetric D1 Trend/i));
     expect(updateField).toHaveBeenCalled();
 
     rerenderStrat(

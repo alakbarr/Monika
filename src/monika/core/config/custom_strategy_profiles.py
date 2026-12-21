@@ -33,6 +33,10 @@ AIEngineLiteral = Literal["classic_confluence", "macro_regime_council"]
 BUILTIN_RESERVED_PROFILE_IDS: frozenset[str] = frozenset(
     {
         "penta_multi_asset",
+        "hyper_fortress_9",
+        "hyper_fortress",
+        "fortress9",
+        "cagr100",
         "default",
         "penta",
         "multi_asset",
