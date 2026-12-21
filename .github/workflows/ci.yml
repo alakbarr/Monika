@@ -119,7 +119,7 @@ jobs:
   python-test:
     name: Test Suite (Pytest Ubuntu + PostgreSQL 16)
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -235,8 +235,8 @@ jobs:
           if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
           if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2a; fi
 
-      - name: Run Pytest Shard 2b/6 (Application Analysis + Branch Coverage)
-        id: s2b
+      - name: Run Pytest Shard 2b1/8 (Application Analysis Core + Branch Coverage)
+        id: s2b1
         if: ${{ !cancelled() }}
         timeout-minutes: 5
         env:
@@ -250,9 +250,49 @@ jobs:
           PYTHONFAULTHANDLER: "1"
         run: |
           rm -f .coverage .coverage.*
-          timeout -k 10 240 python -m pytest tests/unit/application/analysis -n auto --dist worksteal -v --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          timeout -k 10 240 python -m pytest tests/unit/application/analysis/arbitration tests/unit/application/analysis/calculators tests/unit/application/analysis/council tests/unit/application/analysis/debate tests/unit/application/analysis/evaluation tests/unit/application/analysis/event_broadcaster tests/unit/application/analysis/grounding tests/unit/application/analysis/memory tests/unit/application/analysis/prefetch tests/unit/application/analysis/prompt tests/unit/application/analysis/recursive_harness tests/unit/application/analysis/scanner tests/unit/application/analysis/scenario_tree tests/unit/application/analysis/schemas tests/unit/application/analysis/stages tests/unit/application/analysis/strategies -n auto --dist worksteal -v --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
           if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
-          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2b; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2b1; fi
+
+      - name: Run Pytest Shard 2b2/8 (Application Analysis Subagents & Root + Branch Coverage)
+        id: s2b2
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        env:
+          PYTHONPATH: src
+          DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
+          TEST_DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
+          GEMINI_API_KEY: ci-offline-smoke-test-key
+          COVERAGE_PROCESS_START: pyproject.toml
+          COVERAGE_CORE: ctrace
+          MONIKA_DISABLE_RUST_BUILD: "1"
+          PYTHONFAULTHANDLER: "1"
+          PYTHONUNBUFFERED: "1"
+        run: |
+          rm -f .coverage .coverage.*
+          timeout -k 10 180 python -m pytest tests/unit/application/analysis/subagent tests/unit/application/analysis/subagent_blackboard tests/unit/application/analysis/subagent_spawner tests/unit/application/analysis/validators tests/unit/application/analysis/test_*.py -n 0 -vv --tb=short -o faulthandler_timeout=20 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2b2; fi
+
+      - name: Run Pytest Shard 2b3/8 (Application Analysis Tools + Branch Coverage)
+        id: s2b3
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        env:
+          PYTHONPATH: src
+          DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
+          TEST_DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
+          GEMINI_API_KEY: ci-offline-smoke-test-key
+          COVERAGE_PROCESS_START: pyproject.toml
+          COVERAGE_CORE: ctrace
+          MONIKA_DISABLE_RUST_BUILD: "1"
+          PYTHONFAULTHANDLER: "1"
+          PYTHONUNBUFFERED: "1"
+        run: |
+          rm -f .coverage .coverage.*
+          timeout -k 5 180 python -m pytest tests/unit/application/analysis/tools -n 0 -vv --tb=short -o faulthandler_timeout=15 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2b3; fi
 
       - name: Run Pytest Shard 2c/6 (Application Remaining + Branch Coverage)
         id: s2c
@@ -319,8 +359,8 @@ jobs:
             python -m coverage combine /tmp/cov_shards
             cp .coverage .coverage.ubuntu
           fi
-          if [ "${{ steps.s1.outcome }}" != "success" ] || [ "${{ steps.s2a.outcome }}" != "success" ] || [ "${{ steps.s2b.outcome }}" != "success" ] || [ "${{ steps.s2c.outcome }}" != "success" ] || [ "${{ steps.s3.outcome }}" != "success" ] || [ "${{ steps.s4.outcome }}" != "success" ]; then
-            echo "One or more pytest shards failed: s1=${{ steps.s1.outcome }} s2a=${{ steps.s2a.outcome }} s2b=${{ steps.s2b.outcome }} s2c=${{ steps.s2c.outcome }} s3=${{ steps.s3.outcome }} s4=${{ steps.s4.outcome }}"
+          if [ "${{ steps.s1.outcome }}" != "success" ] || [ "${{ steps.s2a.outcome }}" != "success" ] || [ "${{ steps.s2b1.outcome }}" != "success" ] || [ "${{ steps.s2b2.outcome }}" != "success" ] || [ "${{ steps.s2b3.outcome }}" != "success" ] || [ "${{ steps.s2c.outcome }}" != "success" ] || [ "${{ steps.s3.outcome }}" != "success" ] || [ "${{ steps.s4.outcome }}" != "success" ]; then
+            echo "One or more pytest shards failed: s1=${{ steps.s1.outcome }} s2a=${{ steps.s2a.outcome }} s2b1=${{ steps.s2b1.outcome }} s2b2=${{ steps.s2b2.outcome }} s2b3=${{ steps.s2b3.outcome }} s2c=${{ steps.s2c.outcome }} s3=${{ steps.s3.outcome }} s4=${{ steps.s4.outcome }}"
             exit 1
           fi
 
