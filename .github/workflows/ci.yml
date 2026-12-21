@@ -274,26 +274,6 @@ jobs:
           if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
           if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2b2; fi
 
-      - name: Run Pytest Shard 2b3/8 (Application Analysis Tools + Branch Coverage)
-        id: s2b3
-        if: ${{ !cancelled() }}
-        timeout-minutes: 4
-        env:
-          PYTHONPATH: src
-          DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
-          TEST_DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
-          GEMINI_API_KEY: ci-offline-smoke-test-key
-          COVERAGE_PROCESS_START: pyproject.toml
-          COVERAGE_CORE: ctrace
-          MONIKA_DISABLE_RUST_BUILD: "1"
-          PYTHONFAULTHANDLER: "1"
-          PYTHONUNBUFFERED: "1"
-        run: |
-          rm -f .coverage .coverage.*
-          timeout -k 5 180 python -m pytest tests/unit/application/analysis/tools -n 0 -vv --tb=short -o faulthandler_timeout=15 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
-          if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
-          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2b3; fi
-
       - name: Run Pytest Shard 2c/6 (Application Remaining + Branch Coverage)
         id: s2c
         if: ${{ !cancelled() }}
@@ -328,7 +308,7 @@ jobs:
           PYTHONFAULTHANDLER: "1"
         run: |
           rm -f .coverage .coverage.*
-          timeout -k 10 420 python -m pytest tests/unit/infrastructure -n auto --dist worksteal -v --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report=
+          timeout -k 10 420 python -m pytest tests/unit/infrastructure -n auto --dist worksteal -v --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
           if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
           if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s3; fi
 
@@ -347,9 +327,139 @@ jobs:
           PYTHONFAULTHANDLER: "1"
         run: |
           rm -f .coverage .coverage.*
-          timeout -k 10 420 python -m pytest tests/unit/interfaces tests/unit/installer tests/unit/perf tests/unit/scripts tests/architecture tests/integration tests/e2e tests/evals -n auto --dist worksteal -v --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report=
+          timeout -k 10 420 python -m pytest tests/unit/interfaces tests/unit/installer tests/unit/perf tests/unit/scripts tests/architecture tests/integration tests/e2e tests/evals -n auto --dist worksteal -v --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
           if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
           if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s4; fi
+
+      - name: Run Pytest Shard 2b3a (Application Analysis Tools Non-Subprocess + Branch Coverage)
+        id: s2b3a
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        env:
+          PYTHONPATH: src
+          DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
+          TEST_DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
+          GEMINI_API_KEY: ci-offline-smoke-test-key
+          COVERAGE_PROCESS_START: pyproject.toml
+          COVERAGE_CORE: ctrace
+          MONIKA_DISABLE_RUST_BUILD: "1"
+          PYTHONFAULTHANDLER: "1"
+          PYTHONUNBUFFERED: "1"
+        run: |
+          rm -f .coverage .coverage.*
+          timeout -k 5 180 python -m pytest tests/unit/application/analysis/tools --ignore=tests/unit/application/analysis/tools/test_handlers_regression.py --ignore=tests/unit/application/analysis/tools/test_ptc_and_sandboxes.py --ignore=tests/unit/application/analysis/tools/test_ptc_execution.py --ignore=tests/unit/application/analysis/tools/test_ptc_sandbox_escape.py --ignore=tests/unit/application/analysis/tools/test_sandbox_ptc_cua_web.py --ignore=tests/unit/application/analysis/tools/test_sandbox_runner.py --ignore=tests/unit/application/analysis/tools/test_tool_engine_and_patching.py --ignore=tests/unit/application/analysis/tools/test_trading_safety_and_estop_invariants.py --ignore=tests/unit/application/analysis/tools/test_unified_tooling.py --ignore=tests/unit/application/analysis/tools/test_universal_tools.py -n 0 -vv --tb=short -o faulthandler_timeout=15 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2b3a; fi
+
+      - name: Run Tools Probe 01 (test_handlers_regression.py)
+        id: t01
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        env: { PYTHONPATH: src, DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", TEST_DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", GEMINI_API_KEY: ci-offline-smoke-test-key, COVERAGE_PROCESS_START: pyproject.toml, COVERAGE_CORE: ctrace, MONIKA_DISABLE_RUST_BUILD: "1", PYTHONFAULTHANDLER: "1", PYTHONUNBUFFERED: "1" }
+        run: |
+          rm -f .coverage .coverage.*
+          timeout -k 5 60 python -m pytest tests/unit/application/analysis/tools/test_handlers_regression.py -n 0 -vv --tb=short -o faulthandler_timeout=15 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.t01; fi
+
+      - name: Run Tools Probe 02 (test_ptc_and_sandboxes.py)
+        id: t02
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        env: { PYTHONPATH: src, DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", TEST_DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", GEMINI_API_KEY: ci-offline-smoke-test-key, COVERAGE_PROCESS_START: pyproject.toml, COVERAGE_CORE: ctrace, MONIKA_DISABLE_RUST_BUILD: "1", PYTHONFAULTHANDLER: "1", PYTHONUNBUFFERED: "1" }
+        run: |
+          rm -f .coverage .coverage.*
+          timeout -k 5 60 python -m pytest tests/unit/application/analysis/tools/test_ptc_and_sandboxes.py -n 0 -vv --tb=short -o faulthandler_timeout=15 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.t02; fi
+
+      - name: Run Tools Probe 03 (test_ptc_execution.py)
+        id: t03
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        env: { PYTHONPATH: src, DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", TEST_DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", GEMINI_API_KEY: ci-offline-smoke-test-key, COVERAGE_PROCESS_START: pyproject.toml, COVERAGE_CORE: ctrace, MONIKA_DISABLE_RUST_BUILD: "1", PYTHONFAULTHANDLER: "1", PYTHONUNBUFFERED: "1" }
+        run: |
+          rm -f .coverage .coverage.*
+          timeout -k 5 60 python -m pytest tests/unit/application/analysis/tools/test_ptc_execution.py -n 0 -vv --tb=short -o faulthandler_timeout=15 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.t03; fi
+
+      - name: Run Tools Probe 04 (test_ptc_sandbox_escape.py)
+        id: t04
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        env: { PYTHONPATH: src, DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", TEST_DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", GEMINI_API_KEY: ci-offline-smoke-test-key, COVERAGE_PROCESS_START: pyproject.toml, COVERAGE_CORE: ctrace, MONIKA_DISABLE_RUST_BUILD: "1", PYTHONFAULTHANDLER: "1", PYTHONUNBUFFERED: "1" }
+        run: |
+          rm -f .coverage .coverage.*
+          timeout -k 5 60 python -m pytest tests/unit/application/analysis/tools/test_ptc_sandbox_escape.py -n 0 -vv --tb=short -o faulthandler_timeout=15 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.t04; fi
+
+      - name: Run Tools Probe 05 (test_sandbox_ptc_cua_web.py)
+        id: t05
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        env: { PYTHONPATH: src, DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", TEST_DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", GEMINI_API_KEY: ci-offline-smoke-test-key, COVERAGE_PROCESS_START: pyproject.toml, COVERAGE_CORE: ctrace, MONIKA_DISABLE_RUST_BUILD: "1", PYTHONFAULTHANDLER: "1", PYTHONUNBUFFERED: "1" }
+        run: |
+          rm -f .coverage .coverage.*
+          timeout -k 5 60 python -m pytest tests/unit/application/analysis/tools/test_sandbox_ptc_cua_web.py -n 0 -vv --tb=short -o faulthandler_timeout=15 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.t05; fi
+
+      - name: Run Tools Probe 06 (test_sandbox_runner.py)
+        id: t06
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        env: { PYTHONPATH: src, DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", TEST_DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", GEMINI_API_KEY: ci-offline-smoke-test-key, COVERAGE_PROCESS_START: pyproject.toml, COVERAGE_CORE: ctrace, MONIKA_DISABLE_RUST_BUILD: "1", PYTHONFAULTHANDLER: "1", PYTHONUNBUFFERED: "1" }
+        run: |
+          rm -f .coverage .coverage.*
+          timeout -k 5 60 python -m pytest tests/unit/application/analysis/tools/test_sandbox_runner.py -n 0 -vv --tb=short -o faulthandler_timeout=15 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.t06; fi
+
+      - name: Run Tools Probe 07 (test_tool_engine_and_patching.py)
+        id: t07
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        env: { PYTHONPATH: src, DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", TEST_DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", GEMINI_API_KEY: ci-offline-smoke-test-key, COVERAGE_PROCESS_START: pyproject.toml, COVERAGE_CORE: ctrace, MONIKA_DISABLE_RUST_BUILD: "1", PYTHONFAULTHANDLER: "1", PYTHONUNBUFFERED: "1" }
+        run: |
+          rm -f .coverage .coverage.*
+          timeout -k 5 60 python -m pytest tests/unit/application/analysis/tools/test_tool_engine_and_patching.py -n 0 -vv --tb=short -o faulthandler_timeout=15 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.t07; fi
+
+      - name: Run Tools Probe 08 (test_trading_safety_and_estop_invariants.py)
+        id: t08
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        env: { PYTHONPATH: src, DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", TEST_DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", GEMINI_API_KEY: ci-offline-smoke-test-key, COVERAGE_PROCESS_START: pyproject.toml, COVERAGE_CORE: ctrace, MONIKA_DISABLE_RUST_BUILD: "1", PYTHONFAULTHANDLER: "1", PYTHONUNBUFFERED: "1" }
+        run: |
+          rm -f .coverage .coverage.*
+          timeout -k 5 60 python -m pytest tests/unit/application/analysis/tools/test_trading_safety_and_estop_invariants.py -n 0 -vv --tb=short -o faulthandler_timeout=15 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.t08; fi
+
+      - name: Run Tools Probe 09 (test_unified_tooling.py)
+        id: t09
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        env: { PYTHONPATH: src, DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", TEST_DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", GEMINI_API_KEY: ci-offline-smoke-test-key, COVERAGE_PROCESS_START: pyproject.toml, COVERAGE_CORE: ctrace, MONIKA_DISABLE_RUST_BUILD: "1", PYTHONFAULTHANDLER: "1", PYTHONUNBUFFERED: "1" }
+        run: |
+          rm -f .coverage .coverage.*
+          timeout -k 5 60 python -m pytest tests/unit/application/analysis/tools/test_unified_tooling.py -n 0 -vv --tb=short -o faulthandler_timeout=15 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.t09; fi
+
+      - name: Run Tools Probe 10 (test_universal_tools.py)
+        id: t10
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        env: { PYTHONPATH: src, DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", TEST_DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", GEMINI_API_KEY: ci-offline-smoke-test-key, COVERAGE_PROCESS_START: pyproject.toml, COVERAGE_CORE: ctrace, MONIKA_DISABLE_RUST_BUILD: "1", PYTHONFAULTHANDLER: "1", PYTHONUNBUFFERED: "1" }
+        run: |
+          rm -f .coverage .coverage.*
+          timeout -k 5 60 python -m pytest tests/unit/application/analysis/tools/test_universal_tools.py -n 0 -vv --tb=short -o faulthandler_timeout=15 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.t10; fi
 
       - name: Combine Ubuntu Coverage Shards
         if: ${{ !cancelled() }}
@@ -359,10 +469,14 @@ jobs:
             python -m coverage combine /tmp/cov_shards
             cp .coverage .coverage.ubuntu
           fi
-          if [ "${{ steps.s1.outcome }}" != "success" ] || [ "${{ steps.s2a.outcome }}" != "success" ] || [ "${{ steps.s2b1.outcome }}" != "success" ] || [ "${{ steps.s2b2.outcome }}" != "success" ] || [ "${{ steps.s2b3.outcome }}" != "success" ] || [ "${{ steps.s2c.outcome }}" != "success" ] || [ "${{ steps.s3.outcome }}" != "success" ] || [ "${{ steps.s4.outcome }}" != "success" ]; then
-            echo "One or more pytest shards failed: s1=${{ steps.s1.outcome }} s2a=${{ steps.s2a.outcome }} s2b1=${{ steps.s2b1.outcome }} s2b2=${{ steps.s2b2.outcome }} s2b3=${{ steps.s2b3.outcome }} s2c=${{ steps.s2c.outcome }} s3=${{ steps.s3.outcome }} s4=${{ steps.s4.outcome }}"
-            exit 1
-          fi
+          for s in "${{ steps.s1.outcome }}" "${{ steps.s2a.outcome }}" "${{ steps.s2b1.outcome }}" "${{ steps.s2b2.outcome }}" "${{ steps.s2c.outcome }}" "${{ steps.s3.outcome }}" "${{ steps.s4.outcome }}" "${{ steps.s2b3a.outcome }}" "${{ steps.t01.outcome }}" "${{ steps.t02.outcome }}" "${{ steps.t03.outcome }}" "${{ steps.t04.outcome }}" "${{ steps.t05.outcome }}" "${{ steps.t06.outcome }}" "${{ steps.t07.outcome }}" "${{ steps.t08.outcome }}" "${{ steps.t09.outcome }}" "${{ steps.t10.outcome }}"; do
+            if [ "$s" != "success" ]; then
+              echo "One or more pytest shards failed!"
+              echo "s1=${{ steps.s1.outcome }} s2a=${{ steps.s2a.outcome }} s2b1=${{ steps.s2b1.outcome }} s2b2=${{ steps.s2b2.outcome }} s2c=${{ steps.s2c.outcome }} s3=${{ steps.s3.outcome }} s4=${{ steps.s4.outcome }} s2b3a=${{ steps.s2b3a.outcome }}"
+              echo "t01=${{ steps.t01.outcome }} t02=${{ steps.t02.outcome }} t03=${{ steps.t03.outcome }} t04=${{ steps.t04.outcome }} t05=${{ steps.t05.outcome }} t06=${{ steps.t06.outcome }} t07=${{ steps.t07.outcome }} t08=${{ steps.t08.outcome }} t09=${{ steps.t09.outcome }} t10=${{ steps.t10.outcome }}"
+              exit 1
+            fi
+          done
 
       - name: Report Memory State on Pytest Failure
         if: failure()
