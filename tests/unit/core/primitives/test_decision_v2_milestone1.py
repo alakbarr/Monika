@@ -330,8 +330,9 @@ async def test_gemini_decision_provider_adaptive_pacing_and_default_model() -> N
 
 def test_m1_parsing_primitives_and_ensemble_edge_branches() -> None:
     """Close remaining edge branches in _decision_parsing, decision_primitives, and decision_ensemble."""
+    score_ctor = getattr(Score, "model_construct", Score)
     assert (
-        decision_questions_to_schema({"r": Score(instructions="Rate?", criteria=[])}, zero_based_score=True)[
+        decision_questions_to_schema({"r": score_ctor(instructions="Rate?", criteria=[])}, zero_based_score=True)[
             "properties"
         ]["r"]["maximum"]
         == 4

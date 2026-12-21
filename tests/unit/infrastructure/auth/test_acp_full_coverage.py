@@ -990,6 +990,7 @@ def test_acp_worker_v3_isolated_profile_and_guardrail_branches(tmp_path: Path, m
     fake_agy = tmp_path / "agy.exe"
     fake_agy.write_text("x", encoding="utf-8")
     monkeypatch.setattr(acp_wkr, "find_agy_binary", lambda: fake_agy)
+    monkeypatch.setattr("monika.infrastructure.auth.acp_server.find_agy_binary", lambda: fake_agy)
     monkeypatch.setattr("monika.infrastructure.auth.antigravity_profiles.harden_private_path", lambda *a, **kw: None)
 
     with patch(

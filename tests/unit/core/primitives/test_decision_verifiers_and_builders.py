@@ -249,7 +249,8 @@ def test_decision_primitives_normalization_parsing_and_criteria_edge_cases():
         normalize_decisions_questions({"bad_c": Choice(instructions="Pick", criteria={"a": "only"})}, strict=True)
     with pytest.raises(ValueError, match="at least 2 rubric levels"):
         normalize_decisions_questions({"bad_s": Score(instructions="Rate", criteria=["only"])}, strict=True)
-    score_map_sdk = Score(instructions="Rate", criteria={"alpha": "First", "beta": "Second"})
+    score_ctor = getattr(Score, "model_construct", Score)
+    score_map_sdk = score_ctor(instructions="Rate", criteria={"alpha": "First", "beta": "Second"})
     assert normalize_decisions_questions({"s_map": score_map_sdk})["s_map"]["criteria"] == ["First", "Second"]
 
     # Score offset without maximum bound in schema

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from http.server import ThreadingHTTPServer
 import json
+from pathlib import Path
 import threading
 import time
 from unittest.mock import patch
@@ -130,6 +131,7 @@ def test_403_auth_halted_latch_and_verify_recovery(monkeypatch):
     worker = _FakeWorker()
     monkeypatch.setattr(bridge_srv, "_STATE", state)
     monkeypatch.setattr(bridge_srv, "_WORKER", worker)
+    monkeypatch.setattr(bridge_srv, "find_agy_binary", lambda: Path(__file__))
     monkeypatch.setattr(bridge_srv, "MIN_SPACING_SEC", 0.0)
     monkeypatch.setattr(bridge_srv, "SPACING_JITTER_SEC", 0.0)
     monkeypatch.setattr(bridge_srv, "_BRIDGE_AUTH_TOKEN", None)

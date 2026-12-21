@@ -1182,13 +1182,13 @@ def test_setup_logging_hermetic_pytest_redirect_and_non_test_mode(
         monkeypatch.delenv("MONIKA_ISOLATE_LOGS", raising=False)
         direct_logs = tmp_path / "direct_prod"
         activity_logger_mod.setup_logging(log_dir=str(direct_logs))
-        assert (direct_logs / "agent.log").exists()
-        assert not (direct_logs / "test_runs").exists()
         listener2 = activity_logger_mod.LoggingRuntime.queue_listener
         inner2 = list(listener2.handlers) if listener2 is not None else []
         activity_logger_mod.shutdown_logging()
         for h in inner2:
             h.close()
+        assert (direct_logs / "agent.log").exists()
+        assert not (direct_logs / "test_runs").exists()
     finally:
         activity_logger_mod.shutdown_logging()
         root.handlers = saved_root_handlers

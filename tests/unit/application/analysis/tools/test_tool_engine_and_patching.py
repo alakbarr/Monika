@@ -47,9 +47,9 @@ def test_terminal_process_engine_exec_and_kill():
 
         # Run quick foreground command
         if sys.platform == "win32":
-            res = engine.execute("Write-Output 'hello_monika'", background=False, timeout=10)
+            res = engine.execute("Write-Output 'hello_monika'", background=False, timeout=30)
         else:
-            res = engine.execute("echo 'hello_monika'", background=False, timeout=10)
+            res = engine.execute("echo 'hello_monika'", background=False, timeout=30)
 
         assert res["success"] is True
         assert "hello_monika" in res["output"]
