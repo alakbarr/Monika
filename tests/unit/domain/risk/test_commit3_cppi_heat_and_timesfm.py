@@ -595,7 +595,7 @@ async def test_timesfm_zero_veto_propagation_and_all_6_strategy_rules(db_session
         sizing_cfg={"defensive_only_strategies": []},
     )[:2] == (True, 0.80)
 
-    # 4. S3 metals_donchian_trend: <0.85 veto, 1.05..1.85 -> 1.25, miscov -> 0.85, neutral -> 1.0
+    # 4. S3 metals_donchian_trend: <0.85 soft tilt, 1.05..2.40 linear ramp (max 1.15), >=2.40 -> 0.50, miscov -> 0.85
     m_chop = evaluate_strategy_timesfm_sizing(
         strategy_id="metals_donchian_trend", sota_meta={"horizon_matched_vol_ratio": 0.80}
     )
@@ -606,8 +606,8 @@ async def test_timesfm_zero_veto_propagation_and_all_6_strategy_rules(db_session
         strategy_id="metals_donchian_trend",
         sota_meta={"horizon_matched_vol_ratio": 1.30, "miscoverage_riskoff": True},
     )
-    assert m_chop is not None and m_chop[0] == 0.0
-    assert m_exp is not None and m_exp[0] == 1.25
+    assert m_chop is not None and 0.80 <= m_chop[0] < 1.0
+    assert m_exp is not None and m_exp[0] == pytest.approx(1.0278, abs=1e-4)
     assert m_misc is not None and m_misc[0] == 0.85
 
     # 5. london_gold_breakout: strictly neutral 1.00x
@@ -645,7 +645,7 @@ async def test_timesfm_zero_veto_propagation_and_all_6_strategy_rules(db_session
             source_strategy_id="metals_donchian_trend",
             deterministic_quant=True,
         )
-    assert rp_m == 0.0
+    assert rp_m == pytest.approx(1.5 * round(0.80 + 0.20 * (0.72 / 0.85), 4), abs=1e-4)
 
     # Backtest override on apply_readonly_cppi_sizing
     rp_bt, _, meta_bt = await apply_readonly_cppi_sizing(

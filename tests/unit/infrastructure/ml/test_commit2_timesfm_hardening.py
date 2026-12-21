@@ -480,8 +480,9 @@ async def test_sota_meta_persistence_and_unit_matched_2_and_3_expert_hedge(db_se
         q_ret_deciles=[-0.01 + 0.002 * k for k in range(9)],
         expert_losses_bps=[80.0, 10.0],
     )
-    assert st_wknd["hedge_w"][2] == pytest.approx(0.30, abs=0.01)
-    assert st_wknd["hedge_w"][1] > 0.25
+    assert len(st_wknd["hedge_w"]) == 4
+    assert st_wknd["hedge_w"][2] == pytest.approx(0.1950, abs=0.01)
+    assert st_wknd["hedge_w"][1] > 0.1625
     assert st_wknd["miscoverage_riskoff"] is True
 
     # Round-trip save_forecast / get_latest_forecast / RiskRepository + closed-loop timestamp-matched calibration
@@ -537,7 +538,7 @@ async def test_sota_meta_persistence_and_unit_matched_2_and_3_expert_hedge(db_se
         await update_realized_calibration(engine, db_session, "BTCUSD", "H1", 4)
     cal = await load_calibration_state(db_session, "BTCUSD", "H1")
     assert "last_pinball_bps" in cal
-    assert cal["hedge_w"][2] == pytest.approx(0.30, abs=0.01)
+    assert len(cal["hedge_w"]) == 4 and cal["hedge_w"][2] == pytest.approx(0.15, abs=0.01)
 
 
 @pytest.mark.asyncio
@@ -760,7 +761,12 @@ async def test_commit2_edge_branches_server_sidecar_sota_and_helpers(db_session:
         q_ret_deciles=[-0.02 + 0.005 * k for k in range(9)],
         expert_losses_bps=[30.0, 20.0, 5.0],
     )
-    assert st3["hedge_w"][2] > 0.30 and st3["miscoverage_riskoff"] is False
+    assert (
+        len(st3["hedge_w"]) == 4
+        and st3["hedge_w"][2] > 0.195
+        and st3["hedge_w"][3] == pytest.approx(0.35, abs=0.01)
+        and st3["miscoverage_riskoff"] is False
+    )
 
     # 4. SOTA pipeline fail_closed_on_unavailable + compute_forecast with sota_pool end-to-end
     now = datetime(2026, 6, 10, 14, 0, tzinfo=timezone.utc)
