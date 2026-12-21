@@ -51,9 +51,22 @@ def get_app() -> FastAPI:
     return assemble_unified_dashboard_app()
 
 
+def _normalize_openapi_spec(node: Any) -> Any:
+    """Normalize FastAPI minor-version schema skew (e.g. binary file format tag)."""
+    if isinstance(node, dict):
+        if node.get("type") == "string" and node.get("contentMediaType") == "application/octet-stream":
+            node.setdefault("format", "binary")
+        for val in node.values():
+            _normalize_openapi_spec(val)
+    elif isinstance(node, list):
+        for item in node:
+            _normalize_openapi_spec(item)
+    return node
+
+
 def get_openapi_spec() -> Dict[str, Any]:
     """Generate deterministic OpenAPI 3.1 dictionary from unified FastAPI app."""
-    return get_app().openapi()
+    return _normalize_openapi_spec(get_app().openapi())
 
 
 def extract_all_app_routes(app_or_router: Any) -> List[APIRoute]:
@@ -407,7 +420,7 @@ def main() -> int:
             return 1
         print(f"[OK] 100% HTTP route response_model coverage verified ({checked} JSON routes).")
 
-    spec = app.openapi()
+    spec = _normalize_openapi_spec(app.openapi())
     spec_json = json.dumps(spec, indent=2, sort_keys=True) + "\n"
     ts_code = generate_typescript(spec)
 

@@ -37,6 +37,15 @@ class _OutModel(BaseModel):
 def test_openapi_helpers_and_schema_to_ts(monkeypatch) -> None:
     mod = _load_script(monkeypatch, include_src=False)
 
+    normalized = mod._normalize_openapi_spec(
+        {
+            "file": {"type": "string", "contentMediaType": "application/octet-stream"},
+            "items": [{"type": "string", "contentMediaType": "application/octet-stream", "format": "custom"}, "ok"],
+        }
+    )
+    assert normalized["file"]["format"] == "binary"
+    assert normalized["items"][0]["format"] == "custom"
+
     assert mod._sanitize_ts_identifier("123abc-x") == "Schema_123abc_x"
     assert mod._sanitize_ts_identifier("---") == "___"
     # Empty string sanitizes to UnnamedSchema

@@ -184,13 +184,17 @@ def test_frontend_routes_exist_on_backend(dashboard_app: Any):
 
 def test_openapi_contract_generation_check(dashboard_app: Any):
     """Verify openapi.json and openapi.ts match FastAPI schema with zero drift and 100% response_model coverage."""
-    from scripts.generate_openapi_types import check_response_model_coverage, generate_typescript
+    from scripts.generate_openapi_types import (
+        _normalize_openapi_spec,
+        check_response_model_coverage,
+        generate_typescript,
+    )
 
     checked, uncovered = check_response_model_coverage(dashboard_app)
     assert not uncovered, f"{len(uncovered)} routes missing explicit response_model: {uncovered}"
     assert checked > 0
 
-    spec = dashboard_app.openapi()
+    spec = _normalize_openapi_spec(dashboard_app.openapi())
     spec_json = json.dumps(spec, indent=2, sort_keys=True) + "\n"
     ts_code = generate_typescript(spec)
 
