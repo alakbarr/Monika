@@ -393,8 +393,17 @@ def parse_broker_symbol_info(symbol: str, info: Any) -> InstrumentSpec | None:
             max_lot = float(info.get("volume_max", 100.0) or 100.0)
             lot_step = float(info.get("volume_step", 0.01) or 0.01)
         else:
-            digits = int(getattr(info, "digits", 5))
-            point = float(getattr(info, "point", 0.00001))
+            raw_digits = getattr(info, "digits", 5)
+            raw_point = getattr(info, "point", 0.00001)
+            if (
+                isinstance(raw_digits, bool)
+                or not isinstance(raw_digits, int)
+                or isinstance(raw_point, bool)
+                or not isinstance(raw_point, (int, float))
+            ):
+                return None
+            digits = raw_digits
+            point = float(raw_point)
             stops_pts = float(getattr(info, "trade_stops_level", 0) or getattr(info, "stops_level", 0) or 0)
             tick_size = float(
                 getattr(info, "trade_tick_size", 0.00001) or getattr(info, "tick_size", 0.00001) or 0.00001

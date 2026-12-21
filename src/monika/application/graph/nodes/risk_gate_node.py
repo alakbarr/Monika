@@ -159,6 +159,9 @@ async def _presize_candidate_or_reject(
                 is_ai_discretionary=is_ai_discretionary_source(pre_strat_id or None, pre_dec_src),
                 is_paper=is_paper,
                 account_info=acc,
+                normalize_cent=not (
+                    isinstance(acc, dict) and acc.get("is_cent_account") and acc.get("normalized_equity") is not None
+                ),
                 timesfm_meta=r.get("timesfm_3frame") or r.get("timesfm_forecast"),
             )
         except Exception as sizer_err:
