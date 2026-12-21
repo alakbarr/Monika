@@ -402,7 +402,7 @@ async def test_lsp_client_process_full_coverage(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_lsp_coordinator_full_coverage(tmp_path: Path) -> None:
+async def test_lsp_coordinator_full_coverage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     svc = LspService(workspace_root=tmp_path)
 
     # _find_local_bin finds local venv/Scripts/pyright-langserver.cmd and PATH fallback
@@ -410,13 +410,15 @@ async def test_lsp_coordinator_full_coverage(tmp_path: Path) -> None:
     venv_scripts.mkdir(parents=True)
     cmd_bin = venv_scripts / "pyright-langserver.cmd"
     cmd_bin.write_text("@echo off\n", encoding="utf-8")
-    assert svc._find_local_bin("pyright-langserver") == str(cmd_bin)
-    assert svc._resolve_server_command(".py")[0] == "pyright"
+    with monkeypatch.context() as mp:
+        mp.setattr(coord_mod.sys, "platform", "win32")
+        assert svc._find_local_bin("pyright-langserver") == str(cmd_bin)
+        assert svc._resolve_server_command(".py")[0] == "pyright"
 
-    # ts-langserver .cmd, then remove local .cmd bins to test shutil.which fallback
-    ts_bin = venv_scripts / "typescript-language-server.cmd"
-    ts_bin.write_text("@echo off\n", encoding="utf-8")
-    assert svc._resolve_server_command(".ts")[0] == "typescript"
+        # ts-langserver .cmd, then remove local .cmd bins to test shutil.which fallback
+        ts_bin = venv_scripts / "typescript-language-server.cmd"
+        ts_bin.write_text("@echo off\n", encoding="utf-8")
+        assert svc._resolve_server_command(".ts")[0] == "typescript"
     cmd_bin.unlink()
     ts_bin.unlink()
 

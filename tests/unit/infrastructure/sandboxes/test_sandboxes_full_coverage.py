@@ -68,135 +68,136 @@ def test_pty_query_responder_branches() -> None:
 
 
 def test_win32_job_windows_and_non_windows_branches(tmp_path: Path) -> None:
-    # 1. Windows mocked kernel32 / ntdll branches
-    fake_proc = MagicMock()
-    fake_proc._handle = 999
-    fake_proc.kill = MagicMock(side_effect=RuntimeError("kill fail"))
+    if win32_mod._IS_WINDOWS:
+        # 1. Windows mocked kernel32 / ntdll branches
+        fake_proc = MagicMock()
+        fake_proc._handle = 999
+        fake_proc.kill = MagicMock(side_effect=RuntimeError("kill fail"))
 
-    with (
-        patch.object(win32_mod._kernel32, "CreateJobObjectW", return_value=0),
-    ):
-        assert win32_mod.create_confined_job_object() is None
+        with (
+            patch.object(win32_mod._kernel32, "CreateJobObjectW", return_value=0),
+        ):
+            assert win32_mod.create_confined_job_object() is None
 
-    with (
-        patch.object(win32_mod._kernel32, "CreateJobObjectW", return_value=123),
-        patch.object(win32_mod._kernel32, "SetInformationJobObject", return_value=0),
-        patch.object(win32_mod._kernel32, "CloseHandle") as mock_close,
-    ):
-        assert win32_mod.create_confined_job_object(memory_limit_bytes=1024, active_process_limit=2) is None
-        mock_close.assert_called_once()
+        with (
+            patch.object(win32_mod._kernel32, "CreateJobObjectW", return_value=123),
+            patch.object(win32_mod._kernel32, "SetInformationJobObject", return_value=0),
+            patch.object(win32_mod._kernel32, "CloseHandle") as mock_close,
+        ):
+            assert win32_mod.create_confined_job_object(memory_limit_bytes=1024, active_process_limit=2) is None
+            mock_close.assert_called_once()
 
-    with patch.object(win32_mod._kernel32, "CreateJobObjectW", side_effect=OSError("boom")):
-        assert win32_mod.create_confined_job_object() is None
+        with patch.object(win32_mod._kernel32, "CreateJobObjectW", side_effect=OSError("boom")):
+            assert win32_mod.create_confined_job_object() is None
 
-    with (
-        patch.object(win32_mod._kernel32, "CreateJobObjectW", return_value=321),
-        patch.object(win32_mod._kernel32, "SetInformationJobObject", return_value=1),
-    ):
-        assert win32_mod.create_confined_job_object(memory_limit_bytes=None, active_process_limit=None) == 321
+        with (
+            patch.object(win32_mod._kernel32, "CreateJobObjectW", return_value=321),
+            patch.object(win32_mod._kernel32, "SetInformationJobObject", return_value=1),
+        ):
+            assert win32_mod.create_confined_job_object(memory_limit_bytes=None, active_process_limit=None) == 321
 
-    assert win32_mod.assign_process_to_job(None, fake_proc) is False
-    assert win32_mod.assign_process_to_job(123, MagicMock(spec=[])) is False
-    with patch.object(win32_mod._kernel32, "AssignProcessToJobObject", side_effect=OSError("assign fail")):
-        assert win32_mod.assign_process_to_job(123, fake_proc) is False
+        assert win32_mod.assign_process_to_job(None, fake_proc) is False
+        assert win32_mod.assign_process_to_job(123, MagicMock(spec=[])) is False
+        with patch.object(win32_mod._kernel32, "AssignProcessToJobObject", side_effect=OSError("assign fail")):
+            assert win32_mod.assign_process_to_job(123, fake_proc) is False
 
-    assert win32_mod.resume_process(MagicMock(spec=[])) is False
-    with patch.object(win32_mod._ntdll, "NtResumeProcess", return_value=0):
-        assert win32_mod.resume_process(fake_proc) is True
-    with patch.object(win32_mod._ntdll, "NtResumeProcess", side_effect=OSError("resume fail")):
-        assert win32_mod.resume_process(fake_proc) is False
+        assert win32_mod.resume_process(MagicMock(spec=[])) is False
+        with patch.object(win32_mod._ntdll, "NtResumeProcess", return_value=0):
+            assert win32_mod.resume_process(fake_proc) is True
+        with patch.object(win32_mod._ntdll, "NtResumeProcess", side_effect=OSError("resume fail")):
+            assert win32_mod.resume_process(fake_proc) is False
 
-    win32_mod.terminate_and_close_job(None)
-    with (
-        patch.object(win32_mod._kernel32, "TerminateJobObject", side_effect=OSError("term fail")),
-        patch.object(win32_mod._kernel32, "CloseHandle", side_effect=OSError("close fail")),
-    ):
-        win32_mod.terminate_and_close_job(123)
+        win32_mod.terminate_and_close_job(None)
+        with (
+            patch.object(win32_mod._kernel32, "TerminateJobObject", side_effect=OSError("term fail")),
+            patch.object(win32_mod._kernel32, "CloseHandle", side_effect=OSError("close fail")),
+        ):
+            win32_mod.terminate_and_close_job(123)
 
-    # spawn_in_confined_job: text=True without encoding/errors, create_confined_job_object None, resume False with h_job None
-    with (
-        patch("subprocess.Popen", return_value=fake_proc) as mock_popen,
-        patch.object(win32_mod, "create_confined_job_object", return_value=555),
-        patch.object(win32_mod, "assign_process_to_job", return_value=False),
-        patch.object(win32_mod, "terminate_and_close_job") as mock_term,
-        patch.object(win32_mod, "resume_process", return_value=True),
-    ):
-        proc, job = win32_mod.spawn_in_confined_job(
-            ["echo"],
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            pass_fds=(3,),
-        )
-        assert proc is fake_proc and job is None
-        mock_term.assert_called_once_with(555)
-        assert mock_popen.call_args.kwargs["encoding"] == "utf-8"
+        # spawn_in_confined_job: text=True without encoding/errors, create_confined_job_object None, resume False with h_job None
+        with (
+            patch("subprocess.Popen", return_value=fake_proc) as mock_popen,
+            patch.object(win32_mod, "create_confined_job_object", return_value=555),
+            patch.object(win32_mod, "assign_process_to_job", return_value=False),
+            patch.object(win32_mod, "terminate_and_close_job") as mock_term,
+            patch.object(win32_mod, "resume_process", return_value=True),
+        ):
+            proc, job = win32_mod.spawn_in_confined_job(
+                ["echo"],
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                pass_fds=(3,),
+            )
+            assert proc is fake_proc and job is None
+            mock_term.assert_called_once_with(555)
+            assert mock_popen.call_args.kwargs["encoding"] == "utf-8"
 
-    with (
-        patch("subprocess.Popen", return_value=fake_proc),
-        patch.object(win32_mod, "create_confined_job_object", return_value=None),
-        patch.object(win32_mod, "resume_process", return_value=False),
-    ):
-        with pytest.raises(RuntimeError, match="Failed to resume"):
-            win32_mod.spawn_in_confined_job(["echo"], text=True)
+        with (
+            patch("subprocess.Popen", return_value=fake_proc),
+            patch.object(win32_mod, "create_confined_job_object", return_value=None),
+            patch.object(win32_mod, "resume_process", return_value=False),
+        ):
+            with pytest.raises(RuntimeError, match="Failed to resume"):
+                win32_mod.spawn_in_confined_job(["echo"], text=True)
 
-    with (
-        patch("subprocess.Popen", return_value=fake_proc),
-        patch.object(win32_mod, "create_confined_job_object", return_value=777),
-        patch.object(win32_mod, "assign_process_to_job", return_value=True),
-        patch.object(win32_mod, "resume_process", return_value=False),
-        patch.object(win32_mod, "terminate_and_close_job") as mock_term2,
-    ):
-        with pytest.raises(RuntimeError, match="Failed to resume"):
-            win32_mod.spawn_in_confined_job(["echo"])
-        mock_term2.assert_called_once_with(777)
+        with (
+            patch("subprocess.Popen", return_value=fake_proc),
+            patch.object(win32_mod, "create_confined_job_object", return_value=777),
+            patch.object(win32_mod, "assign_process_to_job", return_value=True),
+            patch.object(win32_mod, "resume_process", return_value=False),
+            patch.object(win32_mod, "terminate_and_close_job") as mock_term2,
+        ):
+            with pytest.raises(RuntimeError, match="Failed to resume"):
+                win32_mod.spawn_in_confined_job(["echo"])
+            mock_term2.assert_called_once_with(777)
 
-    with (
-        patch.object(win32_mod._kernel32, "CreateJobObjectW", return_value=777),
-        patch.object(win32_mod._kernel32, "OpenProcess", return_value=0),
-    ):
-        assert win32_mod.assign_existing_pid_with_priority(1234) is None
+        with (
+            patch.object(win32_mod._kernel32, "CreateJobObjectW", return_value=777),
+            patch.object(win32_mod._kernel32, "OpenProcess", return_value=0),
+        ):
+            assert win32_mod.assign_existing_pid_with_priority(1234) is None
 
-    assert win32_mod.assign_existing_pid_with_priority(0) is None
-    assert win32_mod.assign_existing_pid_with_priority(True) is None
+        assert win32_mod.assign_existing_pid_with_priority(0) is None
+        assert win32_mod.assign_existing_pid_with_priority(True) is None
 
-    with (
-        patch.object(win32_mod._kernel32, "OpenProcess", return_value=88),
-        patch.object(win32_mod._kernel32, "SetPriorityClass", side_effect=OSError("prio fail")),
-        patch.object(win32_mod, "create_confined_job_object", return_value=None),
-        patch.object(win32_mod._kernel32, "CloseHandle", side_effect=OSError("close fail")),
-    ):
-        assert win32_mod.assign_existing_pid_with_priority(1234) is None
+        with (
+            patch.object(win32_mod._kernel32, "OpenProcess", return_value=88),
+            patch.object(win32_mod._kernel32, "SetPriorityClass", side_effect=OSError("prio fail")),
+            patch.object(win32_mod, "create_confined_job_object", return_value=None),
+            patch.object(win32_mod._kernel32, "CloseHandle", side_effect=OSError("close fail")),
+        ):
+            assert win32_mod.assign_existing_pid_with_priority(1234) is None
 
-    with (
-        patch.object(win32_mod._kernel32, "OpenProcess", return_value=88),
-        patch.object(win32_mod._kernel32, "SetPriorityClass", return_value=1),
-        patch.object(win32_mod, "create_confined_job_object", return_value=99),
-        patch.object(win32_mod._kernel32, "AssignProcessToJobObject", side_effect=OSError("assign fail")),
-        patch.object(win32_mod._kernel32, "CloseHandle", side_effect=OSError("close fail")),
-    ):
-        assert win32_mod.assign_existing_pid_with_priority(1234) is None
+        with (
+            patch.object(win32_mod._kernel32, "OpenProcess", return_value=88),
+            patch.object(win32_mod._kernel32, "SetPriorityClass", return_value=1),
+            patch.object(win32_mod, "create_confined_job_object", return_value=99),
+            patch.object(win32_mod._kernel32, "AssignProcessToJobObject", side_effect=OSError("assign fail")),
+            patch.object(win32_mod._kernel32, "CloseHandle", side_effect=OSError("close fail")),
+        ):
+            assert win32_mod.assign_existing_pid_with_priority(1234) is None
 
-    with (
-        patch.object(win32_mod._kernel32, "OpenProcess", return_value=88),
-        patch.object(win32_mod._kernel32, "SetPriorityClass", return_value=1),
-        patch.object(win32_mod, "create_confined_job_object", return_value=99),
-        patch.object(win32_mod._kernel32, "AssignProcessToJobObject", return_value=0),
-        patch.object(win32_mod._kernel32, "CloseHandle"),
-    ):
-        assert win32_mod.assign_existing_pid_with_priority(1234) is None
+        with (
+            patch.object(win32_mod._kernel32, "OpenProcess", return_value=88),
+            patch.object(win32_mod._kernel32, "SetPriorityClass", return_value=1),
+            patch.object(win32_mod, "create_confined_job_object", return_value=99),
+            patch.object(win32_mod._kernel32, "AssignProcessToJobObject", return_value=0),
+            patch.object(win32_mod._kernel32, "CloseHandle"),
+        ):
+            assert win32_mod.assign_existing_pid_with_priority(1234) is None
 
-    with (
-        patch.object(win32_mod._kernel32, "OpenProcess", return_value=88),
-        patch.object(win32_mod._kernel32, "SetPriorityClass", return_value=1),
-        patch.object(win32_mod, "create_confined_job_object", return_value=99),
-        patch.object(win32_mod._kernel32, "AssignProcessToJobObject", return_value=1),
-        patch.object(win32_mod._kernel32, "CloseHandle"),
-    ):
-        assert win32_mod.assign_existing_pid_with_priority(1234) == 99
+        with (
+            patch.object(win32_mod._kernel32, "OpenProcess", return_value=88),
+            patch.object(win32_mod._kernel32, "SetPriorityClass", return_value=1),
+            patch.object(win32_mod, "create_confined_job_object", return_value=99),
+            patch.object(win32_mod._kernel32, "AssignProcessToJobObject", return_value=1),
+            patch.object(win32_mod._kernel32, "CloseHandle"),
+        ):
+            assert win32_mod.assign_existing_pid_with_priority(1234) == 99
 
-    with patch.object(win32_mod._kernel32, "OpenProcess", side_effect=RuntimeError("unexpected")):
-        assert win32_mod.assign_existing_pid_with_priority(1234) is None
+        with patch.object(win32_mod._kernel32, "OpenProcess", side_effect=RuntimeError("unexpected")):
+            assert win32_mod.assign_existing_pid_with_priority(1234) is None
 
     # _apply_linux_nice, terminate_process_group, kill_process_tree, track_and_confine_new_children, release_confined_processes
     assert win32_mod._apply_linux_nice() is False
@@ -621,10 +622,20 @@ async def test_pty_bridge_full_coverage(tmp_path: Path) -> None:
     assert s.drain_output() == "bc"
     assert s.render_screen() != []
 
+    import ctypes
+    from types import SimpleNamespace
+
     s._pyte_screen = MagicMock(display=["hi  "], resize=MagicMock(side_effect=RuntimeError("resize err")))
     s._h_pc = 123
-    with patch("ctypes.windll.kernel32.ResizePseudoConsole", side_effect=OSError("pty resize err"), create=True):
-        await s.resize(120, 40)
+    if hasattr(ctypes, "windll"):
+        with patch("ctypes.windll.kernel32.ResizePseudoConsole", side_effect=OSError("pty resize err"), create=True):
+            await s.resize(120, 40)
+    else:
+        fake_w = SimpleNamespace(
+            kernel32=SimpleNamespace(ResizePseudoConsole=MagicMock(side_effect=OSError("pty resize err")))
+        )
+        with patch.object(ctypes, "windll", fake_w, create=True):
+            await s.resize(120, 40)
     s._h_pc = None
     await s.resize(80, 24)
     s._pyte_screen = None
@@ -706,16 +717,30 @@ async def test_pty_bridge_full_coverage(tmp_path: Path) -> None:
     s._bg_tasks.add(pending_task)
     s.process.wait = AsyncMock(side_effect=asyncio.TimeoutError())
     s.process.kill = MagicMock(side_effect=RuntimeError("kill fail"))
-    with patch("ctypes.windll.kernel32.ClosePseudoConsole", side_effect=OSError("close pty err"), create=True):
-        await s.close_process()
+    if hasattr(ctypes, "windll"):
+        with patch("ctypes.windll.kernel32.ClosePseudoConsole", side_effect=OSError("close pty err"), create=True):
+            await s.close_process()
+    else:
+        fake_w1 = SimpleNamespace(
+            kernel32=SimpleNamespace(ClosePseudoConsole=MagicMock(side_effect=OSError("close pty err")))
+        )
+        with patch.object(ctypes, "windll", fake_w1, create=True):
+            await s.close_process()
     assert s.append_output("ignored") == []
 
     s2 = PtySession(session_id="s2", created_at=0.0, last_active=0.0, _h_pc=456)
     s2.process = MagicMock(
         terminate=MagicMock(side_effect=RuntimeError("term")), kill=MagicMock(side_effect=RuntimeError("kill"))
     )
-    with patch("ctypes.windll.kernel32.ClosePseudoConsole", side_effect=OSError("close pty err2"), create=True):
-        s2.close()
+    if hasattr(ctypes, "windll"):
+        with patch("ctypes.windll.kernel32.ClosePseudoConsole", side_effect=OSError("close pty err2"), create=True):
+            s2.close()
+    else:
+        fake_w2 = SimpleNamespace(
+            kernel32=SimpleNamespace(ClosePseudoConsole=MagicMock(side_effect=OSError("close pty err2")))
+        )
+        with patch.object(ctypes, "windll", fake_w2, create=True):
+            s2.close()
 
     # PtyBridgeManager full lifecycle
     mgr = PtyBridgeManager(default_idle_timeout_sec=10.0, max_sessions=1)

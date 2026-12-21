@@ -640,6 +640,8 @@ def test_legacy_runtime_importer_negative_and_duplicate_branches(
 async def test_turn_journal_scheduler_diagnostics_and_repo_branch_completers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("TEST_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("MONIKA_DATA_DIR", str(tmp_path))
 
     # 1. SharedTaskBoard default None path without patched _DEFAULT_BOARD_DIR + CAS/TaskBoard close error
@@ -1509,6 +1511,8 @@ async def test_wave4_final_branch_closure_all_remaining_paths(tmp_path: Path, mo
     with monkeypatch.context() as mp:
         empty_home = tmp_path / "no_monika_db"
         empty_home.mkdir()
+        mp.delenv("TEST_DATABASE_URL", raising=False)
+        mp.delenv("DATABASE_URL", raising=False)
         mp.setenv("MONIKA_DATA_DIR", str(empty_home))
         assert diag.probe_mission_and_cron_health(data_dir=None).initialized is False
 

@@ -241,12 +241,21 @@ async def test_cmd_orders_uses_to_thread_and_cmd_run_tracks_task() -> None:
         to_thread_calls.append(func)
         return await real_to_thread(func, *args, **kwargs)
 
+    import sys
+
     mock_get_orders = MagicMock(return_value=[])
-    with (
-        patch("MetaTrader5.orders_get", mock_get_orders),
-        patch("asyncio.to_thread", side_effect=spy_to_thread),
-    ):
-        await bot._cmd_orders(update, ctx)
+    with pytest.MonkeyPatch.context() as mp:
+        if "MetaTrader5" not in sys.modules:
+            from types import ModuleType
+
+            fake_mt5 = ModuleType("MetaTrader5")
+            setattr(fake_mt5, "orders_get", mock_get_orders)
+            mp.setitem(sys.modules, "MetaTrader5", fake_mt5)
+        with (
+            patch("MetaTrader5.orders_get", mock_get_orders),
+            patch("asyncio.to_thread", side_effect=spy_to_thread),
+        ):
+            await bot._cmd_orders(update, ctx)
 
     assert any(getattr(fn, "__name__", "") == "get_broker_pending_orders" for fn in to_thread_calls)
     assert mock_get_orders.call_count == 1

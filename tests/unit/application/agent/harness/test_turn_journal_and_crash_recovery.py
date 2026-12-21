@@ -180,6 +180,8 @@ def test_turn_journal_default_path_uses_data_dir_and_closes_cleanly(tmp_path, mo
     import warnings
     from monika.application.agent.harness.turn_journal import close_turn_journal, get_turn_journal
 
+    monkeypatch.delenv("TEST_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("MONIKA_DATA_DIR", str(tmp_path))
     close_turn_journal()
     # Flush unrelated uncollected handles from earlier tests in the same worker before recording warnings.

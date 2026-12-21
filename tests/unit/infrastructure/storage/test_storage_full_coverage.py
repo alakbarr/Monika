@@ -490,7 +490,8 @@ def test_spill_store_full_coverage(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     monkeypatch.delenv("MONIKA_DATA_DIR", raising=False)
     monkeypatch.delenv("MONIKA_HOME", raising=False)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
-    assert get_default_spill_dir() == tmp_path / "local" / "monika" / "spill"
+    with patch.object(sys, "platform", "win32"):
+        assert get_default_spill_dir() == tmp_path / "local" / "monika" / "spill"
     with patch.object(sys, "platform", "linux"):
         assert "spill" in str(get_default_spill_dir())
 

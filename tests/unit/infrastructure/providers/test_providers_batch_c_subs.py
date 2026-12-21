@@ -808,7 +808,7 @@ async def test_typesafe_provider_full(monkeypatch: pytest.MonkeyPatch) -> None:
             "monika.infrastructure.providers.typesafe_provider.schema_to_decision_questions", lambda *_a, **_kw: {}
         )
         assert await ts_dec.classify_json("p", schema={"type": "object"}) is None
-    dec_sys_res = SystemOneResponse(
+    dec_sys_res = SimpleNamespace(
         model="m",
         answers={"ans": ChoiceAnswer(choice="a", confidence=0.9, probabilities={})},
         usage=SimpleNamespace(
@@ -825,7 +825,7 @@ async def test_typesafe_provider_full(monkeypatch: pytest.MonkeyPatch) -> None:
     assert (
         await ts_dec.classify_json("p", schema={"type": "object", "properties": {"x": {"type": "boolean"}}}) is not None
     )
-    dec_sys_res_c = SystemOneResponse(
+    dec_sys_res_c = SimpleNamespace(
         model="m",
         answers={"ans": ChoiceAnswer(choice="a", confidence=0.9, probabilities={})},
         usage=SimpleNamespace(input_tokens=1, output_tokens=1, cached_tokens=2, prompt_tokens_details=None),

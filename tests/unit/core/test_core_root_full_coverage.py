@@ -565,7 +565,8 @@ async def test_platform_helpers_cross_platform(tmp_path: Path, monkeypatch: pyte
 
     # safe_subprocess_run: Windows path (env=None and explicit env) and Linux path + fallback
     monkeypatch.setattr(platform_mod, "IS_WINDOWS", True)
-    rc, out, err = await platform_mod.safe_subprocess_run([sys.executable, "-c", "print('hi')"])
+    env_none_cmd = [sys.executable, "-c", "print('hi')"] if sys.platform == "win32" else ["echo", "hi"]
+    rc, out, err = await platform_mod.safe_subprocess_run(env_none_cmd)
     assert rc == 0
     assert "hi" in out
     rc2, out2, err2 = await platform_mod.safe_subprocess_run(
@@ -596,7 +597,11 @@ async def test_platform_helpers_cross_platform(tmp_path: Path, monkeypatch: pyte
         raise NotImplementedError("selector loop")
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", raise_not_impl)
-    rc3, out3, _ = await platform_mod.safe_subprocess_run([sys.executable, "-c", "print('fb')"], cwd=tmp_path, env={})
+    ld_lib = os.environ.get("LD_LIBRARY_PATH", "")
+    fb_env = {"LD_LIBRARY_PATH": ld_lib} if sys.platform != "win32" and ld_lib else {}
+    rc3, out3, _ = await platform_mod.safe_subprocess_run(
+        [sys.executable, "-c", "print('fb')"], cwd=tmp_path, env=fb_env
+    )
     assert rc3 == 0 and "fb" in out3
 
     # get_platform_info

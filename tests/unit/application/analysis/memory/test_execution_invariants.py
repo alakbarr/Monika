@@ -323,14 +323,11 @@ async def test_fxssi_sentiment_time_series_history_persistence():
     mock_session = create_mock_async_session()
 
     fetcher = FXSSISentimentFetcher(session=mock_session, headless=True)
-    fetcher.fetch_sync = MagicMock(
+    fetcher.afetch_via_http = AsyncMock(
         return_value={
-            "source": "fxssi",
-            "fetched_at": "2026-08-29T10:00:00Z",
-            "ratios": {
-                "EURUSD": {"long_percent": 45.0, "short_percent": 55.0, "long_short_ratio": 0.8182},
-                "XAUUSD": {"long_percent": 70.0, "short_percent": 30.0, "long_short_ratio": 2.3333},
-            },
+            "EURUSD": {"long_percent": 45.0, "short_percent": 55.0, "long_short_ratio": 0.8182},
+            "XAUUSD": {"long_percent": 70.0, "short_percent": 30.0, "long_short_ratio": 2.3333},
+            "GBPUSD": {"long_percent": 52.0, "short_percent": 48.0, "long_short_ratio": 1.0833},
         }
     )
 

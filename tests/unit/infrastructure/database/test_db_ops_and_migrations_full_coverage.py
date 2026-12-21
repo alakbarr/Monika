@@ -393,6 +393,8 @@ async def test_maintenance_and_reset_paper_trading_full_branches(
 
 
 def test_fts5_repair_wal_and_lifecycle_full_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TEST_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("MONIKA_DATA_DIR", str(tmp_path))
 
     assert sanitize_fts5_term('hello "world"*') == "hello world"

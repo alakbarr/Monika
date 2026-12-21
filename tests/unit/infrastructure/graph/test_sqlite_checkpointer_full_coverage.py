@@ -34,6 +34,8 @@ def _make_config(thread_id: str, checkpoint_ns: str = "", checkpoint_id: str | N
 
 
 def test_default_db_path_and_integrity_reindex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TEST_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("MONIKA_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("MONIKA_BASE_DIR", str(tmp_path))
     saver = SqliteCheckpointSaver(db_path=None, load_limit=0)

@@ -68,6 +68,7 @@ def test_alembic_0012_upgrade_downgrade_idempotent(tmp_path: Path) -> None:
         "script_location", str(repo_root / "src" / "monika" / "infrastructure" / "database" / "migrations")
     )
     alembic_cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_file}")
+    alembic_cfg.set_main_option("custom_sqlalchemy_url", f"sqlite:///{db_file}")
 
     command.upgrade(alembic_cfg, "head")
     eng = sa.create_engine(f"sqlite:///{db_file}")

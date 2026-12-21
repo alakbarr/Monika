@@ -1,3 +1,4 @@
+import sys
 import time
 from monika.infrastructure.providers.base_provider import extract_and_parse_json
 
@@ -21,8 +22,9 @@ def test_extract_and_parse_json_performance_on_huge_truncated_payload():
     res = extract_and_parse_json(text)
     elapsed = time.perf_counter() - t0
 
-    # Must complete fast without O(N^2) event loop freeze
-    assert elapsed < 1.5, f"Parsing took {elapsed:.2f}s, exceeding 1.5s freeze safety budget"
+    # Must complete fast without O(N^2) event loop freeze (allow ctrace/coverage instrumentation headroom)
+    budget = 8.0 if sys.gettrace() is not None else 1.5
+    assert elapsed < budget, f"Parsing took {elapsed:.2f}s, exceeding {budget:.1f}s freeze safety budget"
     # Unrepairable garbage must return None rather than a dummy empty dict {}
     assert res is None
 

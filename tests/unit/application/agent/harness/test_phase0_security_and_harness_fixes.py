@@ -588,6 +588,8 @@ async def test_prompt_routing_non_trading_isolation_and_session_tag_placement() 
 async def test_session_isolated_kanban_taskboard_and_portable_data_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("TEST_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("MONIKA_DATA_DIR", str(tmp_path / "portable_data"))
     monkeypatch.setattr(kanban_tools, "_KANBAN_DIR", tmp_path / "portable_data")
     monkeypatch.setattr(kanban_tools, "_KANBAN_FILE", tmp_path / "portable_data" / "kanban_board.json")

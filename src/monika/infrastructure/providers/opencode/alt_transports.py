@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import math
 import secrets
@@ -107,6 +108,15 @@ async def dispatch_messages(
     billing_source = ""
     opencode_meta: dict[str, Any] = {}
     stop_reason = "end_turn"
+
+    if "temperature" in req_kwargs:
+        _stream_params = inspect.signature(client.messages.stream).parameters
+        if "temperature" not in _stream_params and not any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in _stream_params.values()
+        ):
+            _eb = dict(req_kwargs.get("extra_body") or {})
+            _eb["temperature"] = req_kwargs.pop("temperature")
+            req_kwargs["extra_body"] = _eb
 
     async with asyncio.timeout(stream_cfg.safety_timeout):
         async with client.messages.stream(**req_kwargs) as stream:

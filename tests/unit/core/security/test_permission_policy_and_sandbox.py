@@ -557,8 +557,10 @@ async def test_terminal_process_engine_win32_job_kills_grandchild_and_docker_pat
             f"pathlib.Path({str(pid_file)!r}).write_text(str(p.pid), encoding='utf-8'); "
             "time.sleep(60)"
         )
-        spawn_cmd = f"{exe} -c {shlex.quote(inner)}"
-        timeout_cmd = f'{exe} -c "import time; time.sleep(20)"'
+        ld_lib = os.environ.get("LD_LIBRARY_PATH", "")
+        ld_prefix = f"LD_LIBRARY_PATH={shlex.quote(ld_lib)} " if ld_lib else ""
+        spawn_cmd = f"{ld_prefix}{exe} -c {shlex.quote(inner)}"
+        timeout_cmd = f'{ld_prefix}{exe} -c "import time; time.sleep(20)"'
     bg = engine.execute(command=spawn_cmd, workdir=str(tmp_path), background=True, timeout=60)
     assert bg["success"] is True
 

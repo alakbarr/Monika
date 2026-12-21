@@ -68,8 +68,8 @@ def extract_frontend_api_paths() -> Set[tuple[str, str]]:
             if cleaned:
                 calls.add((verb_map.get(fn_name, fn_name.upper()), cleaned))
         for fn_name, raw_line in pattern_template.findall(content):
-            base = raw_line.split("?")[0]
-            base = re.sub(r"\$\{[^}]*\?.*", "", base)
+            base = re.sub(r"\$\{[^}]*\?.*", "", raw_line)
+            base = base.split("?")[0]
             base = re.sub(r"\$\{qs.*", "", base)
             norm = re.sub(r"\$\{[^}]+\}", "{param}", base).rstrip("`").rstrip("/")
             if norm:

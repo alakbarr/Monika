@@ -770,6 +770,7 @@ async def test_db_wal_telemetry_env_final_gaps(
             assert fts_obj.search("hello") == []
 
     # session_db_wal lines 56-61, 89, 109-112, 133-134, 148-151, 158, 163-164, 176-179, 227-232, 558-561, 573-574, 577->exit
+    orig_platform = sys.platform
     monkeypatch.setattr(sys, "platform", "linux")
     fake_fin = SimpleNamespace(RLIMIT_NOFILE=7, RLIM_INFINITY=-1, getrlimit=lambda _r: (100, 100))
     orig_res = sys.modules.get("resource")
@@ -796,7 +797,7 @@ async def test_db_wal_telemetry_env_final_gaps(
             sys.modules.pop("resource", None)
         else:
             sys.modules.__setitem__("resource", orig_res)
-        monkeypatch.setattr(sys, "platform", "win32")
+        monkeypatch.setattr(sys, "platform", orig_platform)
 
     class _BadCloser:
         def close(self) -> None:

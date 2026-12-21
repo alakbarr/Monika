@@ -850,16 +850,13 @@ async def test_log_stream_service_full_coverage(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(_builtins, "open", orig_open)
 
     # Stat OSError on tail start + chunk read
-    stat_calls = 0
+    flaky_active = True
     orig_stat = Path.stat
     resolved_tail = tail_target.resolve()
 
     def _flaky_stat(self_p: Path, *args: Any, **kwargs: Any) -> Any:
-        nonlocal stat_calls
-        if self_p == resolved_tail:
-            stat_calls += 1
-            if stat_calls <= 2:
-                raise OSError("stat fail")
+        if flaky_active and self_p == resolved_tail:
+            raise OSError("stat fail")
         return orig_stat(self_p, *args, **kwargs)
 
     monkeypatch.setattr(log_mod.Path, "stat", _flaky_stat)
@@ -870,6 +867,7 @@ async def test_log_stream_service_full_coverage(tmp_path: Path, monkeypatch: pyt
     t_wait.cancel()
     with pytest.raises(asyncio.CancelledError):
         await t_wait
+    flaky_active = False
 
     # Deterministic cancellation while tail is asleep inside asyncio.sleep(5.0)
     monkeypatch.setattr(log_mod.Path, "stat", orig_stat)

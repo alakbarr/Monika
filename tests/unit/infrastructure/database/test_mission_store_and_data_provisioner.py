@@ -82,6 +82,8 @@ def _make_trial(
 
 @pytest.mark.asyncio
 async def test_mission_store_default_path_and_wal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TEST_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("MONIKA_DATA_DIR", str(tmp_path))
     repo = SQLiteMissionStoreRepo()
     assert isinstance(repo, MissionStorePort)

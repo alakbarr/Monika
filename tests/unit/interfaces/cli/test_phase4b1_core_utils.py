@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import runpy
 import sys
 from datetime import datetime, timezone
@@ -199,7 +200,7 @@ def test_harness_audit_sync_main_and_dunder_main(monkeypatch: pytest.MonkeyPatch
 
 
 def test_width_budget_and_responsive_table(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(width_budget_mod.shutil, "get_terminal_size", lambda fallback: SimpleNamespace(columns=120))
+    monkeypatch.setattr(width_budget_mod.shutil, "get_terminal_size", lambda fallback: os.terminal_size((120, 24)))
     assert width_budget_mod.compute_progressive_width_budget(terminal_width=None)
     assert width_budget_mod.compute_progressive_width_budget(terminal_width=True)
     assert width_budget_mod.compute_progressive_width_budget(terminal_width=0)

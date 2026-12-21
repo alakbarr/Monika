@@ -486,7 +486,7 @@ async def test_fallback_wrapper_run_tool_agent_forwards_kwargs_to_openai_and_ope
     mock_or_sdk.chat.completions.create = AsyncMock(side_effect=_fake_or_create)
 
     with (
-        patch.dict("os.environ", {"OPENROUTER_API_KEY": "sk-or-test"}),
+        patch.dict("os.environ", {"OPENROUTER_API_KEY": "sk-or-test", "DEEPSEEK_API_KEY": "sk-ds-test"}),
         patch("openai.AsyncOpenAI", return_value=mock_or_sdk),
         patch(
             "monika.infrastructure.llm.rate_limiting.openrouter_rate_limiter.OpenRouterRateLimiter.try_acquire",
