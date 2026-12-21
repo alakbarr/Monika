@@ -27,34 +27,46 @@ impl std::error::Error for MonikaError {}
 
 pub type Result<T> = std::result::Result<T, MonikaError>;
 
+/// Non-generic panic-catching trampoline shared across all C-ABI guards.
+#[inline(never)]
+fn catch_unwind_ok(f: &mut dyn FnMut()) -> bool {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_ok()
+}
+
 /// Wrap a C-ABI boundary closure so no Rust panic can unwind into FFI callers.
 #[inline]
 pub fn ffi_guard<T, F>(fallback: T, f: F) -> T
 where
     F: FnOnce() -> T,
 {
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
-        Ok(val) => val,
-        Err(_) => fallback,
-    }
+    let mut out = fallback;
+    let mut cell = Some(f);
+    let _ = catch_unwind_ok(&mut || {
+        cell.take().into_iter().for_each(|cb| {
+            out = cb();
+        });
+    });
+    out
 }
 
 /// Non-generic i32 C-ABI panic guard (avoids monomorphization bloat for 100% branch coverage).
 #[inline(never)]
 pub fn ffi_guard_i32(f: &mut dyn FnMut() -> i32) -> i32 {
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
-        Ok(val) => val,
-        Err(_) => -1,
-    }
+    let mut out = -1;
+    let _ = catch_unwind_ok(&mut || {
+        out = f();
+    });
+    out
 }
 
 /// Non-generic f64 C-ABI panic guard (avoids monomorphization bloat for 100% branch coverage).
 #[inline(never)]
 pub fn ffi_guard_f64(fallback: f64, f: &mut dyn FnMut() -> f64) -> f64 {
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
-        Ok(val) => val,
-        Err(_) => fallback,
-    }
+    let mut out = fallback;
+    let _ = catch_unwind_ok(&mut || {
+        out = f();
+    });
+    out
 }
 
 #[cfg(test)]
