@@ -34,6 +34,7 @@ from monika.infrastructure.ml.timesfm.calibration import (
     load_calibration_state,
     pinball_loss_bps,
     save_calibration_state,
+    timeframe_step_timedelta,
     update_split_tail_and_hedge_state,
     utc_date_iso,
 )
@@ -56,8 +57,8 @@ def _ensure_utc(dt: datetime) -> datetime:
 def _compute_unit_matched_expert_losses(
     sota_meta: Mapping[str, Any] | None,
     actual_ret: float,
-) -> Optional[List[float]]:
-    """Evaluate causal return-space Pinball Loss (bps) for each active SOTA pool expert."""
+) -> Optional[List[float | None]]:
+    """Evaluate causal return-space Pinball Loss (bps) across fixed 4-slot SOTA pool experts."""
     if not isinstance(sota_meta, Mapping) or not math.isfinite(actual_ret):
         return None
     raw_deciles = sota_meta.get("experts_ret_deciles")
@@ -71,16 +72,24 @@ def _compute_unit_matched_expert_losses(
     yz_vals = [float(x) for x in yz_dec[:9]]
     if not (all(math.isfinite(x) for x in lr_vals) and all(math.isfinite(x) for x in yz_vals)):
         return None
-    losses: List[float] = [
-        pinball_loss_bps(actual_ret, lr_vals),
-        pinball_loss_bps(actual_ret, yz_vals),
-    ]
+    yzc_loss: float | None = None
     yzc_dec = raw_deciles.get("yz_cross")
     if isinstance(yzc_dec, list) and len(yzc_dec) >= 9:
         yzc_vals = [float(x) for x in yzc_dec[:9]]
         if all(math.isfinite(x) for x in yzc_vals):
-            losses.append(pinball_loss_bps(actual_ret, yzc_vals))
-    return losses
+            yzc_loss = pinball_loss_bps(actual_ret, yzc_vals)
+    ewma_loss: float | None = None
+    ewma_dec = raw_deciles.get("ewma")
+    if isinstance(ewma_dec, list) and len(ewma_dec) >= 9:
+        ewma_vals = [float(x) for x in ewma_dec[:9]]
+        if all(math.isfinite(x) for x in ewma_vals):
+            ewma_loss = pinball_loss_bps(actual_ret, ewma_vals)
+    return [
+        pinball_loss_bps(actual_ret, lr_vals),
+        pinball_loss_bps(actual_ret, yz_vals),
+        yzc_loss,
+        ewma_loss,
+    ]
 
 
 async def compute_sota_pool_via_sidecar(
@@ -106,9 +115,33 @@ async def compute_sota_pool_via_sidecar(
     if lr_ctx.size < 16 or yz_ctx.size < 16:
         return None
 
+    yz_item: Dict[str, Any] = {
+        "context": [float(v) for v in yz_ctx],
+        "horizon": horizon_steps,
+        "use_linear_detrending": False,
+        "use_znorm": True,
+        "padding_mode": "edge",
+    }
+    if isinstance(target_df.index, pd.DatetimeIndex) and timeframe.upper() not in ("D1", "W1"):
+        idx_slice = target_df.index[-yz_ctx.size :]
+        idx_utc = idx_slice.tz_convert("UTC") if idx_slice.tz is not None else idx_slice
+        step_td = timeframe_step_timedelta(timeframe)
+        last_ts = idx_utc[-1]
+        future_hours = [(last_ts + step_td * k).hour for k in range(1, horizon_steps + 1)]
+        all_hours = [int(h) for h in idx_utc.hour] + [int(h) for h in future_hours]
+        yz_item["past_future_covariates"] = [
+            [math.sin(2.0 * math.pi * h / 24.0) for h in all_hours],
+            [math.cos(2.0 * math.pi * h / 24.0) for h in all_hours],
+        ]
+
     items: List[Dict[str, Any]] = [
-        {"context": [float(v) for v in lr_ctx], "horizon": horizon_steps, "use_linear_detrending": False},
-        {"context": [float(v) for v in yz_ctx], "horizon": horizon_steps, "use_linear_detrending": False},
+        {
+            "context": [float(v) for v in lr_ctx],
+            "horizon": horizon_steps,
+            "use_linear_detrending": False,
+            "use_symmetric_averaging": True,
+        },
+        yz_item,
     ]
     if engine.cross_asset_vol_covariates and isinstance(session, AsyncSession):
         cross_yz = await fetch_cross_asset_yz_covariates(
@@ -141,7 +174,7 @@ async def compute_sota_pool_via_sidecar(
     cal_state = (
         await load_calibration_state(session, symbol, timeframe)
         if isinstance(session, AsyncSession) and engine.conformal_cfg.get("enabled", True)
-        else {"s_lo": 1.0, "s_hi": 1.0, "hedge_w": [0.45, 0.25, 0.30]}
+        else {"s_lo": 1.0, "s_hi": 1.0, "hedge_w": [0.25, 0.25, 0.15, 0.35]}
     )
     gen_dt = as_of or clock.now()
     return build_sota_pool_with_meta(
@@ -152,7 +185,7 @@ async def compute_sota_pool_via_sidecar(
         q_yz=batch_out[1],
         q_yz_cross=batch_out[2] if len(batch_out) >= 3 else None,
         horizon_steps=horizon_steps,
-        hedge_weights=cal_state.get("hedge_w", [0.45, 0.25, 0.30]),
+        hedge_weights=cal_state.get("hedge_w", [0.25, 0.25, 0.15, 0.35]),
         s_lo=float(cal_state.get("s_lo", 1.0)),
         s_hi=float(cal_state.get("s_hi", 1.0)),
         use_student_t6=bool(engine.conformal_cfg.get("use_student_t6", True)),

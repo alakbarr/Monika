@@ -7,6 +7,7 @@ import monika.core.primitives.clock as clock
 from monika.application.analysis.calculators.technical_regime_calculator import classify_market_regime
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
+from monika.core.risk.timesfm_routing import resolve_timesfm_timeframe
 from monika.domain.market.instrument_identity import resolve_instrument_identity
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 
@@ -139,7 +140,9 @@ class TimeSeriesMomentum(EdgeStrategy):
             TimesFMEngine = get_timesfm_engine()
             tfm_engine = TimesFMEngine(settings) if TimesFMEngine is not None else None
             tfm_fc = (
-                await tfm_engine.get_latest_forecast(session, symbol, timeframe="H1", max_age_hours=8.0, as_of=now)
+                await tfm_engine.get_latest_forecast(
+                    session, symbol, timeframe=resolve_timesfm_timeframe(self.strategy_id), max_age_hours=8.0, as_of=now
+                )
                 if tfm_engine is not None
                 else None
             )

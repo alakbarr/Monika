@@ -289,6 +289,9 @@ def evaluate_strategy_timesfm_sizing(
             "connors_rsi2_equity": "equity_mr_crash_only",
             "index_ibs_pullback": "index_ibs_tiered",
             "equity_intraday_gap_fade": "gap_fade_3frame",
+            "equity_gap_fade_bear_short": "neutral",
+            "fx_yield_carry_jpy": "neutral",
+            "crypto_asymmetric_trend": "neutral",
             "metals_donchian_trend": "metals_vol_gate",
             "london_gold_breakout": "neutral",
             "crypto_donchian_h4": "crypto_drift_guard",
@@ -298,7 +301,7 @@ def evaluate_strategy_timesfm_sizing(
         return None
 
     if mode == "neutral":
-        return 1.0, "london_gold_neutral"
+        return 1.0, ("london_gold_neutral" if sid == "london_gold_breakout" else f"{sid}_neutral")
 
     if mode == "metals_vol_gate":
         raw_vr = meta.get("horizon_matched_vol_ratio", fallback_vol_ratio)
@@ -309,15 +312,19 @@ def evaluate_strategy_timesfm_sizing(
             return 0.0, "metals_nonfinite_vr_veto"
         chop_max = float(rule.get("chop_vr_max", 0.85))
         exp_min = float(rule.get("expand_vr_min", 1.05))
-        blow_max = float(rule.get("blowoff_vr_max", 1.85))
-        max_m = float(rule.get("max_mult", 1.25))
+        blow_max = float(rule.get("blowoff_vr_max", 2.40))
+        max_m = float(rule.get("max_mult", 1.15))
         miscov_m = float(rule.get("miscov_mult", 0.85))
-        if vr < chop_max:
-            return 0.0, f"metals_chop_veto(vr={vr:.3f}<{chop_max:.2f})"
+        if vr >= blow_max:
+            return 0.50, f"metals_blowoff_throttle(vr={vr:.3f})"
         if bool(meta.get("miscoverage_riskoff", False)):
             return miscov_m, f"metals_miscoverage_riskoff(vr={vr:.3f})"
-        if exp_min <= vr <= blow_max:
-            return max_m, f"metals_vol_expand_boost(vr={vr:.3f})"
+        if vr < chop_max:
+            tilt = round(max(0.80, 0.80 + 0.20 * (vr / chop_max)), 4)
+            return tilt, f"metals_compression_soft_tilt(vr={vr:.3f})"
+        if exp_min <= vr < blow_max:
+            mult = round(min(max_m, 1.0 + (max_m - 1.0) * (vr - exp_min) / max(blow_max - exp_min, 1e-6)), 4)
+            return mult, f"metals_vol_expand_boost(vr={vr:.3f})"
         return 1.0, f"metals_vol_neutral(vr={vr:.3f})"
 
     if mode == "crypto_drift_guard":

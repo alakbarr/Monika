@@ -39,7 +39,6 @@ class TimesFMScheduleProfileConfig(_TimesFMSubConfig):
 
 class TimesFMConformalConfig(_TimesFMSubConfig):
     enabled: bool = True
-    asymmetric_split_tail: bool = True
     alpha_lo: float = Field(default=0.10, ge=0.02, le=0.30)
     alpha_hi: float = Field(default=0.10, ge=0.02, le=0.30)
     aci_gamma: float = Field(default=0.05, ge=0.0, le=0.25)
@@ -52,8 +51,6 @@ class TimesFMConformalConfig(_TimesFMSubConfig):
 
 class TimesFMMeanReversionGateConfig(_TimesFMSubConfig):
     enabled: bool = True
-    on_demand_batch: bool = True
-    use_3frame_market_neutral: bool = True
     benchmark_symbol: str = "US500"
     beta_window_bars: int = Field(default=60, ge=10, le=250)
     applicable_strategies: list[str] = Field(
@@ -71,7 +68,6 @@ class TimesFMMeanReversionGateConfig(_TimesFMSubConfig):
     warmup_min_down_tail_to_sl: float = Field(default=0.65, ge=0.0, le=2.0)
     warmup_max_d1_drift_atr: float = Field(default=0.20, ge=-1.0, le=2.0)
     slot_rerank_blend_weight: float = Field(default=0.50, ge=0.0, le=1.0)
-    include_live_open_quote: bool = True
     fail_closed_on_unavailable: bool = False
 
     @field_validator("per_strategy_drop_quantile")
@@ -95,10 +91,10 @@ class TimesFMStrategySizingRuleConfig(_TimesFMSubConfig):
         "crypto_drift_guard",
     ] = "neutral"
     min_mult: float = Field(default=0.50, ge=0.0, le=1.0)
-    max_mult: float = Field(default=1.25, ge=1.0, le=1.35)
+    max_mult: float = Field(default=1.15, ge=1.0, le=1.35)
     chop_vr_max: float = Field(default=0.85, ge=0.2, le=2.0)
     expand_vr_min: float = Field(default=1.05, ge=0.5, le=3.0)
-    blowoff_vr_max: float = Field(default=1.85, ge=1.0, le=5.0)
+    blowoff_vr_max: float = Field(default=2.40, ge=1.0, le=5.0)
     miscov_mult: float = Field(default=0.85, ge=0.2, le=1.0)
     parabolic_drift_max: float = Field(default=0.60, ge=0.0, le=5.0)
 
@@ -106,7 +102,6 @@ class TimesFMStrategySizingRuleConfig(_TimesFMSubConfig):
 class TimesFMSizingConfig(_TimesFMSubConfig):
     enabled: bool = True
     allow_bounded_boost: bool = True
-    smooth_sigmoid: bool = True
     min_multiplier: float = Field(default=0.65, ge=0.25, le=1.0)
     max_multiplier: float = Field(default=1.25, ge=1.0, le=1.35)
     defensive_only_strategies: list[str] = Field(default_factory=lambda: ["index_ibs_pullback"])
@@ -151,9 +146,7 @@ class TimesFMConfig(_TimesFMSubConfig):
     use_linear_detrending: bool = False
     use_batch_endpoint: bool = True
     multivariate_covariates: list[str] = Field(default_factory=list)
-    macro_covariate_sources: list[str] = Field(default_factory=lambda: ["DXY", "VIX", "US10Y"])
     cross_asset_vol_covariates: bool = True
-    council_representatives_sync: bool = True
     schedule_profiles: list[TimesFMScheduleProfileConfig] = Field(
         default_factory=lambda: [
             TimesFMScheduleProfileConfig(timeframe="H1", horizon_steps=24, context_length=256, cache_ttl_hours=3.5),

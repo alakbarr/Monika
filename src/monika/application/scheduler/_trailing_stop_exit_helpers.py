@@ -186,7 +186,17 @@ async def eval_equity_sma5_d1(
         return True, lock_sl, f"equity_profit_lock (+{profit_lock_mult:.1f} ATR)", None
 
     dyn_cfg = get_timesfm_config(getattr(manager, "settings", None)).get("dynamic_exit")
-    if isinstance(dyn_cfg, dict) and dyn_cfg.get("enabled", False) and not override_cfg.get("partial_tp1_executed"):
+    pos_sid = getattr(pos, "source_strategy_id", None) or override_cfg.get("strategy_id")
+    app_strats = dyn_cfg.get("applicable_strategies") if isinstance(dyn_cfg, dict) else None
+    dyn_applicable = not (
+        isinstance(app_strats, list) and (len(app_strats) == 0 or (pos_sid is not None and pos_sid not in app_strats))
+    )
+    if (
+        isinstance(dyn_cfg, dict)
+        and dyn_cfg.get("enabled", False)
+        and dyn_applicable
+        and not override_cfg.get("partial_tp1_executed")
+    ):
         risk_dist = await resolve_risk_distance(store, session, pos, override_cfg, entry, current_sl)
         sign = 1.0 if pos.direction == "buy" else -1.0
         profit_r = ((current_price - entry) * sign) / risk_dist if risk_dist > 0.0 else 0.0
