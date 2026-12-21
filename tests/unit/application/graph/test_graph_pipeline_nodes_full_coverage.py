@@ -1480,14 +1480,15 @@ def test_risk_gate_node_all_branches(monkeypatch: pytest.MonkeyPatch) -> None:
         )
         assert [s for s, _ in res_rg["approved_trades"]] == ["METALS", "WAIT_DEC", "WAIT_SAME_PX"]
 
-        # Cover MT5 non-dict, null equity, valid live equity (184->193, 186->193, 189, 193->213), zero lots (318->325, 326), no settings (117->119, 487->490)
+        # Cover MT5 non-dict, null equity, valid live equity, and fail-closed zero-lot rejection (no 0.01 fallback)
         for mt5_c in (_MT5NonDict(), _MT5NullEq(), _MT5ValidEq()):
             sched_rg._mt5 = mt5_c
             sched_rg._position_sizer = _FakeSizer2(fail=False, lots=0.0)
-            await rg_mod.risk_gate_node(
+            res_zero = await rg_mod.risk_gate_node(
                 {"summary": {}, "actionable_trades": [("OK", {"decision": "buy", "lot_size": 0.0})]},
                 config={"configurable": {"scheduler": sched_rg}},
             )
+            assert res_zero["approved_trades"] == []
 
         sched_noset = SimpleNamespace(_risk_gate=_FakeRG(), _position_sizer=_FakeSizer2(lots=0.1))
         await rg_mod.risk_gate_node(
@@ -1495,13 +1496,27 @@ def test_risk_gate_node_all_branches(monkeypatch: pytest.MonkeyPatch) -> None:
             config={"configurable": {"scheduler": sched_noset}},
         )
 
-        # PreCommit exception & Step 4 exception & auto_execute=True & negotiable route
+        # Fail-closed sizer exception rejects candidate prior to Step 5 (also covers unparseable lot_size & macro council branch)
         sched_rg._position_sizer = _FakeSizer2(fail=True)
         sched_rg.settings["trading"]["auto_execute"] = True
+        assert (
+            await rg_mod.risk_gate_node(
+                {
+                    "summary": {},
+                    "actionable_trades": [
+                        ("OK", {"decision": "buy", "lot_size": "bad"}),
+                        ("EURUSD", {"decision": "buy", "lot_size": 0.0, "source_strategy_id": "macro_regime_council"}),
+                    ],
+                },
+                config={"configurable": {"scheduler": sched_rg}},
+            )
+        )["approved_trades"] == []
+
+        # Decoupled PreCommit exception test with valid lot_size so Step 5 init exception branch stays covered
         _FakePreCommit.fail_init = True
         assert (
             await rg_mod.risk_gate_node(
-                {"summary": {}, "actionable_trades": [("OK", {"decision": "buy", "lot_size": 0.0})]},
+                {"summary": {}, "actionable_trades": [("OK", {"decision": "buy", "lot_size": 0.1})]},
                 config={"configurable": {"scheduler": sched_rg}},
             )
         )["approved_trades"] == []
