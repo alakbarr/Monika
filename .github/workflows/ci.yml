@@ -149,7 +149,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install -e ".[dev,doc]"
-          pip install "six>=1.16.0"
 
       - name: Setup Configuration from Template
         run: |
@@ -247,7 +246,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install -e ".[dev,doc]"
-          pip install "six>=1.16.0"
 
       - name: Setup Configuration from Template
         shell: pwsh
