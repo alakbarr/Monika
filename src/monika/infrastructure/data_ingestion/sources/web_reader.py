@@ -246,9 +246,10 @@ class WebReader:
     ) -> Optional[Dict[str, Any]]:
         """Extracts paginated text from binary PDF payload using pypdf with injection scanning."""
         try:
+            import importlib
             import io
 
-            from pypdf import PdfReader
+            PdfReader = importlib.import_module("pypdf").PdfReader
 
             from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 

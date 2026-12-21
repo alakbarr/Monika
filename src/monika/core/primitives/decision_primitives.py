@@ -11,6 +11,7 @@ import math
 from typing import Any, Literal, Union
 
 from typesafe_sdk import (
+    Answer,
     Choice,
     ChoiceAnswer,
     Noul,
@@ -600,7 +601,7 @@ def parse_decisions_json_response(
     if not isinstance(raw_answers, Mapping):
         raise ValueError("Decisions API response missing valid 'answers' object.")
 
-    answers: dict[str, Union[ChoiceAnswer, ScoreAnswer, NoulAnswer]] = {}
+    answers: dict[str, Answer] = {}
     boxes: dict[str, BoxAnswer] = {}
     for q_name, ans in raw_answers.items():
         if not isinstance(ans, Mapping):

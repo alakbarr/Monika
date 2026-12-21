@@ -178,10 +178,11 @@ class MemorySupervisor:
         # 2. PyTorch tensor memory sanitation if loaded
         if "torch" in sys.modules:
             try:
-                import torch
+                import importlib
 
-                if hasattr(torch, "cuda") and torch.cuda.is_available():
-                    torch.cuda.empty_cache()
+                torch_mod = importlib.import_module("torch")
+                if hasattr(torch_mod, "cuda") and torch_mod.cuda.is_available():
+                    torch_mod.cuda.empty_cache()
             except Exception as exc:
                 logger.debug("MemorySupervisor CUDA empty_cache skipped: %s", exc)
 

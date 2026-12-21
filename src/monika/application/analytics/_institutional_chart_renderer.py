@@ -168,22 +168,18 @@ def _resolve_causal_x(
     if raw_ts is None:
         return None if nearest_within_index else default_start
     ts_norm = _to_naive_utc(raw_ts)
-    if ts_norm is None or len(naive_index) == 0:
+    idx_list = naive_index.tolist()
+    if ts_norm is None or not idx_list:
         return None if nearest_within_index else default_start
 
-    if ts_norm <= naive_index[0]:
-        return None if (nearest_within_index and ts_norm < naive_index[0]) else 0
-    if ts_norm >= naive_index[-1]:
-        return (
-            len(naive_index) - 1
-            if ts_norm == naive_index[-1]
-            else (None if nearest_within_index else len(naive_index) - 1)
-        )
-    idx_list = naive_index.tolist()
+    if ts_norm <= idx_list[0]:
+        return None if (nearest_within_index and ts_norm < idx_list[0]) else 0
+    if ts_norm >= idx_list[-1]:
+        return len(idx_list) - 1 if ts_norm == idx_list[-1] else (None if nearest_within_index else len(idx_list) - 1)
     pos = bisect.bisect_left(idx_list, ts_norm)
     if pos > 0 and abs(idx_list[pos] - ts_norm) > abs(ts_norm - idx_list[pos - 1]):
         pos -= 1
-    return min(max(pos, 0), len(naive_index) - 1)
+    return min(max(pos, 0), len(idx_list) - 1)
 
 
 def _place_non_overlapping_labels(

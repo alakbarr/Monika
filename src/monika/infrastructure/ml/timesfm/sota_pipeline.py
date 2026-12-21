@@ -128,7 +128,7 @@ async def compute_sota_pool_via_sidecar(
         step_td = timeframe_step_timedelta(timeframe)
         last_ts = idx_utc[-1]
         future_hours = [(last_ts + step_td * k).hour for k in range(1, horizon_steps + 1)]
-        all_hours = [int(h) for h in idx_utc.hour] + [int(h) for h in future_hours]
+        all_hours = [int(h) for h in idx_utc.hour.tolist()] + [int(h) for h in future_hours]
         yz_item["past_future_covariates"] = [
             [math.sin(2.0 * math.pi * h / 24.0) for h in all_hours],
             [math.cos(2.0 * math.pi * h / 24.0) for h in all_hours],

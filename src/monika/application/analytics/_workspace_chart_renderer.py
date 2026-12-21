@@ -570,7 +570,7 @@ def _resolve_drawing_x(df: pd.DataFrame, raw_time: Any) -> float:
         else:
             ts = pd.to_datetime(raw_time, utc=True)
         idx_dt = pd.to_datetime(df.index, utc=True)
-        diffs = np.abs((idx_dt - ts).total_seconds().to_numpy(dtype=float))
+        diffs = np.abs(np.asarray(idx_dt - ts, dtype="timedelta64[ns]").astype(np.float64))
         return float(int(np.argmin(diffs)))
     except Exception:
         return float(max(0, n - 1))

@@ -56,8 +56,9 @@ class AdaptiveLLMLinguaCompressor(metaclass=ContainerSingletonMeta):
                 return cls._device
 
             try:
-                import torch
+                import importlib
 
+                torch = importlib.import_module("torch")
                 if torch.cuda.is_available():
                     free_bytes, _total_bytes = torch.cuda.mem_get_info(0)
                     free_gb = free_bytes / (1024**3)

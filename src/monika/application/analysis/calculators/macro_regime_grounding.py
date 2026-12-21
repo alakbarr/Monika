@@ -101,7 +101,7 @@ def _bars_to_df(bars: list[dict[str, Any]]) -> Optional[pd.DataFrame]:
             return None
         df[col] = pd.to_numeric(df[col], errors="coerce")
     df = df.dropna(subset=["open", "high", "low", "close"]).reset_index(drop=True)
-    if df.empty or (df["close"] <= 0.0).any():
+    if df.empty or bool((df["close"] <= 0.0).any()):
         return None
     return df
 

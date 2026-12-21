@@ -6,10 +6,10 @@ from collections.abc import Mapping, Sequence
 import hashlib
 import math
 import re
-from typing import TYPE_CHECKING, Any, Union
+from typing import TYPE_CHECKING, Any, Protocol
 
 import msgspec
-from typesafe_sdk import ChoiceAnswer, NoulAnswer, ScoreAnswer, SystemOneResponse as DecisionResponse, Usage
+from typesafe_sdk import Answer, NoulAnswer, SystemOneResponse as DecisionResponse, Usage
 
 _VALID_KEY_CHARS_RE = re.compile(r"[^A-Za-z0-9_-]+")
 _MULTI_UNDERSCORE_RE = re.compile(r"_+")
@@ -230,11 +230,11 @@ class BoxAnswer(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def _build_rich_decision_models(
-    noul_base: type[NoulAnswer],
-    response_base: type[DecisionResponse],
-) -> tuple[type[NoulAnswer], type[DecisionResponse]]:
+    noul_base: type[object],
+    response_base: type[object],
+) -> tuple[type[object], type[object]]:
     """Build RichNoulAnswer and RichDecisionResponse for msgspec (0.6.x) or pydantic (0.7.x+) SDK bases."""
-    if issubclass(noul_base, msgspec.Struct):
+    if issubclass(noul_base, msgspec.Struct) and issubclass(response_base, msgspec.Struct):
 
         class _MsgspecRichNoulAnswer(noul_base, frozen=True, kw_only=True):
             confidence: float | None = None
@@ -248,7 +248,10 @@ def _build_rich_decision_models(
         _MsgspecRichDecisionResponse.__qualname__ = "RichDecisionResponse"
         return _MsgspecRichNoulAnswer, _MsgspecRichDecisionResponse
 
-    from pydantic import ConfigDict, PrivateAttr
+    from pydantic import BaseModel, ConfigDict, PrivateAttr
+
+    if not (issubclass(noul_base, BaseModel) and issubclass(response_base, BaseModel)):
+        raise TypeError("Decision SDK bases must subclass msgspec.Struct or pydantic.BaseModel.")
 
     class _PydanticRichNoulAnswer(noul_base):
         model_config = ConfigDict(frozen=True)
@@ -262,10 +265,10 @@ def _build_rich_decision_models(
             super().__init__(**data)
             object.__setattr__(self, "_extra_boxes", dict(boxes) if boxes is not None else {})
 
-        @property
-        def boxes(self) -> dict[str, BoxAnswer]:
+        def get_boxes(self) -> dict[str, BoxAnswer]:
             return self._extra_boxes
 
+    setattr(_PydanticRichDecisionResponse, "boxes", property(_PydanticRichDecisionResponse.get_boxes))
     _PydanticRichNoulAnswer.__name__ = "RichNoulAnswer"
     _PydanticRichNoulAnswer.__qualname__ = "RichNoulAnswer"
     _PydanticRichDecisionResponse.__name__ = "RichDecisionResponse"
@@ -275,24 +278,23 @@ def _build_rich_decision_models(
 
 if TYPE_CHECKING:
 
-    class RichNoulAnswer(NoulAnswer, frozen=True):
-        confidence: float | None = None
+    class _RichNoulCtor(Protocol):
+        def __call__(self, *, noul: float, confidence: float | None = None) -> NoulAnswer:
+            raise AssertionError("TYPE_CHECKING only")
 
-        def __init__(self, *, noul: float, confidence: float | None = None) -> None:
-            return None
-
-    class RichDecisionResponse(DecisionResponse, frozen=True):
-        boxes: dict[str, BoxAnswer]
-
-        def __init__(
+    class _RichDecisionResponseCtor(Protocol):
+        def __call__(
             self,
             *,
             model: str,
-            answers: Mapping[str, Union[ChoiceAnswer, ScoreAnswer, NoulAnswer]],
+            answers: Mapping[str, Answer],
             usage: Usage,
             boxes: dict[str, BoxAnswer] | None = None,
-        ) -> None:
-            return None
+        ) -> DecisionResponse:
+            raise AssertionError("TYPE_CHECKING only")
+
+    RichNoulAnswer: _RichNoulCtor
+    RichDecisionResponse: _RichDecisionResponseCtor
 
 else:
     RichNoulAnswer, RichDecisionResponse = _build_rich_decision_models(NoulAnswer, DecisionResponse)

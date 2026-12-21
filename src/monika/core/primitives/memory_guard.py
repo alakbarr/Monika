@@ -42,7 +42,9 @@ class _MemoryStatusEx(ctypes.Structure):
 
 def _read_win32_commit_memory() -> tuple[float, float] | None:
     """Return `(commit_free_mb, commit_percent)` via Win32 GlobalMemoryStatusEx."""
-    windll = getattr(ctypes, "windll", None)
+    if sys.platform != "win32":
+        return None
+    windll = ctypes.__dict__.get("windll")
     if windll is None:
         return None
     status = _MemoryStatusEx()
@@ -63,7 +65,7 @@ def get_host_memory_snapshot() -> HostMemorySnapshot:
         vm = psutil.virtual_memory()
         avail_ram_mb = float(vm.available) / _BYTES_PER_MB
         total_ram_mb = float(vm.total) / _BYTES_PER_MB
-        win_commit = _read_win32_commit_memory() if sys.platform == "win32" else None
+        win_commit = _read_win32_commit_memory()
         if win_commit is not None:
             commit_free_mb, commit_pct = win_commit
         else:

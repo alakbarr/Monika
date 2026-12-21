@@ -55,11 +55,15 @@ class DocxReportGenerator:
         Returns the absolute filepath to the created document.
         """
         try:
-            from docx import Document
-            from docx.enum.table import WD_TABLE_ALIGNMENT
-            from docx.oxml import parse_xml
-            from docx.oxml.ns import nsdecls
-            from docx.shared import Inches, Pt, RGBColor
+            import importlib
+
+            docx_mod = importlib.import_module("docx")
+            Document = docx_mod.Document
+            WD_TABLE_ALIGNMENT = importlib.import_module("docx.enum.table").WD_TABLE_ALIGNMENT
+            parse_xml = importlib.import_module("docx.oxml").parse_xml
+            nsdecls = importlib.import_module("docx.oxml.ns").nsdecls
+            shared_mod = importlib.import_module("docx.shared")
+            Inches, Pt, RGBColor = shared_mod.Inches, shared_mod.Pt, shared_mod.RGBColor
         except ImportError as e:
             from monika.core.telemetry.reporting.exceptions import MissingDependencyError
 

@@ -440,3 +440,9 @@ def test_build_rich_decision_models_supports_pydantic_sdk_v07_bases() -> None:
     assert resp.boxes["b"] == bx
     resp_empty = PydRichResp(model="jev-latest")
     assert resp_empty.boxes == {}
+
+    class _UnsupportedBase:
+        pass
+
+    with pytest.raises(TypeError, match="msgspec.Struct or pydantic.BaseModel"):
+        _build_rich_decision_models(_UnsupportedBase, _UnsupportedBase)

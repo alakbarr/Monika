@@ -57,10 +57,13 @@ class PptxDeckGenerator:
         Returns the absolute filepath to the created presentation.
         """
         try:
-            from pptx import Presentation
-            from pptx.dml.color import RGBColor
-            from pptx.enum.shapes import MSO_SHAPE
-            from pptx.util import Inches, Pt
+            import importlib
+
+            Presentation = importlib.import_module("pptx").Presentation
+            RGBColor = importlib.import_module("pptx.dml.color").RGBColor
+            MSO_SHAPE = importlib.import_module("pptx.enum.shapes").MSO_SHAPE
+            util_mod = importlib.import_module("pptx.util")
+            Inches, Pt = util_mod.Inches, util_mod.Pt
         except ImportError as e:
             from monika.core.telemetry.reporting.exceptions import MissingDependencyError
 
@@ -254,7 +257,10 @@ class PptxDeckGenerator:
         return str(target_path)
 
     def _add_slide_header(self, slide, title_text, navy_color, gold_color):
-        from pptx.util import Inches, Pt
+        import importlib
+
+        util_mod = importlib.import_module("pptx.util")
+        Inches, Pt = util_mod.Inches, util_mod.Pt
 
         header_box = slide.shapes.add_textbox(Inches(1.0), Inches(0.6), Inches(11.333), Inches(1.0))
         tf = header_box.text_frame
@@ -266,9 +272,12 @@ class PptxDeckGenerator:
         p.font.name = "Calibri"
 
     def _add_bullet_cards(self, slide, items, slide_width, navy_color, dark_gray):
-        from pptx.dml.color import RGBColor
-        from pptx.enum.shapes import MSO_SHAPE
-        from pptx.util import Inches, Pt
+        import importlib
+
+        RGBColor = importlib.import_module("pptx.dml.color").RGBColor
+        MSO_SHAPE = importlib.import_module("pptx.enum.shapes").MSO_SHAPE
+        util_mod = importlib.import_module("pptx.util")
+        Inches, Pt = util_mod.Inches, util_mod.Pt
 
         card_width = Inches(5.4)
         card_height = Inches(2.2)
@@ -310,9 +319,12 @@ class PptxDeckGenerator:
             p_desc.space_before = Pt(8)
 
     def _add_metric_grid(self, slide, metrics, slide_width, navy_color, gold_color):
-        from pptx.dml.color import RGBColor
-        from pptx.enum.shapes import MSO_SHAPE
-        from pptx.util import Inches, Pt
+        import importlib
+
+        RGBColor = importlib.import_module("pptx.dml.color").RGBColor
+        MSO_SHAPE = importlib.import_module("pptx.enum.shapes").MSO_SHAPE
+        util_mod = importlib.import_module("pptx.util")
+        Inches, Pt = util_mod.Inches, util_mod.Pt
 
         card_width = Inches(3.5)
         card_height = Inches(2.2)

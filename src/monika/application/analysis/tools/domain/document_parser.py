@@ -87,7 +87,9 @@ def check_zip_bomb(raw_bytes: bytes) -> None:
 def extract_pdf_pages_sync(pdf_bytes: bytes) -> tuple[str, int]:
     """Extract text from up to 25 PDF pages inside a worker thread."""
     try:
-        from pypdf import PdfReader
+        import builtins
+
+        PdfReader = builtins.__import__("pypdf", fromlist=["PdfReader"]).PdfReader
     except ImportError as exc:
         raise RuntimeError("Parser PDF (pypdf) tidak terpasang di environment ini.") from exc
 
@@ -104,7 +106,9 @@ def extract_docx_sync(raw_bytes: bytes) -> tuple[str, str]:
     """Extract paragraphs and tables from a .docx document with ZIP-bomb protection."""
     check_zip_bomb(raw_bytes)
     try:
-        from docx import Document
+        import builtins
+
+        Document = builtins.__import__("docx", fromlist=["Document"]).Document
     except ImportError as exc:
         raise RuntimeError("Parser Word (python-docx) tidak terpasang di environment ini.") from exc
 

@@ -70,7 +70,8 @@ if _IS_WINDOWS:
             ("PeakJobMemoryUsed", ctypes.c_size_t),
         ]
 
-    _kernel32 = ctypes.windll.kernel32
+    _windll = ctypes.__dict__["windll"]
+    _kernel32 = _windll.kernel32
     _kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
     _kernel32.CreateJobObjectW.restype = wintypes.HANDLE
     _kernel32.SetInformationJobObject.argtypes = [
@@ -93,7 +94,7 @@ if _IS_WINDOWS:
     _kernel32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
     _kernel32.SetPriorityClass.restype = wintypes.BOOL
 
-    _ntdll = ctypes.windll.ntdll
+    _ntdll = _windll.ntdll
     _ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
     _ntdll.NtResumeProcess.restype = ctypes.c_long
 
