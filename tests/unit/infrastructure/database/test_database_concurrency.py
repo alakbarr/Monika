@@ -235,3 +235,33 @@ class TestDatabaseConcurrency:
             )
             count_bulk = res_bulk.scalar()
             assert count_bulk == 15
+
+
+@pytest.mark.asyncio
+async def test_sqlite_memory_url_encoded_sqlalchemy21(db_session, monkeypatch: pytest.MonkeyPatch) -> None:
+    """SQLAlchemy 2.1 str(url) encodes :memory: as %3Amemory%3A; durable-only helpers must treat it as in-memory."""
+    from types import SimpleNamespace
+
+    from monika.infrastructure.database._sqlite_concurrency import (
+        is_sqlite_memory_url,
+        refresh_sqlite_session_for_write,
+    )
+    from monika.infrastructure.database.repositories.execution_order_store_repository import (
+        SqlAlchemyExecutionOrderStoreRepository,
+    )
+
+    class _EncodedMemoryUrl:
+        database = "not-literal-memory"
+
+        def __str__(self) -> str:
+            return "sqlite+aiosqlite:///%3Amemory%3A"
+
+    assert is_sqlite_memory_url(_EncodedMemoryUrl()) is True
+    assert is_sqlite_memory_url("sqlite+aiosqlite:///tmp/real.db") is False
+    monkeypatch.setattr(
+        db_session,
+        "get_bind",
+        lambda: SimpleNamespace(dialect=SimpleNamespace(name="sqlite"), url=_EncodedMemoryUrl()),
+    )
+    assert await refresh_sqlite_session_for_write(db_session) is False
+    assert await SqlAlchemyExecutionOrderStoreRepository().commit_sqlite_intent_if_durable(tx=db_session) is False

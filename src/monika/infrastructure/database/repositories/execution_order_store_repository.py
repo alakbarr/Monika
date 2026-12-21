@@ -94,8 +94,9 @@ class SqlAlchemyExecutionOrderStoreRepository(ExecutionOrderStorePort):
         bind = bind_fn()
         if getattr(getattr(bind, "dialect", None), "name", "") != "sqlite":
             return False
-        url_str = str(getattr(bind, "url", "") or "")
-        if not url_str or ":memory:" in url_str:
+        from monika.infrastructure.database._sqlite_concurrency import is_sqlite_memory_url
+
+        if is_sqlite_memory_url(getattr(bind, "url", None)):
             return False
         if session.in_nested_transaction():
             return False

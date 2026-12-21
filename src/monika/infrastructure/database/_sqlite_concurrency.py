@@ -95,6 +95,17 @@ def attach_sqlite_dml_tracker(sync_engine: Any) -> None:
         conn.info["has_dml_writes"] = False
 
 
+def is_sqlite_memory_url(url_obj: object) -> bool:
+    """Return True when a SQLAlchemy URL or string denotes an in-memory SQLite DB (incl. SA 2.1 %3Amemory%3A)."""
+    url_str = str(url_obj or "")
+    return (
+        not url_str
+        or getattr(url_obj, "database", None) == ":memory:"
+        or ":memory:" in url_str
+        or "%3amemory%3a" in url_str.lower()
+    )
+
+
 async def refresh_sqlite_session_for_write(
     session: Any,
     *,
@@ -115,8 +126,7 @@ async def refresh_sqlite_session_for_write(
     dialect_name = getattr(getattr(bind, "dialect", None), "name", "")
     if dialect_name != "sqlite":
         return False
-    url_str = str(getattr(bind, "url", "") or "")
-    if not url_str or ":memory:" in url_str:
+    if is_sqlite_memory_url(getattr(bind, "url", None)):
         return False
     if getattr(session, "new", None) or getattr(session, "dirty", None) or getattr(session, "deleted", None):
         return False

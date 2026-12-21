@@ -293,24 +293,6 @@ jobs:
           rc=0
           timeout -k 10 240 python -m pytest tests/unit/application/analytics tests/unit/application/backtest tests/unit/application/benchmark tests/unit/application/calibration tests/unit/application/diagnostics tests/unit/application/evals tests/unit/application/execution tests/unit/application/governance tests/unit/application/graph tests/unit/application/orchestrator tests/unit/application/planning tests/unit/application/plugins tests/unit/application/protocol tests/unit/application/scheduler tests/unit/application/services tests/unit/application/skills tests/unit/application/validation tests/unit/application/test_*.py -n auto --dist worksteal -q --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null > /tmp/shard_logs/s2c.log 2>&1 || rc=$?
           tail -n 120 /tmp/shard_logs/s2c.log
-          if [ "$rc" -ne 0 ]; then
-            python - << 'PY' || true
-          import sqlite3, pytest, sqlalchemy as sa
-          import monika.application.execution.service.order_lifecycle_service as ols
-          orig = ols.OrderLifecycleService.transition_order_state
-          async def wrap(*args, **kwargs):
-              s = kwargs.get("session") if "session" in kwargs else args[0]
-              o = kwargs.get("order") if "order" in kwargs else args[1]
-              st = kwargs.get("new_status") if "new_status" in kwargs else args[2]
-              if o.symbol == "EURUSD" and not o.is_paper and not o.source_strategy_id:
-                  with s.no_autoflush:
-                      rows = (await s.execute(sa.text("SELECT id,analysis_id,symbol,status,is_paper,source_strategy_id,decision_source FROM orders"))).all()
-                  print("DIAG_BEFORE", "url=", str(s.get_bind().url), "sqlite=", sqlite3.sqlite_version, "sa=", sa.__version__, "in_tx=", s.in_transaction(), "in_nested=", s.in_nested_transaction(), "st=", st, "an=", o.analysis_id, "oid=", o.id[:8], "rows=", [(r[0][:8], r[1], r[3], r[4]) for r in rows])
-              return await orig(*args, **kwargs)
-          ols.OrderLifecycleService.transition_order_state = staticmethod(wrap)
-          pytest.main(["tests/unit/application/execution/test_execution_100pct_coverage.py", "-k", "test_paired_preplanned_proposal_tranche_100pct", "-n", "0", "-q", "-s", "--tb=short"])
-          PY
-          fi
           if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
           if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2c; fi
           exit $rc

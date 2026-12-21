@@ -68,12 +68,11 @@ def test_pty_query_responder_branches() -> None:
 
 
 def test_win32_job_windows_and_non_windows_branches(tmp_path: Path) -> None:
+    fake_proc = MagicMock()
+    fake_proc._handle = 999
+    fake_proc.kill = MagicMock(side_effect=RuntimeError("kill fail"))
     if win32_mod._IS_WINDOWS:
         # 1. Windows mocked kernel32 / ntdll branches
-        fake_proc = MagicMock()
-        fake_proc._handle = 999
-        fake_proc.kill = MagicMock(side_effect=RuntimeError("kill fail"))
-
         with (
             patch.object(win32_mod._kernel32, "CreateJobObjectW", return_value=0),
         ):
