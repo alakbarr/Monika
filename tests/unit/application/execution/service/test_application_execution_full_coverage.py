@@ -1067,7 +1067,7 @@ async def test_emergency_manager_full_coverage(bound_db: Any, monkeypatch: pytes
 
 @pytest.mark.asyncio
 async def test_position_synchronizer_full_coverage(bound_db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    import MetaTrader5 as mt5
+    from monika.application.execution.service.position_synchronizer import DEAL_REASON_SL, DEAL_REASON_TP
 
     from monika.application.execution.execution_service import ExecutionService
 
@@ -1127,7 +1127,7 @@ async def test_position_synchronizer_full_coverage(bound_db: Any, monkeypatch: p
         pnl=-50.0,
         opened_at=now - timedelta(hours=2),
         closed_at=now,
-        _mt5_close_reason=mt5.DEAL_REASON_SL,
+        _mt5_close_reason=DEAL_REASON_SL,
         _mt5_exit_price=None,
         comment="",
     )
@@ -1143,7 +1143,7 @@ async def test_position_synchronizer_full_coverage(bound_db: Any, monkeypatch: p
         pnl=100.0,
         opened_at=now - timedelta(hours=1),
         closed_at=now,
-        _mt5_close_reason=mt5.DEAL_REASON_TP,
+        _mt5_close_reason=DEAL_REASON_TP,
         _mt5_exit_price=1.0900,
         comment="",
     )

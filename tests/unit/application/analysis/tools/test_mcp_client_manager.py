@@ -146,17 +146,21 @@ async def test_mcp_server_connection_start_fallback_on_not_implemented():
     mock_fallback_proc.kill = MagicMock()
     mock_fallback_proc.wait = AsyncMock(return_value=0)
 
-    with patch("asyncio.create_subprocess_exec", side_effect=NotImplementedError()):
-        with patch("asyncio.to_thread", new=AsyncMock(return_value=mock_fallback_proc)) as mock_to_thread:
-            server.send_request = AsyncMock(return_value={"result": {"protocolVersion": "2024-11-05"}})
-            server.send_notification = AsyncMock()
+    with (
+        patch("monika.infrastructure.mcp.mcp_death_supervisor.McpDeathSupervisor.register_process"),
+        patch("monika.infrastructure.mcp.mcp_death_supervisor.McpDeathSupervisor.unregister_process"),
+        patch("asyncio.create_subprocess_exec", side_effect=NotImplementedError()),
+        patch("asyncio.to_thread", new=AsyncMock(return_value=mock_fallback_proc)) as mock_to_thread,
+    ):
+        server.send_request = AsyncMock(return_value={"result": {"protocolVersion": "2024-11-05"}})
+        server.send_notification = AsyncMock()
 
-            started = await server.start()
-            assert started is True
-            assert server.process is mock_fallback_proc
-            assert mock_to_thread.awaited
-            assert mock_to_thread.call_args[0][0] is _PopenStdioProcess
-            await server.stop()
+        started = await server.start()
+        assert started is True
+        assert server.process is mock_fallback_proc
+        assert mock_to_thread.awaited
+        assert mock_to_thread.call_args[0][0] is _PopenStdioProcess
+        await server.stop()
 
 
 @pytest.mark.asyncio
@@ -188,7 +192,11 @@ async def test_mcp_server_process_concurrent_start_idempotent():
         await asyncio.sleep(0.01)  # Simulate startup delay to test race condition
         return mock_proc
 
-    with patch("asyncio.create_subprocess_exec", side_effect=fake_create_subprocess):
+    with (
+        patch("monika.infrastructure.mcp.mcp_death_supervisor.McpDeathSupervisor.register_process"),
+        patch("monika.infrastructure.mcp.mcp_death_supervisor.McpDeathSupervisor.unregister_process"),
+        patch("asyncio.create_subprocess_exec", side_effect=fake_create_subprocess),
+    ):
         proc.send_request = AsyncMock(return_value={"result": {"protocolVersion": "2024-11-05"}})
         proc.send_notification = AsyncMock()
 

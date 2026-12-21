@@ -569,8 +569,9 @@ async def test_platform_helpers_cross_platform(tmp_path: Path, monkeypatch: pyte
     rc, out, err = await platform_mod.safe_subprocess_run(env_none_cmd)
     assert rc == 0
     assert "hi" in out
+    env_clean = {k: v for k, v in os.environ.items() if k != "COVERAGE_PROCESS_START" and not k.startswith("COV_CORE_")}
     rc2, out2, err2 = await platform_mod.safe_subprocess_run(
-        [sys.executable, "-c", "print('env_ok')"], cwd=tmp_path, env=dict(os.environ), timeout=10.0
+        [sys.executable, "-c", "print('env_ok')"], cwd=tmp_path, env=env_clean, timeout=10.0
     )
     assert rc2 == 0 and "env_ok" in out2 and err2 == ""
 

@@ -306,33 +306,35 @@ def test_chat_tool_router_routing():
 
 @pytest.mark.asyncio
 async def test_saved_scripts_lifecycle():
-    from monika.application.analysis.tools.domain.code_execution_tool import (
-        handle_save_script,
-        handle_list_saved_scripts,
-        handle_run_saved_script,
-    )
-
-    # 1. Save Script
-    test_script_name = "test_unit_script.py"
-    code = "result = {'computed': 42 * 2}\nprint('Execution complete')"
-    save_res = await handle_save_script(
-        {"script_name": test_script_name, "code": code, "description": "Unit test script"}
-    )
-    assert save_res["status"] == "success"
-
-    # 2. List Scripts
-    list_res = await handle_list_saved_scripts({})
-    assert list_res["status"] == "success"
-    assert any(s["name"] == test_script_name for s in list_res["scripts"])
-
-    # 3. Run Script
-    run_res = await handle_run_saved_script({"script_name": test_script_name})
-    assert run_res["status"] == "success"
-    assert "Execution complete" in run_res["output"]
-
-    # Clean up test script
     from pathlib import Path
 
+    from monika.application.analysis.tools.domain.code_execution_tool import (
+        handle_list_saved_scripts,
+        handle_run_saved_script,
+        handle_save_script,
+        shutdown_all_kernels,
+    )
+
+    test_script_name = "test_unit_script.py"
     test_file = Path("data/user_scripts") / test_script_name
-    if test_file.exists():
-        test_file.unlink()
+    try:
+        # 1. Save Script
+        code = "result = {'computed': 42 * 2}\nprint('Execution complete')"
+        save_res = await handle_save_script(
+            {"script_name": test_script_name, "code": code, "description": "Unit test script"}
+        )
+        assert save_res["status"] == "success"
+
+        # 2. List Scripts
+        list_res = await handle_list_saved_scripts({})
+        assert list_res["status"] == "success"
+        assert any(s["name"] == test_script_name for s in list_res["scripts"])
+
+        # 3. Run Script
+        run_res = await handle_run_saved_script({"script_name": test_script_name})
+        assert run_res["status"] == "success"
+        assert "Execution complete" in run_res["output"]
+    finally:
+        shutdown_all_kernels()
+        if test_file.exists():
+            test_file.unlink()

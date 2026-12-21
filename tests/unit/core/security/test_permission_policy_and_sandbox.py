@@ -724,9 +724,20 @@ async def test_terminal_process_engine_win32_job_kills_grandchild_and_docker_pat
     bad_stdout_kill.close.side_effect = OSError("close fail")
     engine._processes["k_stream_err"] = ProcessEntry("k_stream_err", 123, "c", str(tmp_path), 1.0)
     engine._subprocesses["k_stream_err"] = SimpleNamespace(
-        pid=123, stdin=None, stdout=bad_stdout_kill, stderr=None, poll=lambda: 0, wait=lambda timeout=None: 0
+        pid=123,
+        stdin=None,
+        stdout=bad_stdout_kill,
+        stderr=None,
+        poll=lambda: 0,
+        wait=lambda timeout=None: 0,
+        terminate=lambda: None,
+        kill=lambda: None,
     )
-    assert engine.kill_process("k_stream_err")["success"] is True
+    with (
+        patch.object(tpe_mod.os, "getpgid", return_value=999, create=True),
+        patch.object(tpe_mod.os, "killpg", create=True),
+    ):
+        assert engine.kill_process("k_stream_err")["success"] is True
 
     bad_rw_stdout = MagicMock(closed=False)
     bad_rw_stdout.readline.side_effect = OSError("read boom")

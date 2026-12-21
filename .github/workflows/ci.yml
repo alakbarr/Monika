@@ -212,7 +212,7 @@ jobs:
         run: |
           mkdir -p /tmp/cov_shards
           rm -f .coverage .coverage.*
-          timeout -k 10 300 python -m pytest tests/unit/core tests/unit/domain -n auto --dist worksteal -v --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report=
+          timeout -k 10 300 python -m pytest tests/unit/core tests/unit/domain -n auto --dist worksteal -q --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report=
           if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
           if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s1; fi
 
@@ -231,7 +231,7 @@ jobs:
           PYTHONFAULTHANDLER: "1"
         run: |
           rm -f .coverage .coverage.*
-          timeout -k 10 240 python -m pytest tests/unit/application/agent -n auto --dist worksteal -v --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          timeout -k 10 240 python -m pytest tests/unit/application/agent -n auto --dist worksteal -q --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
           if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
           if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2a; fi
 
@@ -250,7 +250,7 @@ jobs:
           PYTHONFAULTHANDLER: "1"
         run: |
           rm -f .coverage .coverage.*
-          timeout -k 10 240 python -m pytest tests/unit/application/analysis/arbitration tests/unit/application/analysis/calculators tests/unit/application/analysis/council tests/unit/application/analysis/debate tests/unit/application/analysis/evaluation tests/unit/application/analysis/event_broadcaster tests/unit/application/analysis/grounding tests/unit/application/analysis/memory tests/unit/application/analysis/prefetch tests/unit/application/analysis/prompt tests/unit/application/analysis/recursive_harness tests/unit/application/analysis/scanner tests/unit/application/analysis/scenario_tree tests/unit/application/analysis/schemas tests/unit/application/analysis/stages tests/unit/application/analysis/strategies -n auto --dist worksteal -v --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          timeout -k 10 240 python -m pytest tests/unit/application/analysis/arbitration tests/unit/application/analysis/calculators tests/unit/application/analysis/council tests/unit/application/analysis/debate tests/unit/application/analysis/evaluation tests/unit/application/analysis/event_broadcaster tests/unit/application/analysis/grounding tests/unit/application/analysis/memory tests/unit/application/analysis/prefetch tests/unit/application/analysis/prompt tests/unit/application/analysis/recursive_harness tests/unit/application/analysis/scanner tests/unit/application/analysis/scenario_tree tests/unit/application/analysis/schemas tests/unit/application/analysis/stages tests/unit/application/analysis/strategies -n auto --dist worksteal -q --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
           if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
           if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2b1; fi
 
@@ -270,7 +270,7 @@ jobs:
           PYTHONUNBUFFERED: "1"
         run: |
           rm -f .coverage .coverage.*
-          timeout -k 10 180 python -m pytest tests/unit/application/analysis/subagent tests/unit/application/analysis/subagent_blackboard tests/unit/application/analysis/subagent_spawner tests/unit/application/analysis/validators tests/unit/application/analysis/test_*.py -n 0 -vv --tb=short -o faulthandler_timeout=20 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          timeout -k 10 180 python -m pytest tests/unit/application/analysis/subagent tests/unit/application/analysis/subagent_blackboard tests/unit/application/analysis/subagent_spawner tests/unit/application/analysis/validators tests/unit/application/analysis/test_*.py -n 0 -q --tb=short -o faulthandler_timeout=20 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
           if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
           if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2b2; fi
 
@@ -289,7 +289,7 @@ jobs:
           PYTHONFAULTHANDLER: "1"
         run: |
           rm -f .coverage .coverage.*
-          timeout -k 10 240 python -m pytest tests/unit/application/analytics tests/unit/application/backtest tests/unit/application/benchmark tests/unit/application/calibration tests/unit/application/diagnostics tests/unit/application/evals tests/unit/application/execution tests/unit/application/governance tests/unit/application/graph tests/unit/application/orchestrator tests/unit/application/planning tests/unit/application/plugins tests/unit/application/protocol tests/unit/application/scheduler tests/unit/application/services tests/unit/application/skills tests/unit/application/validation tests/unit/application/test_*.py -n auto --dist worksteal -v --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          timeout -k 10 240 python -m pytest tests/unit/application/analytics tests/unit/application/backtest tests/unit/application/benchmark tests/unit/application/calibration tests/unit/application/diagnostics tests/unit/application/evals tests/unit/application/execution tests/unit/application/governance tests/unit/application/graph tests/unit/application/orchestrator tests/unit/application/planning tests/unit/application/plugins tests/unit/application/protocol tests/unit/application/scheduler tests/unit/application/services tests/unit/application/skills tests/unit/application/validation tests/unit/application/test_*.py -n auto --dist worksteal -q --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
           if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
           if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2c; fi
 
@@ -308,7 +308,7 @@ jobs:
           PYTHONFAULTHANDLER: "1"
         run: |
           rm -f .coverage .coverage.*
-          timeout -k 10 420 python -m pytest tests/unit/infrastructure -n auto --dist worksteal -v --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          timeout -k 10 420 python -m pytest tests/unit/infrastructure -n auto --dist worksteal -q --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
           if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
           if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s3; fi
 
@@ -327,29 +327,84 @@ jobs:
           PYTHONFAULTHANDLER: "1"
         run: |
           rm -f .coverage .coverage.*
-          timeout -k 10 420 python -m pytest tests/unit/interfaces tests/unit/installer tests/unit/perf tests/unit/scripts tests/architecture tests/integration tests/e2e tests/evals -n auto --dist worksteal -v --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          timeout -k 10 420 python -m pytest tests/unit/interfaces tests/unit/installer tests/unit/perf tests/unit/scripts tests/architecture tests/integration tests/e2e tests/evals -n auto --dist worksteal -q --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
           if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
           if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s4; fi
 
-      - name: Run Pytest Shard 2b3a (Application Analysis Tools Non-Subprocess + Branch Coverage)
-        id: s2b3a
+      - name: Run Pytest Shard 2b3a1 (Tools a-m)
+        id: s2b3a1
         if: ${{ !cancelled() }}
-        timeout-minutes: 4
-        env:
-          PYTHONPATH: src
-          DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
-          TEST_DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
-          GEMINI_API_KEY: ci-offline-smoke-test-key
-          COVERAGE_PROCESS_START: pyproject.toml
-          COVERAGE_CORE: ctrace
-          MONIKA_DISABLE_RUST_BUILD: "1"
-          PYTHONFAULTHANDLER: "1"
-          PYTHONUNBUFFERED: "1"
+        timeout-minutes: 3
+        env: { PYTHONPATH: src, DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", TEST_DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", GEMINI_API_KEY: ci-offline-smoke-test-key, COVERAGE_PROCESS_START: pyproject.toml, COVERAGE_CORE: ctrace, MONIKA_DISABLE_RUST_BUILD: "1", PYTHONFAULTHANDLER: "1", PYTHONUNBUFFERED: "1" }
         run: |
-          rm -f .coverage .coverage.*
-          timeout -k 5 180 python -m pytest tests/unit/application/analysis/tools --ignore=tests/unit/application/analysis/tools/test_handlers_regression.py --ignore=tests/unit/application/analysis/tools/test_ptc_and_sandboxes.py --ignore=tests/unit/application/analysis/tools/test_ptc_execution.py --ignore=tests/unit/application/analysis/tools/test_ptc_sandbox_escape.py --ignore=tests/unit/application/analysis/tools/test_sandbox_ptc_cua_web.py --ignore=tests/unit/application/analysis/tools/test_sandbox_runner.py --ignore=tests/unit/application/analysis/tools/test_tool_engine_and_patching.py --ignore=tests/unit/application/analysis/tools/test_trading_safety_and_estop_invariants.py --ignore=tests/unit/application/analysis/tools/test_unified_tooling.py --ignore=tests/unit/application/analysis/tools/test_universal_tools.py -n 0 -vv --tb=short -o faulthandler_timeout=15 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          rm -f .coverage .coverage.* /tmp/s2b3a1.log
+          timeout -k 5 120 python -m pytest tests/unit/application/analysis/tools/test_advanced_quant_tools.py tests/unit/application/analysis/tools/test_analytical_query.py tests/unit/application/analysis/tools/test_bootstrap_composition_root.py tests/unit/application/analysis/tools/test_brief_submission_semantic_guard.py tests/unit/application/analysis/tools/test_browser_cua_multimodal_voice.py tests/unit/application/analysis/tools/test_bulletproof_harness.py tests/unit/application/analysis/tools/test_capability_gaps.py tests/unit/application/analysis/tools/test_chat_database_access.py tests/unit/application/analysis/tools/test_composite_tools.py tests/unit/application/analysis/tools/test_denial_breaker_guard.py tests/unit/application/analysis/tools/test_domain_handlers.py tests/unit/application/analysis/tools/test_domain_handlers_analysis.py tests/unit/application/analysis/tools/test_domain_universal_tools.py tests/unit/application/analysis/tools/test_enhancements_verification.py tests/unit/application/analysis/tools/test_execution_invariants.py tests/unit/application/analysis/tools/test_fase3_registry_precision_ssot.py tests/unit/application/analysis/tools/test_fedwatch_chronological_and_sticky_sync.py tests/unit/application/analysis/tools/test_fedwatch_comparison.py tests/unit/application/analysis/tools/test_interactive_question_and_goal.py tests/unit/application/analysis/tools/test_invariants.py tests/unit/application/analysis/tools/test_lsp_pty_ptc.py tests/unit/application/analysis/tools/test_m2_empirical_stress.py tests/unit/application/analysis/tools/test_market_intelligence_tools.py tests/unit/application/analysis/tools/test_market_quote_tool.py tests/unit/application/analysis/tools/test_mcp_client_manager.py tests/unit/application/analysis/tools/test_mechanical_risk_gate.py tests/unit/application/analysis/tools/test_mission_lab_and_mt5_toolkit.py -n 0 -vv --tb=short -o faulthandler_timeout=15 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null > /tmp/s2b3a1.log 2>&1
+          rc=$?
+          tail -n 120 /tmp/s2b3a1.log
+          echo "exit_code=$rc"
           if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
-          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2b3a; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2b3a1; fi
+          exit $rc
+
+      - name: Run Pytest Shard 2b3a2 (Tools n-s)
+        id: s2b3a2
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        env: { PYTHONPATH: src, DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", TEST_DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", GEMINI_API_KEY: ci-offline-smoke-test-key, COVERAGE_PROCESS_START: pyproject.toml, COVERAGE_CORE: ctrace, MONIKA_DISABLE_RUST_BUILD: "1", PYTHONFAULTHANDLER: "1", PYTHONUNBUFFERED: "1" }
+        run: |
+          rm -f .coverage .coverage.* /tmp/s2b3a2.log
+          timeout -k 5 120 python -m pytest tests/unit/application/analysis/tools/test_news_tools.py tests/unit/application/analysis/tools/test_p2b_runtime_introspection_and_docs.py tests/unit/application/analysis/tools/test_p2c_monika_api_and_ptc.py tests/unit/application/analysis/tools/test_progressive_tools.py tests/unit/application/analysis/tools/test_provider_and_tools_verification.py tests/unit/application/analysis/tools/test_registry.py tests/unit/application/analysis/tools/test_registry_and_handlers.py tests/unit/application/analysis/tools/test_sandbox_and_delegation.py tests/unit/application/analysis/tools/test_security_ingress.py tests/unit/application/analysis/tools/test_security_remediation_phase7.py tests/unit/application/analysis/tools/test_skills_tools.py tests/unit/application/analysis/tools/test_spill_reader_tool.py tests/unit/application/analysis/tools/test_stage2_structural_fixes.py tests/unit/application/analysis/tools/test_stage2_submission_and_verifiers_fixes.py tests/unit/application/analysis/tools/test_submission_structural_limit.py tests/unit/application/analysis/tools/test_system_hotfixes_verification.py -n 0 -vv --tb=short -o faulthandler_timeout=15 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null > /tmp/s2b3a2.log 2>&1
+          rc=$?
+          tail -n 120 /tmp/s2b3a2.log
+          echo "exit_code=$rc"
+          if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2b3a2; fi
+          exit $rc
+
+      - name: Run Pytest Shard 2b3a3 (Tools t-u)
+        id: s2b3a3
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        env: { PYTHONPATH: src, DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", TEST_DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", GEMINI_API_KEY: ci-offline-smoke-test-key, COVERAGE_PROCESS_START: pyproject.toml, COVERAGE_CORE: ctrace, MONIKA_DISABLE_RUST_BUILD: "1", PYTHONFAULTHANDLER: "1", PYTHONUNBUFFERED: "1" }
+        run: |
+          rm -f .coverage .coverage.* /tmp/s2b3a3.log
+          timeout -k 5 120 python -m pytest tests/unit/application/analysis/tools/test_tool_catalog_and_spill.py tests/unit/application/analysis/tools/test_tool_category_and_loop_enforcement.py tests/unit/application/analysis/tools/test_tool_contracts_and_patching.py tests/unit/application/analysis/tools/test_tool_deadlines_and_availability.py tests/unit/application/analysis/tools/test_tool_executor_timesfm.py tests/unit/application/analysis/tools/test_tool_guardrails.py tests/unit/application/analysis/tools/test_tool_registry.py tests/unit/application/analysis/tools/test_tool_registry_and_mcp_e2e.py tests/unit/application/analysis/tools/test_tooling_and_sandbox.py tests/unit/application/analysis/tools/test_tools_compression_and_subagents.py tests/unit/application/analysis/tools/test_tools_definitions.py tests/unit/application/analysis/tools/test_tools_roles_and_skills_convergence.py tests/unit/application/analysis/tools/test_toolsets_and_terminal_guard.py tests/unit/application/analysis/tools/test_unified_registry.py tests/unit/application/analysis/tools/test_unified_tool_registry_and_search.py -n 0 -vv --tb=short -o faulthandler_timeout=15 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null > /tmp/s2b3a3.log 2>&1
+          rc=$?
+          tail -n 120 /tmp/s2b3a3.log
+          echo "exit_code=$rc"
+          if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2b3a3; fi
+          exit $rc
+
+      - name: Run Pytest Shard 2b3a4 (Tools wave3b2a)
+        id: s2b3a4
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        env: { PYTHONPATH: src, DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", TEST_DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", GEMINI_API_KEY: ci-offline-smoke-test-key, COVERAGE_PROCESS_START: pyproject.toml, COVERAGE_CORE: ctrace, MONIKA_DISABLE_RUST_BUILD: "1", PYTHONFAULTHANDLER: "1", PYTHONUNBUFFERED: "1" }
+        run: |
+          rm -f .coverage .coverage.* /tmp/s2b3a4.log
+          timeout -k 5 120 python -m pytest tests/unit/application/analysis/tools/test_wave3b2a_chunk1_handlers.py tests/unit/application/analysis/tools/test_wave3b2a_chunk2_handlers.py tests/unit/application/analysis/tools/test_wave3b2a_chunk3_handlers.py tests/unit/application/analysis/tools/test_wave3b2a_chunk4_macro.py tests/unit/application/analysis/tools/test_wave3b2a_chunk5_market_data.py tests/unit/application/analysis/tools/test_wave3b2a_chunk6_trade_intel.py tests/unit/application/analysis/tools/test_wave3b2a_chunk7_mixins_core.py tests/unit/application/analysis/tools/test_wave3b2a_chunk8_mixins_validators.py -n 0 -vv --tb=short -o faulthandler_timeout=15 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null > /tmp/s2b3a4.log 2>&1
+          rc=$?
+          tail -n 120 /tmp/s2b3a4.log
+          echo "exit_code=$rc"
+          if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2b3a4; fi
+          exit $rc
+
+      - name: Run Pytest Shard 2b3a5 (Tools wave3b2b/web/wiring)
+        id: s2b3a5
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        env: { PYTHONPATH: src, DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", TEST_DATABASE_URL: "postgresql+asyncpg://postgres:password@localhost:5432/monika_trading", GEMINI_API_KEY: ci-offline-smoke-test-key, COVERAGE_PROCESS_START: pyproject.toml, COVERAGE_CORE: ctrace, MONIKA_DISABLE_RUST_BUILD: "1", PYTHONFAULTHANDLER: "1", PYTHONUNBUFFERED: "1" }
+        run: |
+          rm -f .coverage .coverage.* /tmp/s2b3a5.log
+          timeout -k 5 120 python -m pytest tests/unit/application/analysis/tools/test_wave3b2b_batch1_defs_envs_small.py tests/unit/application/analysis/tools/test_wave3b2b_batch2_kernel.py tests/unit/application/analysis/tools/test_wave3b2b_batch3_root_core_a.py tests/unit/application/analysis/tools/test_wave3b2b_batch3_root_core_b.py tests/unit/application/analysis/tools/test_wave3b2b_batch4_domain_a.py tests/unit/application/analysis/tools/test_wave3b2b_batch4_domain_b.py tests/unit/application/analysis/tools/test_wave3b2b_batch4_domain_c.py tests/unit/application/analysis/tools/test_web_and_search.py tests/unit/application/analysis/tools/test_wiring_and_safety_fixes.py -n 0 -vv --tb=short -o faulthandler_timeout=15 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null > /tmp/s2b3a5.log 2>&1
+          rc=$?
+          tail -n 120 /tmp/s2b3a5.log
+          echo "exit_code=$rc"
+          if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2b3a5; fi
+          exit $rc
 
       - name: Run Tools Probe 01 (test_handlers_regression.py)
         id: t01
@@ -469,10 +524,11 @@ jobs:
             python -m coverage combine /tmp/cov_shards
             cp .coverage .coverage.ubuntu
           fi
-          for s in "${{ steps.s1.outcome }}" "${{ steps.s2a.outcome }}" "${{ steps.s2b1.outcome }}" "${{ steps.s2b2.outcome }}" "${{ steps.s2c.outcome }}" "${{ steps.s3.outcome }}" "${{ steps.s4.outcome }}" "${{ steps.s2b3a.outcome }}" "${{ steps.t01.outcome }}" "${{ steps.t02.outcome }}" "${{ steps.t03.outcome }}" "${{ steps.t04.outcome }}" "${{ steps.t05.outcome }}" "${{ steps.t06.outcome }}" "${{ steps.t07.outcome }}" "${{ steps.t08.outcome }}" "${{ steps.t09.outcome }}" "${{ steps.t10.outcome }}"; do
+          for s in "${{ steps.s1.outcome }}" "${{ steps.s2a.outcome }}" "${{ steps.s2b1.outcome }}" "${{ steps.s2b2.outcome }}" "${{ steps.s2c.outcome }}" "${{ steps.s3.outcome }}" "${{ steps.s4.outcome }}" "${{ steps.s2b3a1.outcome }}" "${{ steps.s2b3a2.outcome }}" "${{ steps.s2b3a3.outcome }}" "${{ steps.s2b3a4.outcome }}" "${{ steps.s2b3a5.outcome }}" "${{ steps.t01.outcome }}" "${{ steps.t02.outcome }}" "${{ steps.t03.outcome }}" "${{ steps.t04.outcome }}" "${{ steps.t05.outcome }}" "${{ steps.t06.outcome }}" "${{ steps.t07.outcome }}" "${{ steps.t08.outcome }}" "${{ steps.t09.outcome }}" "${{ steps.t10.outcome }}"; do
             if [ "$s" != "success" ]; then
               echo "One or more pytest shards failed!"
-              echo "s1=${{ steps.s1.outcome }} s2a=${{ steps.s2a.outcome }} s2b1=${{ steps.s2b1.outcome }} s2b2=${{ steps.s2b2.outcome }} s2c=${{ steps.s2c.outcome }} s3=${{ steps.s3.outcome }} s4=${{ steps.s4.outcome }} s2b3a=${{ steps.s2b3a.outcome }}"
+              echo "s1=${{ steps.s1.outcome }} s2a=${{ steps.s2a.outcome }} s2b1=${{ steps.s2b1.outcome }} s2b2=${{ steps.s2b2.outcome }} s2c=${{ steps.s2c.outcome }} s3=${{ steps.s3.outcome }} s4=${{ steps.s4.outcome }}"
+              echo "s2b3a1=${{ steps.s2b3a1.outcome }} s2b3a2=${{ steps.s2b3a2.outcome }} s2b3a3=${{ steps.s2b3a3.outcome }} s2b3a4=${{ steps.s2b3a4.outcome }} s2b3a5=${{ steps.s2b3a5.outcome }}"
               echo "t01=${{ steps.t01.outcome }} t02=${{ steps.t02.outcome }} t03=${{ steps.t03.outcome }} t04=${{ steps.t04.outcome }} t05=${{ steps.t05.outcome }} t06=${{ steps.t06.outcome }} t07=${{ steps.t07.outcome }} t08=${{ steps.t08.outcome }} t09=${{ steps.t09.outcome }} t10=${{ steps.t10.outcome }}"
               exit 1
             fi

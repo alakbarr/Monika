@@ -817,8 +817,6 @@ async def test_position_sync_breakeven_and_emergency_100pct(
     bound_db, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Cover remaining branches in _position_breakeven_reconciler, position_synchronizer, and emergency_manager."""
-    import MetaTrader5 as mt5
-
     an = await _seed_market_context(bound_db, symbol="EURUSD")
 
     # 1. PositionSynchronizerMixin get_session, transactional_advisory_lock, safe_commit
@@ -1080,7 +1078,7 @@ async def test_position_sync_breakeven_and_emergency_100pct(
         pnl=None,
         opened_at=datetime.now(UTC) - timedelta(hours=1),
         closed_at=datetime.now(UTC),
-        _mt5_close_reason=mt5.DEAL_REASON_SL,
+        _mt5_close_reason=ps_mod.DEAL_REASON_SL,
         _mt5_exit_price=None,
         comment="",
     )
@@ -1096,7 +1094,7 @@ async def test_position_sync_breakeven_and_emergency_100pct(
         pnl=50.0,
         opened_at=None,
         closed_at=None,
-        _mt5_close_reason=mt5.DEAL_REASON_TP,
+        _mt5_close_reason=ps_mod.DEAL_REASON_TP,
         _mt5_exit_price=None,
         comment="",
     )
