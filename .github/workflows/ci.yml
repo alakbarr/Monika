@@ -35,7 +35,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install ruff import-linter pytest pytest-asyncio pytest-timeout
+          pip install ruff import-linter pytest pytest-asyncio pytest-timeout hypothesis
           pip install -e .
 
       - name: Run Ruff Lint
@@ -174,9 +174,10 @@ jobs:
           DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
           TEST_DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
           COVERAGE_PROCESS_START: pyproject.toml
+          COVERAGE_CORE: ctrace
           PYTHONFAULTHANDLER: "1"
         run: |
-          python -m pytest tests -n auto --dist worksteal -q -o faulthandler_timeout=120 -m "not live and not network" --cov=src/monika --cov-branch --cov-report=term-missing:skip-covered
+          timeout -k 15 1500 python -m pytest tests -n auto --dist worksteal -q -o faulthandler_timeout=60 --durations=15 -m "not live and not network" --cov=src/monika --cov-branch --cov-report=term-missing:skip-covered
           python -m coverage combine
           cp .coverage .coverage.ubuntu
 
@@ -257,6 +258,7 @@ jobs:
         shell: pwsh
         env:
           PYTHONPATH: src
+          COVERAGE_CORE: ctrace
           PYTHONFAULTHANDLER: "1"
         run: |
           python -m pytest `
@@ -271,7 +273,7 @@ jobs:
             tests/unit/application/test_root_wiring_full_coverage.py `
             tests/unit/application/analysis/tools/test_tool_engine_and_patching.py `
             tests/unit/application/analysis/tools/test_wave3b2b_batch3_root_core_b.py `
-            -n auto --dist worksteal -q -o faulthandler_timeout=120 -m "not live and not network" `
+            -n auto --dist worksteal -q -o faulthandler_timeout=20 --durations=15 -m "not live and not network" `
             --cov=src/monika --cov-branch --cov-report=term-missing:skip-covered
           python -m coverage combine
           Copy-Item .coverage .coverage.windows
@@ -411,7 +413,7 @@ jobs:
         run: |
           cargo check --all-targets
           cargo test --verbose
-          cargo llvm-cov --fail-under-lines 100 --fail-under-regions 100
+          cargo llvm-cov --fail-under-lines 100 --fail-under-regions 100 --show-missing-lines
           cargo build --release
 
       - name: Set up Python 3.14
