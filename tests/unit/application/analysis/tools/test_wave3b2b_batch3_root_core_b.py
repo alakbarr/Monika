@@ -338,7 +338,7 @@ def test_file_patch_engine_and_applier_full(tmp_path, monkeypatch):
     assert "partially/truncatedly" in file_patch_engine.check_file_observation(str(target))[1]
 
     file_patch_engine.record_file_observation(str(target), truncated=False)
-    with patch("os.stat", side_effect=OSError("stat err 2")):
+    with patch("os.path.exists", return_value=True), patch("os.stat", side_effect=OSError("stat err 2")):
         assert "stating file" in file_patch_engine.check_file_observation(str(target))[1]
 
     target.write_text("x = 2222\n", encoding="utf-8")

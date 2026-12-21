@@ -176,7 +176,7 @@ def _resolve_safe_script_path(raw_name: str) -> Path:
         raise ValueError(f"Invalid script name '{raw_name}': path separators and '..' are prohibited.")
     if not clean_name.endswith(".py"):
         clean_name += ".py"
-    if Path(clean_name).name != clean_name:
+    if ":" in clean_name or Path(clean_name).name != clean_name:
         raise ValueError(f"Invalid script name '{raw_name}': must be a flat filename.")
     scripts_root = _get_scripts_dir().resolve()
     resolved = (scripts_root / clean_name).resolve()

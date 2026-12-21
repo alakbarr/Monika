@@ -262,14 +262,27 @@ def test_win32_job_windows_and_non_windows_branches(tmp_path: Path) -> None:
         fake_psutil.Process.side_effect = _NoSuchP("missing")
         assert win32_mod.kill_process_tree(556) is True
         fake_psutil.Process.side_effect = RuntimeError("psutil err")
-        with patch.object(win32_mod.subprocess, "run", return_value=MagicMock(returncode=0)):
-            assert win32_mod.kill_process_tree(557) is True
-        with patch.object(win32_mod.subprocess, "run", side_effect=OSError("taskkill err")):
-            assert win32_mod.kill_process_tree(558) is False
+        if win32_mod._IS_WINDOWS:
+            with patch.object(win32_mod.subprocess, "run", return_value=MagicMock(returncode=0)):
+                assert win32_mod.kill_process_tree(557) is True
+            with patch.object(win32_mod.subprocess, "run", side_effect=OSError("taskkill err")):
+                assert win32_mod.kill_process_tree(558) is False
+        else:
+            with patch.object(win32_mod, "terminate_process_group", return_value=True):
+                assert win32_mod.kill_process_tree(557) is True
+            with (
+                patch.object(win32_mod, "terminate_process_group", return_value=False),
+                patch.object(win32_mod.os, "kill", side_effect=OSError("kill err")),
+            ):
+                assert win32_mod.kill_process_tree(558) is False
 
     with patch.dict(sys.modules, {"psutil": None}):
-        with patch.object(win32_mod.subprocess, "run", return_value=MagicMock(returncode=0)):
-            assert win32_mod.kill_process_tree(559) is True
+        if win32_mod._IS_WINDOWS:
+            with patch.object(win32_mod.subprocess, "run", return_value=MagicMock(returncode=0)):
+                assert win32_mod.kill_process_tree(559) is True
+        else:
+            with patch.object(win32_mod, "terminate_process_group", return_value=True):
+                assert win32_mod.kill_process_tree(559) is True
 
     with patch.dict(
         sys.modules,
