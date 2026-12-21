@@ -696,9 +696,9 @@ describe('App & main.tsx', () => {
       });
     }
 
-    fireEvent.click(screen.getByRole('button', { name: /Coba Lagi/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Coba Lagi/i }));
     await waitFor(() => expect(restartMock).toHaveBeenCalledTimes(1));
-    fireEvent.click(screen.getByRole('button', { name: /Coba Lagi/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Coba Lagi/i }));
     await waitFor(() => expect(restartMock).toHaveBeenCalledTimes(2));
 
     fireEvent.click(screen.getByRole('button', { name: /Buka Folder Log/i }));
@@ -714,7 +714,7 @@ describe('App & main.tsx', () => {
       getSupervisorStatus: supStatusMock,
       subscribeTauriEvent: vi.fn(async () => () => {}),
     });
-    fireEvent.click(screen.getByRole('button', { name: /Coba Lagi/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Coba Lagi/i }));
 
     act(() => {
       eventCallbacks['monika://supervisor-status']?.({
