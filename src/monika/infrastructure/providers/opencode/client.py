@@ -197,6 +197,16 @@ class OpenCodeProvider(BaseLLMClient):
         else:
             self.zdr_only = _parse_bool_flag(provider_cfg.get("zdr_only", False))
 
+        raw_llm = settings.get("llm") if isinstance(settings, dict) else None
+        raw_ens = raw_llm.get("decision_ensemble") if isinstance(raw_llm, dict) else None
+        raw_pace = raw_ens.get("multi_key_payload_qps_pacing_seconds") if isinstance(raw_ens, dict) else None
+        self.pacing_seconds: float = (
+            max(0.0, float(raw_pace))
+            if isinstance(raw_pace, (int, float))
+            and not isinstance(raw_pace, bool)
+            and float(raw_pace) == float(raw_pace)
+            else 0.35
+        )
         self._acp_worker: Any = acp_worker
         self.client: Any = None
         self._anthropic_client: Any = None

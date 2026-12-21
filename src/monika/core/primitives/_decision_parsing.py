@@ -203,6 +203,7 @@ def is_score_uncertain(
     key: str,
     *,
     min_spread_confidence: float = 0.50,
+    missing_is_uncertain: bool = True,
 ) -> bool:
     """Return True when a Score answer is missing, bimodal, or below `min_spread_confidence`."""
     if not isinstance(result, Mapping):
@@ -213,10 +214,10 @@ def is_score_uncertain(
     spread_map = result.get("_score_spread_confidences")
     conf_map = spread_map if isinstance(spread_map, Mapping) and key in spread_map else result.get("_confidences")
     if not isinstance(conf_map, Mapping):
-        return True
+        return bool(missing_is_uncertain)
     conf = safe_finite_float(conf_map.get(key))
     if conf is None:
-        return True
+        return bool(missing_is_uncertain)
     return conf < float(min_spread_confidence)
 
 

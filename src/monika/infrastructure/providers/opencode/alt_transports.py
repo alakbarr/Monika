@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import secrets
 import time
 from typing import Any, Optional
 
+from monika.core.primitives.async_locks import LoopBoundAsyncLock
 from monika.core.primitives.decision_primitives import (
     normalize_decisions_questions,
     parse_decisions_json_response,
+    remap_sanitized_decision_answers,
+    sanitize_decision_question_map,
 )
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError, RateLimitError
 from monika.infrastructure.llm.rate_limiting.streaming import (
@@ -347,6 +351,10 @@ async def dispatch_generate_content(
     )
 
 
+_SYSTEMONE_PACE_LOCK = LoopBoundAsyncLock()
+_SYSTEMONE_LAST_TS: list[float] = [0.0]
+
+
 async def dispatch_systemone(
     provider_obj: Any,
     *,
@@ -354,13 +362,15 @@ async def dispatch_systemone(
     questions: dict[str, Any],
     timeout: float = 20.0,
     task_name: str = "opencode_systemone",
+    pacing_seconds: float | None = None,
 ) -> Any:
     """Execute OpenCode System One decision model request (keyless for jev-1.13-free)."""
     url = f"{provider_obj.base_root}/systemone/v1/systemone"
     if not provider_obj.model_spec.is_free and not provider_obj.api_key:
         raise APIStatusError(status=401, message="OPENCODE_API_KEY is missing.", url=url)
 
-    normalized_q = normalize_decisions_questions(questions, noul_criteria_mode="preserve")
+    sanitized_q, wire_to_orig = sanitize_decision_question_map(questions)
+    normalized_q = normalize_decisions_questions(sanitized_q, noul_criteria_mode="preserve")
     payload: dict[str, Any] = {
         "model": provider_obj.model,
         "state": state if isinstance(state, (str, dict, list)) else str(state),
@@ -373,6 +383,20 @@ async def dispatch_systemone(
     }
     if provider_obj.api_key:
         headers["Authorization"] = f"Bearer {provider_obj.api_key}"
+
+    raw_pace = pacing_seconds if pacing_seconds is not None else getattr(provider_obj, "pacing_seconds", 0.35)
+    eff_pace = (
+        max(0.0, float(raw_pace))
+        if isinstance(raw_pace, (int, float)) and not isinstance(raw_pace, bool) and math.isfinite(float(raw_pace))
+        else 0.35
+    )
+    if eff_pace > 0.0:
+        async with _SYSTEMONE_PACE_LOCK:
+            now_mono = time.monotonic()
+            wait_for = max(0.0, _SYSTEMONE_LAST_TS[0] + eff_pace - now_mono)
+            _SYSTEMONE_LAST_TS[0] = now_mono + wait_for
+        if wait_for > 0.0:
+            await asyncio.sleep(wait_for)
 
     start_ts = time.monotonic()
     session = await HttpClientFactory.get_instance().get_session()
@@ -435,7 +459,8 @@ async def dispatch_systemone(
             "Non-fatal System One telemetry save failure: %s", exc
         )
 
-    return parse_decisions_json_response(data, default_model=provider_obj.model)
+    parsed = parse_decisions_json_response(data, default_model=provider_obj.model)
+    return remap_sanitized_decision_answers(parsed, wire_to_orig)
 
 
 __all__ = ["dispatch_generate_content", "dispatch_messages", "dispatch_systemone"]

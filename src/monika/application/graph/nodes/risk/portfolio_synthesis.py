@@ -21,6 +21,7 @@ from monika.core.primitives.decision_primitives import (
     Noul,
     Score,
     extract_binary_prob,
+    is_score_uncertain,
     normalize_decisions_questions,
 )
 from monika.domain.ports.runtime_ports import resolve_native_decision_client
@@ -147,11 +148,15 @@ async def pretriage_portfolio_crowding_with_decision_model(
         raw_tier = res.get("crowding_scale_tier", 0)
         tier_idx = max(0, min(3, int(round(float(raw_tier))))) if isinstance(raw_tier, (int, float)) else 0
         cap_mult = _CROWDING_SCALE_TIERS[tier_idx]
+        crowd_uncertain = is_score_uncertain(
+            res, "crowding_scale_tier", min_spread_confidence=0.55, missing_is_uncertain=False
+        )
+        rec_cap = min(cap_mult, 0.75) if crowd_uncertain else (cap_mult if p_crowd >= 0.58 else 1.0)
         return {
             "has_hidden_thematic_crowding": p_crowd >= 0.58,
             "crowding_probability": round(p_crowd, 4),
             "dominant_crowded_factor": str(res.get("dominant_crowded_factor") or "independent_diverse"),
-            "recommended_scale_cap": cap_mult if p_crowd >= 0.58 else 1.0,
+            "recommended_scale_cap": rec_cap,
         }
     except Exception as exc:
         logger.debug("Portfolio crowding pretriage bypassed: %s", exc)

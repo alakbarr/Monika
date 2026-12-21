@@ -18,13 +18,12 @@ from typing import Any, AsyncContextManager, Optional
 
 from monika.application.scheduler._guardian_threat_friday import (
     check_friday_close_protection as _check_friday_close_protection_helper,
+    evaluate_and_handle_threats as _evaluate_and_handle_threats_helper,
     evaluate_position_threat_with_decision_model as _evaluate_position_threat_with_decision_model_helper,
-    evaluate_positions_threat_batch as _evaluate_positions_threat_batch_helper,
     handle_threat_policy as _handle_threat_policy_helper,
     on_tick as _on_tick_helper,
 )
 import monika.core.primitives.clock as clock
-from monika.core.primitives.decision_primitives import extract_binary_prob, parse_noul_bool
 from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
 from monika.domain.ports.notification_port import NotificationPort
 from monika.domain.ports.scheduler_trade_store_port import SchedulerTradeStorePort
@@ -278,37 +277,7 @@ class PositionGuardian:
 
             if eligible_pairs:
                 try:
-                    has_pos_override = "evaluate_position_threat_with_decision_model" in getattr(self, "__dict__", {})
-                    if len(eligible_pairs) > 1 and not has_pos_override:
-                        threats = await _evaluate_positions_threat_batch_helper(self, eligible_pairs)
-                    else:
-                        threats = [
-                            await self.evaluate_position_threat_with_decision_model(pos, current_price=cur_px)
-                            for pos, cur_px in eligible_pairs
-                        ]
-                    threat_policy = (
-                        (getattr(self, "settings", None) or {})
-                        .get("scheduler", {})
-                        .get("position_guardian_threat_policy", "approval_then_tighten")
-                    )
-                    for (pos, cur_px), threat in zip(eligible_pairs, threats):
-                        if not threat:
-                            continue
-                        p_adv = extract_binary_prob(threat, "adverse_momentum")
-                        lvl = float(threat.get("sl_threat_level") or 0)
-                        flagged = (
-                            lvl >= 3.0
-                            or (lvl >= 2.2 and p_adv is not None and p_adv >= 0.55)
-                            or (p_adv is not None and p_adv >= 0.65)
-                            or parse_noul_bool(threat.get("adverse_momentum"), default=False)
-                        )
-                        if flagged:
-                            logger.warning(
-                                f"[PositionGuardian] Decision Model flagged elevated adverse threat on {pos.symbol} "
-                                f"(ticket={pos.mt5_ticket}, threat_level={threat.get('sl_threat_level')})"
-                            )
-                            if threat_policy in ("approval_then_tighten", "auto_tighten_sl") and cur_px is not None:
-                                await self._handle_threat_policy(pos, float(cur_px), str(threat_policy), actions_taken)
+                    await _evaluate_and_handle_threats_helper(self, eligible_pairs, actions_taken)
                 except Exception as decision_threat_err:
                     logger.debug(
                         f"[PositionGuardian] Decision Model position threat check skipped: {decision_threat_err}"

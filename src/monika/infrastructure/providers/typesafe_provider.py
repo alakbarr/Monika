@@ -309,7 +309,7 @@ class TypeSafeProvider(BaseLLMClient):
 
                 if isinstance(decision_questions, list):
                     decision_questions = list_to_decision_questions(decision_questions)
-                schema = decision_questions_to_schema(decision_questions)
+                schema = decision_questions_to_schema(decision_questions, zero_based_score=True)
             state = kwargs.get("state")
             final_prompt = prompt
             if state and not prompt:

@@ -14,6 +14,7 @@ from typing import Any, Union
 
 from typesafe_sdk import Choice, Noul, Score
 
+from monika.core.primitives.async_locks import LoopBoundAsyncLock
 from monika.core.primitives.currency_tags import extract_currency_tags
 
 logger = logging.getLogger("TradingAgent.DecisionPrimitives")
@@ -691,6 +692,10 @@ def _slice_item_decision_dict(raw_dict: Mapping[str, Any], wire_to_local: Mappin
     return out
 
 
+_BATCH_PACE_LOCK = LoopBoundAsyncLock()
+_BATCH_LAST_TS: list[float] = [0.0]
+
+
 async def run_batched_decision_items(
     *,
     items: Sequence[Any],
@@ -701,6 +706,7 @@ async def run_batched_decision_items(
     chunk_size: int = 12,
     timeout_seconds: float = 20.0,
     max_concurrency: int = 2,
+    pacing_seconds: float = 0.0,
 ) -> BatchedDecisionResult:
     """SSOT batched multi-item Decision Model runner using `classify_json` with chunking and slicing."""
     total = len(items)
@@ -736,6 +742,13 @@ async def run_batched_decision_items(
         state = build_batch_state(chunk_items)
         try:
             async with sem:
+                if pacing_seconds > 0.0:
+                    async with _BATCH_PACE_LOCK:
+                        now_m = time.monotonic()
+                        wait_s = max(0.0, _BATCH_LAST_TS[0] + pacing_seconds - now_m)
+                        _BATCH_LAST_TS[0] = now_m + wait_s
+                    if wait_s > 0.0:
+                        await asyncio.sleep(wait_s)
                 async with asyncio.timeout(eff_timeout):
                     raw_res = await client.classify_json(
                         prompt="",

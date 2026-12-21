@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import math
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 import uuid
 
@@ -218,6 +219,8 @@ def extract_pack_probabilities(intent_signals: Mapping[str, Any]) -> Dict[str, f
     """Normalize both new ``pack_*`` and legacy ``cap_*`` probability flags into pack weights."""
     raw_probs = intent_signals.get("_probabilities")
     probs_map: Mapping[str, Any] = raw_probs if isinstance(raw_probs, Mapping) else {}
+    raw_noul = intent_signals.get("_noul_probs")
+    noul_map: Mapping[str, Any] = raw_noul if isinstance(raw_noul, Mapping) else {}
     pack_scores: Dict[str, float] = {}
 
     def _bump(pack_id: str, prob: float) -> None:
@@ -226,13 +229,13 @@ def extract_pack_probabilities(intent_signals: Mapping[str, Any]) -> Dict[str, f
 
     for pack in CapabilityPackRegistry.all_packs():
         key = f"pack_{pack.pack_id}"
-        prob = _read_noul_probability(intent_signals.get(key), probs_map.get(key))
+        prob = _read_noul_probability(intent_signals.get(key), probs_map.get(key), noul_map.get(key))
         threshold = 0.75 if pack.admin_only else 0.55
         if prob >= threshold:
             _bump(pack.pack_id, prob)
 
     for cap_key, target_packs in _LEGACY_CAP_TO_PACKS.items():
-        prob = _read_noul_probability(intent_signals.get(cap_key), probs_map.get(cap_key))
+        prob = _read_noul_probability(intent_signals.get(cap_key), probs_map.get(cap_key), noul_map.get(cap_key))
         threshold = 0.75 if cap_key == "cap_raw_sql_admin" else 0.55
         if prob >= threshold:
             for pack_id in target_packs:
@@ -241,15 +244,22 @@ def extract_pack_probabilities(intent_signals: Mapping[str, Any]) -> Dict[str, f
     return pack_scores
 
 
-def _read_noul_probability(direct_val: Any, prob_entry: Any) -> float:
+def _read_noul_probability(direct_val: Any, prob_entry: Any, noul_prob: Any = None) -> float:
     p_true = 0.0
     if isinstance(prob_entry, Mapping):
         raw = prob_entry.get("true")
-        if isinstance(raw, (int, float)):
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and math.isfinite(float(raw)):
             p_true = float(raw)
+    if (
+        p_true == 0.0
+        and isinstance(noul_prob, (int, float))
+        and not isinstance(noul_prob, bool)
+        and math.isfinite(float(noul_prob))
+    ):
+        p_true = float(noul_prob)
     if p_true == 0.0 and isinstance(direct_val, Mapping):
         raw_d = direct_val.get("true")
-        if isinstance(raw_d, (int, float)):
+        if isinstance(raw_d, (int, float)) and not isinstance(raw_d, bool) and math.isfinite(float(raw_d)):
             p_true = float(raw_d)
     if p_true == 0.0 and (direct_val is True or str(direct_val).upper() in ("YES", "TRUE")):
         p_true = 0.75
@@ -344,11 +354,13 @@ def _apply_stage2_scores(
 ) -> List[Dict[str, Any]]:
     raw_probs = decision_res.get("_probabilities")
     probs_map: Mapping[str, Any] = raw_probs if isinstance(raw_probs, Mapping) else {}
+    raw_noul = decision_res.get("_noul_probs")
+    noul_map: Mapping[str, Any] = raw_noul if isinstance(raw_noul, Mapping) else {}
     scored: List[Tuple[float, int, Dict[str, Any]]] = []
     for idx, item in enumerate(candidates):
         name = str(item.get("name") or item.get("function", {}).get("name") or "").strip()
         key = f"tool_{idx}__{name}"
-        score = _read_noul_probability(decision_res.get(key), probs_map.get(key))
+        score = _read_noul_probability(decision_res.get(key), probs_map.get(key), noul_map.get(key))
         # Preserve original Stage-1 rank priority smoothly on equal/absent scores.
         scored.append((score, -idx, item))
     scored.sort(key=lambda entry: (entry[0], entry[1]), reverse=True)

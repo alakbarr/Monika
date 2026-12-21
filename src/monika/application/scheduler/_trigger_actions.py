@@ -18,6 +18,12 @@ async def validate_non_exit_trigger_with_decision_model(checker: Any, trigger: A
     """Return True if trigger remains valid (or Decision Model validation bypassed), False if invalidated."""
     from monika.application.scheduler import trigger_checker as _tc
 
+    tid = getattr(trigger, "id", None)
+    trigger_key = tid if tid is not None else id(trigger)
+    uncertain_ids = getattr(checker, "_uncertain_trigger_ids", None)
+    if isinstance(uncertain_ids, set):
+        uncertain_ids.discard(trigger_key)
+
     try:
         resolved_sym = getattr(getattr(trigger, "analysis", None), "symbol", None) or getattr(trigger, "symbol", None)
         cur_px = None
@@ -72,6 +78,12 @@ async def validate_non_exit_trigger_with_decision_model(checker: Any, trigger: A
                 await store.update_trigger_status(trigger_id=trigger.id, status="invalid", tx=session)
                 await _tc.safe_commit(session, label="trigger_decision_invalidated")
             return False
+        if decision_val and bool(decision_val.get("invalidation_risk_uncertain")):
+            if not isinstance(uncertain_ids, set):
+                uncertain_ids = set()
+                checker._uncertain_trigger_ids = uncertain_ids
+            uncertain_ids.add(trigger_key)
+            return True
     except Exception as decision_err:
         logger.debug(f"Trigger Decision Model pre-fire validation bypassed: {decision_err}")
     return True
@@ -150,6 +162,18 @@ async def dispatch_fired_trigger_actions(
             checker._spawn_background_reanalysis(symbol)
 
     preplanned_order = trigger_cond.get("preplanned_order") if isinstance(trigger_cond, dict) else None
+    tid = getattr(trigger, "id", None)
+    trigger_key = tid if tid is not None else id(trigger)
+    uncertain_ids = getattr(checker, "_uncertain_trigger_ids", None)
+    if isinstance(uncertain_ids, set) and trigger_key in uncertain_ids:
+        uncertain_ids.discard(trigger_key)
+        logger.info(
+            f"Trigger {trigger.id} invalidation risk uncertain -> suppressing preplanned order and routing reanalysis for {symbol}"
+        )
+        if symbol and checker._per_asset:
+            checker._spawn_background_reanalysis(symbol)
+            reanalyzed.append(symbol)
+        return
 
     if preplanned_order and checker._execution_service:
         logger.info(f"Trigger {trigger.id} fired -> Executing preplanned order deterministically for {symbol}")

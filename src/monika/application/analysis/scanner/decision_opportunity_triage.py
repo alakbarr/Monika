@@ -10,6 +10,7 @@ from typing import Any
 from typesafe_sdk import Choice, Score
 
 from monika.core.primitives._decision_batch import _resolve_raw_decision_client
+from monika.core.primitives.decision_primitives import is_score_uncertain
 
 logger = logging.getLogger("TradingAgent.OpportunityTriage")
 
@@ -173,7 +174,8 @@ async def triage_scanner_candidates(
             prio_k = f"c{local_idx}_priority"
             action = _extract_choice_value(sliced.get(act_k))
             default_prio = float(card.get("edge_score") or 50.0)
-            prio = _extract_score_value(sliced.get(prio_k), default_prio)
+            prio_uncertain = is_score_uncertain(sliced, prio_k, min_spread_confidence=0.55, missing_is_uncertain=False)
+            prio = default_prio if prio_uncertain else _extract_score_value(sliced.get(prio_k), default_prio)
             conf_map = sliced.get("_confidences")
             act_conf = (
                 float(conf_map.get(act_k, 0.0))
@@ -186,6 +188,8 @@ async def triage_scanner_candidates(
                 "triage_action": action,
                 "triage_skip_confidence": round(act_conf, 4),
             }
+            if prio_uncertain:
+                enriched["triage_priority_uncertain"] = True
             if action == "PROMOTE_TIER2":
                 promoted_scored.append((prio * 100.0 + float(card.get("edge_score") or 0.0), enriched))
             else:

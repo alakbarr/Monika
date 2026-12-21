@@ -380,6 +380,51 @@ async def evaluate_positions_threat_batch(
         return [{} for _ in pos_price_pairs]
 
 
+async def evaluate_and_handle_threats(
+    guardian: Any,
+    eligible_pairs: list[tuple[Any, Any]],
+    actions_taken: list[Any],
+) -> None:
+    """Evaluate Decision Model adverse threat signals (including should_tighten_stop) and apply policy."""
+    from monika.application.scheduler import position_guardian as _pg
+    from monika.core.primitives.decision_primitives import extract_binary_prob, parse_noul_bool
+
+    has_pos_override = "evaluate_position_threat_with_decision_model" in getattr(guardian, "__dict__", {})
+    if len(eligible_pairs) > 1 and not has_pos_override:
+        threats = await evaluate_positions_threat_batch(guardian, eligible_pairs)
+    else:
+        threats = [
+            await guardian.evaluate_position_threat_with_decision_model(pos, current_price=cur_px)
+            for pos, cur_px in eligible_pairs
+        ]
+    threat_policy = (
+        (getattr(guardian, "settings", None) or {})
+        .get("scheduler", {})
+        .get("position_guardian_threat_policy", "approval_then_tighten")
+    )
+    for (pos, cur_px), threat in zip(eligible_pairs, threats):
+        if not threat:
+            continue
+        p_adv = extract_binary_prob(threat, "adverse_momentum")
+        p_tighten = extract_binary_prob(threat, "should_tighten_stop")
+        lvl = float(threat.get("sl_threat_level") or 0)
+        flagged = (
+            lvl >= 3.0
+            or (lvl >= 2.2 and p_adv is not None and p_adv >= 0.55)
+            or (p_adv is not None and p_adv >= 0.65)
+            or parse_noul_bool(threat.get("adverse_momentum"), default=False)
+            or (p_tighten is not None and p_tighten >= 0.70)
+            or parse_noul_bool(threat.get("should_tighten_stop"), default=False)
+        )
+        if flagged:
+            _pg.logger.warning(
+                f"[PositionGuardian] Decision Model flagged elevated adverse threat on {pos.symbol} "
+                f"(ticket={pos.mt5_ticket}, threat_level={threat.get('sl_threat_level')})"
+            )
+            if threat_policy in ("approval_then_tighten", "auto_tighten_sl") and cur_px is not None:
+                await guardian._handle_threat_policy(pos, float(cur_px), str(threat_policy), actions_taken)
+
+
 async def handle_threat_policy(
     guardian: Any,
     position: Any,
@@ -389,6 +434,7 @@ async def handle_threat_policy(
 ) -> None:
     """Apply defensive SL tightening per scheduler.position_guardian_threat_policy."""
     from monika.application.scheduler import position_guardian as _pg
+    from monika.domain.risk.position_sizing import get_instrument_spec
 
     _ = threat_policy
     entry_px = float(getattr(position, "entry_price", 0.0) or 0.0)
@@ -403,6 +449,12 @@ async def handle_threat_policy(
     )
     if not can_tighten:
         return
+    mt5_client = getattr(guardian, "mt5", None) or getattr(getattr(guardian, "execution_service", None), "mt5", None)
+    spec = get_instrument_spec(str(getattr(position, "symbol", "") or ""), mt5_client=mt5_client)
+    if spec is not None:
+        min_stop_dist = max(0.0, float(spec.stops_level_pips)) * float(spec.pip_size)
+        if min_stop_dist > 0.0 and abs(current_price - entry_px) < min_stop_dist:
+            return
     if guardian.execution_service is not None and hasattr(guardian.execution_service, "modify_position_sl_tp"):
         try:
             res = await guardian.execution_service.modify_position_sl_tp(
