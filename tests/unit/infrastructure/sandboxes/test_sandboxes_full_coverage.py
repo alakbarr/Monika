@@ -210,10 +210,18 @@ def test_win32_job_windows_and_non_windows_branches(tmp_path: Path) -> None:
     assert win32_mod.terminate_process_group(123) is False  # Windows has no os.getpgid/killpg
     with (
         patch.object(win32_mod.os, "getpgid", MagicMock(return_value=123), create=True),
+        patch.object(win32_mod.os, "getpgrp", MagicMock(return_value=999), create=True),
         patch.object(win32_mod.os, "killpg", MagicMock(), create=True) as mock_kpg,
     ):
         assert win32_mod.terminate_process_group(123) is True
         mock_kpg.assert_called_once()
+    with (
+        patch.object(win32_mod.os, "getpgid", MagicMock(return_value=123), create=True),
+        patch.object(win32_mod.os, "getpgrp", MagicMock(return_value=123), create=True),
+        patch.object(win32_mod.os, "killpg", MagicMock(), create=True) as mock_kpg_self,
+    ):
+        assert win32_mod.terminate_process_group(123) is False
+        mock_kpg_self.assert_not_called()
     with (
         patch.object(win32_mod.os, "getpgid", MagicMock(side_effect=OSError("no pgid")), create=True),
         patch.object(win32_mod.os, "killpg", MagicMock(), create=True),

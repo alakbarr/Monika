@@ -337,6 +337,9 @@ def terminate_process_group(pid: Optional[int]) -> bool:
         raw_pgid = getpgid_fn(pid)
         if not isinstance(raw_pgid, int) or isinstance(raw_pgid, bool):
             return False
+        getpgrp_fn = getattr(os, "getpgrp", None)
+        if callable(getpgrp_fn) and raw_pgid == getpgrp_fn():
+            return False
         raw_sig = getattr(signal, "SIGKILL", getattr(signal, "SIGTERM", 9))
         sig = raw_sig if isinstance(raw_sig, int) and not isinstance(raw_sig, bool) else 9
         killpg_fn(raw_pgid, sig)

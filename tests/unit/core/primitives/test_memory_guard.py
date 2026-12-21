@@ -9,7 +9,12 @@ import monika.core.primitives.memory_guard as mg
 
 
 def test_read_win32_commit_memory_all_branches(monkeypatch) -> None:
-    # No windll attribute (non-Windows)
+    # Non-Windows platform guard
+    monkeypatch.setattr(mg.sys, "platform", "linux")
+    assert mg._read_win32_commit_memory() is None
+
+    # No windll attribute on Windows
+    monkeypatch.setattr(mg.sys, "platform", "win32")
     monkeypatch.setattr(mg.ctypes, "windll", None, raising=False)
     assert mg._read_win32_commit_memory() is None
 

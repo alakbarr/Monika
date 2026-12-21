@@ -62,6 +62,14 @@ class _PtyQueryResponderBridge:
 PtyQueryResponder = _PtyQueryResponderBridge
 
 
+def _platform_shell() -> List[str]:
+    return (
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command"]
+        if sys.platform == "win32"
+        else ["/bin/bash", "-c"]
+    )
+
+
 def rewrite_sudo_command(command: str) -> str:
     """Sanitizes or rewrites 'sudo' commands for environments without sudo or running as root/Windows."""
     if not command:
@@ -410,7 +418,7 @@ class TerminalProcessEngine:
         clean_env = get_sanitized_environment()
 
         # Choose shell based on platform
-        shell = ["powershell.exe", "-NoProfile", "-Command"] if sys.platform == "win32" else ["/bin/bash", "-c"]
+        shell = _platform_shell()
 
         norm_sbox_mode = (sandbox_mode or "").strip().lower().replace("-", "_")
         if norm_sbox_mode in ("readonly", "strict_readonly"):
