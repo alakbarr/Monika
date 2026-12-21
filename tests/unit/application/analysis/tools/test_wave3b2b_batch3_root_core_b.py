@@ -624,6 +624,8 @@ def test_terminal_process_engine_full(tmp_path, monkeypatch):
         patch("monika.core.security.terminal_guard.validate_command"),
         patch("subprocess.Popen", return_value=fake_proc_kill),
         patch("threading.Thread.join"),
+        patch("os.getpgid", return_value=99999, create=True),
+        patch("os.killpg", create=True),
     ):
         res_to = tpe.execute("sleep 10", timeout=1, workdir=str(tmp_path), promote_on_timeout=False)
     assert res_to["status"] == "timed_out"
@@ -653,7 +655,7 @@ def test_terminal_process_engine_full(tmp_path, monkeypatch):
 
     tpe._processes["k_win"] = terminal_process_engine.ProcessEntry("k_win", 777, "cmd", str(tmp_path), 1.0)
     tpe._subprocesses["k_win"] = MagicMock(pid=777, stdin=MagicMock(closed=False), stdout=None, stderr=None)
-    with patch("subprocess.run"):
+    with patch("subprocess.run"), patch("os.getpgid", return_value=99999, create=True), patch("os.killpg", create=True):
         assert tpe.kill_process("k_win")["success"] is True
 
     monkeypatch.setattr(sys, "platform", "linux")
@@ -661,7 +663,8 @@ def test_terminal_process_engine_full(tmp_path, monkeypatch):
     lin_proc = MagicMock(pid=888, stdin=None, stdout=None, stderr=None)
     lin_proc.wait.side_effect = [subprocess.TimeoutExpired("c", 3), None]
     tpe._subprocesses["k_lin"] = lin_proc
-    assert tpe.kill_process("k_lin")["success"] is True
+    with patch("os.getpgid", return_value=99999, create=True), patch("os.killpg", create=True):
+        assert tpe.kill_process("k_lin")["success"] is True
     monkeypatch.undo()
 
     # Module-level singleton & wrapper
@@ -986,6 +989,8 @@ async def test_batch3b_remaining_branches(tmp_path, monkeypatch):
         patch("monika.core.security.terminal_guard.assert_safe_read_path", return_value=str(tmp_path)),
         patch("monika.core.security.terminal_guard.validate_command"),
         patch("subprocess.Popen", return_value=to_proc),
+        patch("os.getpgid", return_value=99999, create=True),
+        patch("os.killpg", create=True),
         monkeypatch.context() as mp,
     ):
         mp.setattr(tpe2, "_processes", empty_procs)
@@ -1029,12 +1034,24 @@ async def test_batch3b_remaining_branches(tmp_path, monkeypatch):
     k_proc = MagicMock(pid=999, stdin=bad_stream, stdout=None, stderr=None)
     k_proc.wait.side_effect = OSError("wait err")
     tpe2._subprocesses["k_err"] = k_proc
-    with patch("subprocess.run"):
+    with (
+        monkeypatch.context() as mp_win,
+        patch("subprocess.run"),
+        patch("os.getpgid", return_value=99999, create=True),
+        patch("os.killpg", create=True),
+    ):
+        mp_win.setattr(sys, "platform", "win32")
         assert tpe2.kill_process("k_err")["success"] is True
 
     tpe2._processes["k_boom"] = terminal_process_engine.ProcessEntry("k_boom", 998, "c", str(tmp_path), 1.0)
     tpe2._subprocesses["k_boom"] = MagicMock(pid=998, stdin=None, stdout=None, stderr=None)
-    with patch("subprocess.run", side_effect=RuntimeError("tk fail")):
+    with (
+        monkeypatch.context() as mp_win,
+        patch("subprocess.run", side_effect=RuntimeError("tk fail")),
+        patch("os.getpgid", return_value=99999, create=True),
+        patch("os.killpg", create=True),
+    ):
+        mp_win.setattr(sys, "platform", "win32")
         assert tpe2.kill_process("k_boom")["success"] is False
 
     with monkeypatch.context() as mp, patch.object(terminal_process_engine, "TerminalProcessEngine", return_value=tpe2):

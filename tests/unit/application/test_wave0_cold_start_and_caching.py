@@ -25,13 +25,18 @@ from monika.infrastructure.di_registry import _LazyAlphaCatalogPort, register_ca
 def test_cold_import_defers_heavy_deps() -> None:
     env = os.environ.copy()
     env.pop("COVERAGE_PROCESS_START", None)
+    for k in list(env):
+        if k.startswith("COV_CORE_"):
+            env.pop(k, None)
     code_rg = (
         "import sys, monika.domain.risk.risk_gate\n"
         "assert 'polars' not in sys.modules\n"
         "assert 'scipy' not in sys.modules\n"
         "assert 'arch' not in sys.modules\n"
     )
-    res_rg = subprocess.run([sys.executable, "-c", code_rg], capture_output=True, text=True, env=env, check=False)
+    res_rg = subprocess.run(
+        [sys.executable, "-c", code_rg], capture_output=True, text=True, env=env, check=False, timeout=25
+    )
     assert res_rg.returncode == 0, res_rg.stderr
 
     code_api = (
@@ -39,7 +44,9 @@ def test_cold_import_defers_heavy_deps() -> None:
         "for m in ('polars', 'scipy', 'arch', 'matplotlib', 'langchain_core', 'sqlalchemy', 'telegram'):\n"
         "    assert m not in sys.modules, f'unexpected eager import: {m}'\n"
     )
-    res_api = subprocess.run([sys.executable, "-c", code_api], capture_output=True, text=True, env=env, check=False)
+    res_api = subprocess.run(
+        [sys.executable, "-c", code_api], capture_output=True, text=True, env=env, check=False, timeout=25
+    )
     assert res_api.returncode == 0, res_api.stderr
 
 
@@ -72,7 +79,7 @@ def test_service_container_factory_thread_safe_and_reentrant() -> None:
     lock = threading.Lock()
 
     def worker() -> None:
-        barrier.wait()
+        barrier.wait(timeout=10)
         val = c.get("main")
         with lock:
             results.append(val)
@@ -81,7 +88,7 @@ def test_service_container_factory_thread_safe_and_reentrant() -> None:
     for t in threads:
         t.start()
     for t in threads:
-        t.join()
+        t.join(timeout=10)
 
     assert calls == 1
     assert len(results) == 8

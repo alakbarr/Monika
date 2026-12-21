@@ -119,7 +119,7 @@ jobs:
   python-test:
     name: Test Suite (Pytest Ubuntu + PostgreSQL 16)
     runs-on: ubuntu-latest
-    timeout-minutes: 32
+    timeout-minutes: 40
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -216,10 +216,10 @@ jobs:
           if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
           if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s1; fi
 
-      - name: Run Pytest Shard 2/4 (Application + Branch Coverage)
-        id: s2
+      - name: Run Pytest Shard 2a/6 (Application Agent + Branch Coverage)
+        id: s2a
         if: ${{ !cancelled() }}
-        timeout-minutes: 6
+        timeout-minutes: 5
         env:
           PYTHONPATH: src
           DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
@@ -231,9 +231,47 @@ jobs:
           PYTHONFAULTHANDLER: "1"
         run: |
           rm -f .coverage .coverage.*
-          timeout -k 10 300 python -m pytest tests/unit/application -n auto --dist worksteal -v --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report=
+          timeout -k 10 240 python -m pytest tests/unit/application/agent -n auto --dist worksteal -v --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
           if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
-          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2a; fi
+
+      - name: Run Pytest Shard 2b/6 (Application Analysis + Branch Coverage)
+        id: s2b
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        env:
+          PYTHONPATH: src
+          DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
+          TEST_DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
+          GEMINI_API_KEY: ci-offline-smoke-test-key
+          COVERAGE_PROCESS_START: pyproject.toml
+          COVERAGE_CORE: ctrace
+          MONIKA_DISABLE_RUST_BUILD: "1"
+          PYTHONFAULTHANDLER: "1"
+        run: |
+          rm -f .coverage .coverage.*
+          timeout -k 10 240 python -m pytest tests/unit/application/analysis -n auto --dist worksteal -v --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2b; fi
+
+      - name: Run Pytest Shard 2c/6 (Application Remaining + Branch Coverage)
+        id: s2c
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        env:
+          PYTHONPATH: src
+          DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
+          TEST_DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
+          GEMINI_API_KEY: ci-offline-smoke-test-key
+          COVERAGE_PROCESS_START: pyproject.toml
+          COVERAGE_CORE: ctrace
+          MONIKA_DISABLE_RUST_BUILD: "1"
+          PYTHONFAULTHANDLER: "1"
+        run: |
+          rm -f .coverage .coverage.*
+          timeout -k 10 240 python -m pytest tests/unit/application/analytics tests/unit/application/backtest tests/unit/application/benchmark tests/unit/application/calibration tests/unit/application/diagnostics tests/unit/application/evals tests/unit/application/execution tests/unit/application/governance tests/unit/application/graph tests/unit/application/orchestrator tests/unit/application/planning tests/unit/application/plugins tests/unit/application/protocol tests/unit/application/scheduler tests/unit/application/services tests/unit/application/skills tests/unit/application/validation tests/unit/application/test_*.py -n auto --dist worksteal -v --tb=short -o faulthandler_timeout=30 --durations=10 -m "not live and not network" --cov=src/monika --cov-branch --cov-report= < /dev/null
+          if compgen -G ".coverage.*" > /dev/null; then python -m coverage combine; fi
+          if [ -f .coverage ]; then mv .coverage /tmp/cov_shards/.coverage.s2c; fi
 
       - name: Run Pytest Shard 3/4 (Infrastructure + Branch Coverage)
         id: s3
@@ -281,8 +319,8 @@ jobs:
             python -m coverage combine /tmp/cov_shards
             cp .coverage .coverage.ubuntu
           fi
-          if [ "${{ steps.s1.outcome }}" != "success" ] || [ "${{ steps.s2.outcome }}" != "success" ] || [ "${{ steps.s3.outcome }}" != "success" ] || [ "${{ steps.s4.outcome }}" != "success" ]; then
-            echo "One or more pytest shards failed: s1=${{ steps.s1.outcome }} s2=${{ steps.s2.outcome }} s3=${{ steps.s3.outcome }} s4=${{ steps.s4.outcome }}"
+          if [ "${{ steps.s1.outcome }}" != "success" ] || [ "${{ steps.s2a.outcome }}" != "success" ] || [ "${{ steps.s2b.outcome }}" != "success" ] || [ "${{ steps.s2c.outcome }}" != "success" ] || [ "${{ steps.s3.outcome }}" != "success" ] || [ "${{ steps.s4.outcome }}" != "success" ]; then
+            echo "One or more pytest shards failed: s1=${{ steps.s1.outcome }} s2a=${{ steps.s2a.outcome }} s2b=${{ steps.s2b.outcome }} s2c=${{ steps.s2c.outcome }} s3=${{ steps.s3.outcome }} s4=${{ steps.s4.outcome }}"
             exit 1
           fi
 

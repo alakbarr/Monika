@@ -297,6 +297,7 @@ class PersistentSessionKernel:
 
         # Setup OS watchdog handle/pipe
         pass_fds = []
+        r_fd_parent: Optional[int] = None
         if sys.platform == "win32":
             child_env["MONIKA_PARENT_PID"] = str(os.getpid())
             import ctypes
@@ -337,19 +338,27 @@ class PersistentSessionKernel:
             os.set_inheritable(w_fd, False)
             child_env["MONIKA_PARENT_DEATH_FD"] = str(r_fd)
             pass_fds.append(r_fd)
+            r_fd_parent = r_fd
             self._death_w_fd = w_fd
 
         cmd = [sys.executable, "-I", "-B", str(runner_path)]
-        self.proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            cwd=str(self.cwd),
-            env=child_env,
-            pass_fds=pass_fds if pass_fds else (),
-            bufsize=0,
-        )
+        try:
+            self.proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                cwd=str(self.cwd),
+                env=child_env,
+                pass_fds=pass_fds if pass_fds else (),
+                bufsize=0,
+            )
+        finally:
+            if r_fd_parent is not None:
+                try:
+                    os.close(r_fd_parent)
+                except OSError as exc:
+                    logger.debug("Persistent session parent death-pipe read end close skipped: %s", exc)
         if _IS_WINDOWS:
             try:
                 from monika.core.container import resolve_port
@@ -506,20 +515,21 @@ class PersistentSessionKernel:
                         self.proc.stdin.close()
                     except Exception as exc:
                         logger.debug("Persistent session stdin close skipped: %s", exc)
-                if self.proc.stdout:
-                    try:
-                        self.proc.stdout.close()
-                    except Exception as exc:
-                        logger.debug("Persistent session stdout close skipped: %s", exc)
-                if self.proc.stderr:
-                    try:
-                        self.proc.stderr.close()
-                    except Exception as exc:
-                        logger.debug("Persistent session stderr close skipped: %s", exc)
                 self.proc.kill()
                 self.proc.wait(timeout=2.0)
             except Exception as exc:
                 logger.debug("Persistent session process kill/wait skipped: %s", exc)
+            # Close stdout/stderr after the child exits so _drain_stderr never deadlocks on BufferedReader lock.
+            if self.proc.stdout:
+                try:
+                    self.proc.stdout.close()
+                except Exception as exc:
+                    logger.debug("Persistent session stdout close skipped: %s", exc)
+            if self.proc.stderr:
+                try:
+                    self.proc.stderr.close()
+                except Exception as exc:
+                    logger.debug("Persistent session stderr close skipped: %s", exc)
             self.proc = None
         if hasattr(self, "_h_job") and self._h_job is not None:
             try:
