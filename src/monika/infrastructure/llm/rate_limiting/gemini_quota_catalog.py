@@ -33,6 +33,7 @@ DEFAULT_CORE_GEMINI_MODELS: tuple[str, ...] = (
     "gemini-decision-1",
     "gemini-3.1-flash-lite",
     "gemini-4-hydrogen",
+    "gemini-helium",
     "gemini-embedding-2",
 )
 

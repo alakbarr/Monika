@@ -182,7 +182,20 @@ def is_model_compatible_with_provider(
 
     if is_antigravity_provider(prov):
         return cat.get("provider") in ("antigravity", "agy") or any(
-            any(k in n for k in ("gemini", "claude", "opus", "sonnet", "gpt-oss", "orchestrator", "hydrogen", "argon"))
+            any(
+                k in n
+                for k in (
+                    "gemini",
+                    "claude",
+                    "opus",
+                    "sonnet",
+                    "gpt-oss",
+                    "orchestrator",
+                    "hydrogen",
+                    "helium",
+                    "argon",
+                )
+            )
             or n.startswith(("antigravity/", "antigravity:", "antigravity@", "agy/", "agy:", "agy@"))
             for n in combined_names
         )

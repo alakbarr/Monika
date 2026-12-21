@@ -253,7 +253,7 @@ SWITCH_AGENT_MODEL_TOOL = _tool(
     properties={
         "model_id": {
             "type": "string",
-            "description": "Cataloged LLM model identifier (e.g. 'claude-opus-5.5', 'gemini-4-hydrogen').",
+            "description": "Cataloged LLM model identifier (e.g. 'claude-opus-5.5', 'gemini-helium').",
         },
         "target_roles": {
             "type": "string",

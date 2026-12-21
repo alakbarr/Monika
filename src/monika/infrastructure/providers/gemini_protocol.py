@@ -153,7 +153,7 @@ def supports_gemini_xhigh_thinking(model_name: str) -> bool:
         if spec is not None and spec.reasoning.supported_efforts:
             return "xhigh" in spec.reasoning.supported_efforts
     lower = cleaned.lower()
-    return "gemini-4-hydrogen" in lower or "gemini-4-neon" in lower
+    return "gemini-4-hydrogen" in lower or "gemini-4-neon" in lower or "helium" in lower
 
 
 def resolve_gemini_thinking_level(model_name: str, thinking_level: Optional[str]) -> str:

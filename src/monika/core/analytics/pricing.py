@@ -229,7 +229,7 @@ def is_paid_model(
         bare_gemini = clean_name.split(":", 1)[-1].split("/", 1)[-1]
         if is_gemini_decision_model(bare_gemini) or is_gemini_interactions_agent_model(bare_gemini):
             return False
-        if any(tok in bare_gemini for tok in ("flash", "gemma", "hydrogen", "learnlm")) and not any(
+        if any(tok in bare_gemini for tok in ("flash", "gemma", "hydrogen", "helium", "learnlm")) and not any(
             paid_tok in bare_gemini for paid_tok in ("pro", "ultra", "argon")
         ):
             return False

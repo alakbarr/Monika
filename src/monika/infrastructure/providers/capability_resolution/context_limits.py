@@ -197,7 +197,7 @@ def map_effort_for_model(
         return {"minimal": "low"}.get(lvl, lvl if lvl in ("low", "medium", "high", "xhigh", "max") else "medium")
 
     if clean_prov in ("openrouter", "9router", "ninerouter"):
-        if "gemini-4-hydrogen" in clean_model or "gemini-4-neon" in clean_model:
+        if "gemini-4-hydrogen" in clean_model or "gemini-4-neon" in clean_model or "helium" in clean_model:
             return {
                 "minimal": "minimal",
                 "low": "low",
@@ -246,7 +246,7 @@ def map_effort_for_model(
     from monika.core.config.antigravity_spec import is_antigravity_provider
 
     if is_antigravity_provider(clean_prov) or clean_prov == "gemini":
-        if "hydrogen" in clean_model or "neon" in clean_model:
+        if "hydrogen" in clean_model or "neon" in clean_model or "helium" in clean_model:
             return {"minimal": "low", "max": "xhigh"}.get(
                 lvl, lvl if lvl in ("low", "medium", "high", "xhigh") else "medium"
             )

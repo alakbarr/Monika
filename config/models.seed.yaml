@@ -16260,12 +16260,14 @@ models:
     - acp
     - subscription
     grounding_urls: []
-  gemini-4-helium-low:
-    id: gemini-4-helium-low
+  gemini-helium-low:
+    id: gemini-helium-low
     provider: antigravity
-    wire_model: gemini-4-helium-low
-    provider_wire_models: {}
-    aliases: []
+    wire_model: gemini-helium-low
+    provider_wire_models:
+      antigravity: gemini-helium-low
+    aliases:
+    - gemini-4-helium-low
     extra_headers: {}
     extra_body: {}
     cost_tier: subscription
@@ -16318,12 +16320,15 @@ models:
     - acp
     - subscription
     grounding_urls: []
-  gemini-4-helium-medium:
-    id: gemini-4-helium-medium
+  gemini-helium-medium:
+    id: gemini-helium-medium
     provider: antigravity
-    wire_model: gemini-4-helium-medium
-    provider_wire_models: {}
-    aliases: []
+    wire_model: gemini-helium-medium
+    provider_wire_models:
+      antigravity: gemini-helium-medium
+    aliases:
+    - gemini-4-helium-medium
+    - gemini-helium-antigravity
     extra_headers: {}
     extra_body: {}
     cost_tier: subscription
@@ -16376,12 +16381,14 @@ models:
     - acp
     - subscription
     grounding_urls: []
-  gemini-4-helium-high:
-    id: gemini-4-helium-high
+  gemini-helium-high:
+    id: gemini-helium-high
     provider: antigravity
-    wire_model: gemini-4-helium-high
-    provider_wire_models: {}
-    aliases: []
+    wire_model: gemini-helium-high
+    provider_wire_models:
+      antigravity: gemini-helium-high
+    aliases:
+    - gemini-4-helium-high
     extra_headers: {}
     extra_body: {}
     cost_tier: subscription
@@ -16434,12 +16441,14 @@ models:
     - acp
     - subscription
     grounding_urls: []
-  gemini-4-helium-xhigh:
-    id: gemini-4-helium-xhigh
+  gemini-helium-xhigh:
+    id: gemini-helium-xhigh
     provider: antigravity
-    wire_model: gemini-4-helium-xhigh
-    provider_wire_models: {}
-    aliases: []
+    wire_model: gemini-helium-xhigh
+    provider_wire_models:
+      antigravity: gemini-helium-xhigh
+    aliases:
+    - gemini-4-helium-xhigh
     extra_headers: {}
     extra_body: {}
     cost_tier: subscription

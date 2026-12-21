@@ -298,6 +298,7 @@ class CreditBalanceTracker:
             "gemini-decision-2": "Gemini Decision 2",
             "gemini-decision-1": "Gemini Decision 1",
             "gemini-4-hydrogen": "Gemini 4 Hydrogen",
+            "gemini-helium": "Gemini Helium",
             "gemini-embedding-2": "Gemini Embedding 2",
         }
         # Limits standar Google Gemini (per-key RPD x healthy independent GCP keys, PT reset) & Groq Free Tier (UTC)

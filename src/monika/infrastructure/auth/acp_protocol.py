@@ -75,10 +75,10 @@ _FALLBACK_ACP_MODELS: tuple[str, ...] = (
     "gemini-4-neon-medium",
     "gemini-4-neon-high",
     "gemini-4-neon-xhigh",
-    "gemini-4-helium-low",
-    "gemini-4-helium-medium",
-    "gemini-4-helium-high",
-    "gemini-4-helium-xhigh",
+    "gemini-helium-low",
+    "gemini-helium-medium",
+    "gemini-helium-high",
+    "gemini-helium-xhigh",
     "gemini-3.8-flash-low",
     "gemini-3.8-flash-medium",
     "gemini-3.8-flash-high",
@@ -188,6 +188,8 @@ def resolve_model_with_effort(model: str, body: dict[str, Any] | None = None) ->
             break
     if base_name.endswith("-antigravity"):
         base_name = base_name[: -len("-antigravity")]
+    if base_name == "gemini-4-helium":
+        base_name = "gemini-helium"
 
     requested_effort = payload.get("reasoning_effort") or payload.get("effort")
     if not requested_effort and isinstance(payload.get("thinking"), dict):
