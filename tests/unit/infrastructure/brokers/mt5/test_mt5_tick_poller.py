@@ -61,11 +61,15 @@ def test_tick_poller_lifecycle_and_deduplication(mock_settings):
         else:
             return mock_tick3
 
-    with (
-        patch("MetaTrader5.symbol_info", return_value=None),
-        patch("MetaTrader5.symbol_select", return_value=True),
-        patch("MetaTrader5.symbol_info_tick", side_effect=fake_get_last_tick),
-    ):
+    import sys
+    from types import SimpleNamespace
+
+    fake_mt5 = SimpleNamespace(
+        symbol_info=lambda _s: None,
+        symbol_select=lambda _s, _v: True,
+        symbol_info_tick=fake_get_last_tick,
+    )
+    with patch.dict(sys.modules, {"MetaTrader5": fake_mt5}):
         # Start poller with 50ms interval
         client.start_tick_poller(
             symbols=["EURUSD"],
@@ -116,11 +120,15 @@ async def test_tick_poller_threadsafe_async(mock_settings):
 
     loop = asyncio.get_running_loop()
 
-    with (
-        patch("MetaTrader5.symbol_info", return_value=None),
-        patch("MetaTrader5.symbol_select", return_value=True),
-        patch("MetaTrader5.symbol_info_tick", return_value=mock_tick),
-    ):
+    import sys
+    from types import SimpleNamespace
+
+    fake_mt5 = SimpleNamespace(
+        symbol_info=lambda _s: None,
+        symbol_select=lambda _s, _v: True,
+        symbol_info_tick=lambda _s: mock_tick,
+    )
+    with patch.dict(sys.modules, {"MetaTrader5": fake_mt5}):
         client.start_tick_poller(
             symbols=["XAUUSD"],
             interval_seconds=0.01,

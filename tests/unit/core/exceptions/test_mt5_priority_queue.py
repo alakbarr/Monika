@@ -81,7 +81,10 @@ async def test_mt5_disconnect_drains_pending_futures():
 
         # Trigger disconnect while pending_task is guaranteed in queue
         release.set()
-        with patch("MetaTrader5.shutdown", return_value=None):
+        import sys
+        from types import SimpleNamespace
+
+        with patch.dict(sys.modules, {"MetaTrader5": SimpleNamespace(shutdown=lambda: None)}):
             await client.disconnect()
         await asyncio.gather(t_block, return_exceptions=True)
 

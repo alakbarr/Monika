@@ -14,10 +14,14 @@ def test_dom_ladder_walk_vwap():
 
     mock_info = MagicMock(point=0.0001, digits=4)
 
-    with (
-        patch("MetaTrader5.market_book_get", return_value=[mock_item1, mock_item2, mock_item3]),
-        patch("MetaTrader5.symbol_info", return_value=mock_info),
-    ):
+    import sys
+    from types import SimpleNamespace
+
+    fake_mt5 = SimpleNamespace(
+        market_book_get=lambda _sym: [mock_item1, mock_item2, mock_item3],
+        symbol_info=lambda _sym: mock_info,
+    )
+    with patch.dict(sys.modules, {"MetaTrader5": fake_mt5}):
         # Test 1: Order for 4.0 lots BUY
         # Takes 2.0 @ 1.1000 and 2.0 @ 1.1005
         # VWAP = (2*1.1000 + 2*1.1005) / 4 = 1.10025

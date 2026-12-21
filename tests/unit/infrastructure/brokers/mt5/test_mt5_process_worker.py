@@ -164,7 +164,7 @@ def test_job_object_helpers_and_exceptions(monkeypatch: pytest.MonkeyPatch) -> N
         SetInformationJobObject=lambda *_a: 1,
         CloseHandle=lambda h: closed_handles.append(h),
     )
-    monkeypatch.setattr(pw_mod.ctypes, "WinDLL", lambda *_a, **_kw: fake_k32_fail_create)
+    monkeypatch.setattr(pw_mod.ctypes, "WinDLL", lambda *_a, **_kw: fake_k32_fail_create, raising=False)
     assert pw_mod._create_kill_on_close_job() is None
 
     fake_k32_fail_set = SimpleNamespace(
@@ -172,7 +172,7 @@ def test_job_object_helpers_and_exceptions(monkeypatch: pytest.MonkeyPatch) -> N
         SetInformationJobObject=lambda *_a: 0,
         CloseHandle=lambda h: closed_handles.append(h),
     )
-    monkeypatch.setattr(pw_mod.ctypes, "WinDLL", lambda *_a, **_kw: fake_k32_fail_set)
+    monkeypatch.setattr(pw_mod.ctypes, "WinDLL", lambda *_a, **_kw: fake_k32_fail_set, raising=False)
     assert pw_mod._create_kill_on_close_job() is None and 77 in closed_handles
 
     fake_k32_ok = SimpleNamespace(
@@ -182,7 +182,7 @@ def test_job_object_helpers_and_exceptions(monkeypatch: pytest.MonkeyPatch) -> N
         AssignProcessToJobObject=lambda *_a: 1,
         CloseHandle=lambda h: closed_handles.append(h),
     )
-    monkeypatch.setattr(pw_mod.ctypes, "WinDLL", lambda *_a, **_kw: fake_k32_ok)
+    monkeypatch.setattr(pw_mod.ctypes, "WinDLL", lambda *_a, **_kw: fake_k32_ok, raising=False)
     job = pw_mod._create_kill_on_close_job()
     assert job == 88
     assert pw_mod._assign_pid_to_job(job, 999) is False

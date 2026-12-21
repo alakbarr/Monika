@@ -245,13 +245,19 @@ def test_paths_resolution_and_atomic_write(tmp_path: Path, monkeypatch: pytest.M
 
     # get_default_monika_home across Windows & POSIX branches
     with monkeypatch.context() as m:
+        from pathlib import PurePosixPath, PureWindowsPath
+
+        class FakeWinPath(PureWindowsPath):
+            @classmethod
+            def home(cls) -> "FakeWinPath":
+                return cls("C:/Users/monika")
+
+        m.setattr(paths_mod, "Path", FakeWinPath)
         m.setattr(paths_mod.os, "name", "nt")
-        m.setenv("LOCALAPPDATA", str(tmp_path / "localapp"))
-        assert paths_mod.get_default_monika_home() == Path(str(tmp_path / "localapp")) / "Monika"
+        m.setenv("LOCALAPPDATA", r"C:\Users\monika\AppData\Local")
+        assert paths_mod.get_default_monika_home() == PureWindowsPath(r"C:\Users\monika\AppData\Local") / "Monika"
         m.delenv("LOCALAPPDATA", raising=False)
         assert paths_mod.get_default_monika_home().name == "Monika"
-
-        from pathlib import PurePosixPath
 
         class FakePosixPath(PurePosixPath):
             @classmethod
@@ -511,6 +517,7 @@ async def test_platform_helpers_cross_platform(tmp_path: Path, monkeypatch: pyte
     monkeypatch.setattr(platform_mod, "IS_WINDOWS", True)
     monkeypatch.setattr(platform_mod, "patch_proactor_connection_lost", lambda: True)
     monkeypatch.setattr(platform_mod.sys, "version_info", (3, 12, 0))
+    monkeypatch.setattr(asyncio, "ProactorEventLoop", object, raising=False)
     assert "loop_factory" in platform_mod.get_loop_factory()
     monkeypatch.setattr(asyncio, "ProactorEventLoop", None, raising=False)
     assert platform_mod.configure_event_loop() == {}
