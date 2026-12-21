@@ -962,7 +962,14 @@ async def test_commit3_full_branch_coverage_all_new_modules(db_session: Any) -> 
         fake_mt5_err = SimpleNamespace(history_deals_get=MagicMock(side_effect=RuntimeError("rpc err")))
         with patch("monika.domain.ports.get_default_risk_data_provider", return_value=repo_live):
             s_live_err = await refresh_cppi_nav_state(is_paper=False, mt5_client=fake_mt5_err, now_utc=now)
-            assert s_live_err is not None
+            assert s_live_err is None
+        fake_mt5_none = SimpleNamespace(history_deals_get=MagicMock(return_value=None))
+        with patch("monika.domain.ports.get_default_risk_data_provider", return_value=repo_live):
+            assert await refresh_cppi_nav_state(is_paper=False, mt5_client=fake_mt5_none, now_utc=now) is None
+        fake_mt5_empty = SimpleNamespace(history_deals_get=MagicMock(return_value=()))
+        with patch("monika.domain.ports.get_default_risk_data_provider", return_value=repo_live):
+            s_live_empty = await refresh_cppi_nav_state(is_paper=False, mt5_client=fake_mt5_empty, now_utc=now)
+            assert s_live_empty is not None
     finally:
         if prev_s is not None:
             container.register_instance("scheduler_cycle_store", prev_s)
