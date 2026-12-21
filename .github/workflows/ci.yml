@@ -199,7 +199,7 @@ jobs:
 
       - name: Run Pytest (Parallel + PostgreSQL Parity + Branch Coverage)
         env:
-          PYTHONPATH: src
+          PYTHONPATH: /tmp/audit_kill:src
           DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
           TEST_DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
           GEMINI_API_KEY: ci-offline-smoke-test-key
@@ -208,8 +208,26 @@ jobs:
           MONIKA_DISABLE_RUST_BUILD: "1"
           PYTHONFAULTHANDLER: "1"
         run: |
+          mkdir -p /tmp/audit_kill
+          cat > /tmp/audit_kill/sitecustomize.py << 'EOF'
+          import os, sys, traceback
+          def _hook(ev, args):
+              if ev in ("os.kill", "os.killpg"):
+                  sig = args[1] if len(args) > 1 else None
+                  if sig in (0, None):
+                      return
+                  frames = "".join(f"{f.filename}:{f.lineno}({f.name}) < " for f in reversed(traceback.extract_stack()[-8:-1]))
+                  msg = f"[AUDIT_KILL] ev={ev} args={args} mypid={os.getpid()} mypg={os.getpgrp()} stack={frames}\n"
+                  try:
+                      os.write(2, msg.encode("utf-8", errors="replace"))
+                  except OSError:
+                      pass
+          sys.addaudithook(_hook)
+          EOF
           timeout -k 15 1500 python -m pytest tests -n auto --dist worksteal -v --tb=short -o faulthandler_timeout=60 --durations=15 -m "not live and not network" --cov=src/monika --cov-branch --cov-report=term-missing:skip-covered
-          python -m coverage combine
+          if compgen -G ".coverage.*" > /dev/null; then
+            python -m coverage combine
+          fi
           cp .coverage .coverage.ubuntu
 
       - name: Report Memory State on Pytest Failure
@@ -335,7 +353,9 @@ jobs:
             tests/unit/application/analysis/tools/test_wave3b2b_batch3_root_core_b.py `
             -n auto --dist worksteal -q -o faulthandler_timeout=20 --durations=15 -m "not live and not network" `
             --cov=src/monika --cov-branch --cov-report=term-missing:skip-covered
-          python -m coverage combine
+          if (Get-ChildItem -Path . -Filter '.coverage.*' -Force -ErrorAction SilentlyContinue) {
+            python -m coverage combine
+          }
           Copy-Item .coverage .coverage.windows
 
       - name: Upload Windows Coverage Shard
