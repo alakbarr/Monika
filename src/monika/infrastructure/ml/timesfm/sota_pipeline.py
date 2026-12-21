@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
+from monika.core.primitives.async_locks import LoopBoundKeyedLocks
 from monika.domain.risk.timesfm_math import (
     QUANTILE_KEYS,
     compute_3frame_composite_score,
@@ -33,6 +34,7 @@ from monika.infrastructure.ml.timesfm.calibration import (
     load_calibration_state,
     pinball_loss_bps,
     save_calibration_state,
+    update_split_tail_and_hedge_state,
     utc_date_iso,
 )
 from monika.infrastructure.ml.timesfm.quantiles import extract_quantile_series
@@ -44,6 +46,7 @@ logger = logging.getLogger("TradingAgent.TimesFMEngine")
 BatchPredictFn = Callable[..., Awaitable[Optional[List[Dict[str, List[float]]]]]]
 _MAX_BENCHMARK_LIVE_AGE_SECONDS = 900.0
 _MAX_BENCHMARK_D1_STALE_TRADING_DAYS = 5
+_CALIBRATION_LOCKS = LoopBoundKeyedLocks()
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -193,83 +196,126 @@ async def update_realized_calibration(
     if not (isinstance(session, AsyncSession) and engine.conformal_cfg.get("enabled", True)):
         return
     try:
-        now = clock.now()
-        fc_stmt = (
-            select(TimesFMForecast)
-            .where(
-                TimesFMForecast.symbol == symbol,
-                TimesFMForecast.timeframe == timeframe,
-                TimesFMForecast.is_fallback.is_(False),
+        async with _CALIBRATION_LOCKS.get(f"{symbol}:{timeframe}"):
+            now = clock.now()
+            fc_stmt = (
+                select(TimesFMForecast)
+                .where(
+                    TimesFMForecast.symbol == symbol,
+                    TimesFMForecast.timeframe == timeframe,
+                    TimesFMForecast.is_fallback.is_(False),
+                )
+                .order_by(TimesFMForecast.generated_at.desc())
+                .limit(30)
             )
-            .order_by(TimesFMForecast.generated_at.desc())
-            .limit(30)
-        )
-        fc_rows = list(reversed((await session.execute(fc_stmt)).scalars().all()))
-        if not fc_rows:
-            return
-        bar_stmt = (
-            select(PriceOHLCV.timestamp, PriceOHLCV.close)
-            .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == timeframe, PriceOHLCV.timestamp <= now)
-            .order_by(PriceOHLCV.timestamp.desc())
-            .limit(max(60, horizon_steps * 4))
-        )
-        bars = list(reversed((await session.execute(bar_stmt)).all()))
-        if len(bars) < horizon_steps + 2:
-            return
-        bar_ts = pd.to_datetime([b[0] for b in bars], utc=True)
-        bar_epochs = [float(ts.timestamp()) for ts in bar_ts]
-        bar_closes = np.asarray([float(b[1]) for b in bars], dtype=np.float64)
-        actuals: List[float] = []
-        preds: List[float] = []
-        last_ret: Optional[float] = None
-        last_q_ret: Optional[List[float]] = None
-        last_expert_losses: Optional[List[float]] = None
-        for fc in fc_rows:
-            gen = pd.Timestamp(fc.generated_at)
-            if not isinstance(gen, pd.Timestamp):
-                continue
-            if gen.tzinfo is None:
-                gen = gen.tz_localize("UTC")
-            pos = bisect_right(bar_epochs, float(gen.timestamp())) - 1
-            if pos < 0:
-                continue
-            raw_q = json.loads(fc.quantiles_json)
-            if not isinstance(raw_q, dict):
-                continue
-            sota_meta = raw_q.get("_sota_meta") if isinstance(raw_q.get("_sota_meta"), dict) else None
-            target_idx = _resolve_target_bar_index(bar_epochs, pos, int(fc.horizon_steps), sota_meta)
-            if target_idx is None:
-                continue
-            cur_c = float(bar_closes[pos])
-            real_c = float(bar_closes[target_idx])
-            if not (math.isfinite(cur_c) and cur_c > 0.0 and math.isfinite(real_c) and real_c > 0.0):
-                continue
-            q_series = extract_quantile_series(raw_q)
-            if not all(k in q_series and len(q_series[k]) > 0 for k in QUANTILE_KEYS):
-                continue
-            q_end = [float(q_series[k][-1]) for k in QUANTILE_KEYS]
-            if not all(math.isfinite(v) and v > 0.0 for v in q_end):
-                continue
-            actuals.append(real_c)
-            preds.append(q_end[4])
-            last_ret = math.log(real_c / cur_c)
-            last_q_ret = [math.log(v / cur_c) for v in q_end]
-            last_expert_losses = _compute_unit_matched_expert_losses(sota_meta, last_ret)
-        if last_ret is None or last_q_ret is None:
-            return
-        cur_state = await load_calibration_state(session, symbol, timeframe)
-        pb_bps = pinball_loss_bps(last_ret, last_q_ret)
-        updated = evaluate_and_update_calibration_state(
-            cur_state,
-            actual_closes=actuals,
-            predicted_q50s=preds,
-            last_actual_ret=last_ret,
-            last_q_ret_deciles=last_q_ret,
-            expert_losses_bps=last_expert_losses,
-            conformal_cfg=engine.conformal_cfg,
-        )
-        updated["last_pinball_bps"] = round(pb_bps, 2)
-        await save_calibration_state(session, symbol, timeframe, updated)
+            fc_rows = list(reversed((await session.execute(fc_stmt)).scalars().all()))
+            if not fc_rows:
+                return
+            bar_stmt = (
+                select(PriceOHLCV.timestamp, PriceOHLCV.close)
+                .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == timeframe, PriceOHLCV.timestamp <= now)
+                .order_by(PriceOHLCV.timestamp.desc())
+                .limit(max(60, horizon_steps * 4))
+            )
+            bars = list(reversed((await session.execute(bar_stmt)).all()))
+            if len(bars) < horizon_steps + 2:
+                return
+            bar_ts = pd.to_datetime([b[0] for b in bars], utc=True)
+            bar_epochs = [float(ts.timestamp()) for ts in bar_ts]
+            bar_closes = np.asarray([float(b[1]) for b in bars], dtype=np.float64)
+            cur_state = await load_calibration_state(session, symbol, timeframe)
+            raw_seen = cur_state.get("processed_forecast_ids")
+            seen_ids: List[int] = (
+                [
+                    int(x)
+                    for x in raw_seen
+                    if not isinstance(x, bool) and isinstance(x, (int, str)) and str(x).isdigit()
+                ][-200:]
+                if isinstance(raw_seen, list)
+                else []
+            )
+            seen_set = set(seen_ids)
+            actuals: List[float] = []
+            preds: List[float] = []
+            new_resolved: List[Tuple[int, float, List[float], Optional[List[float | None]]]] = []
+            for fc in fc_rows:
+                gen = pd.Timestamp(fc.generated_at)
+                if not isinstance(gen, pd.Timestamp):
+                    continue
+                if gen.tzinfo is None:
+                    gen = gen.tz_localize("UTC")
+                pos = bisect_right(bar_epochs, float(gen.timestamp())) - 1
+                if pos < 0:
+                    continue
+                raw_q = json.loads(fc.quantiles_json)
+                if not isinstance(raw_q, dict):
+                    continue
+                sota_meta = raw_q.get("_sota_meta") if isinstance(raw_q.get("_sota_meta"), dict) else None
+                target_idx = _resolve_target_bar_index(bar_epochs, pos, int(fc.horizon_steps), sota_meta)
+                if target_idx is None:
+                    continue
+                cur_c = float(bar_closes[pos])
+                real_c = float(bar_closes[target_idx])
+                if not (math.isfinite(cur_c) and cur_c > 0.0 and math.isfinite(real_c) and real_c > 0.0):
+                    continue
+                q_series = extract_quantile_series(raw_q)
+                if not all(k in q_series and len(q_series[k]) > 0 for k in QUANTILE_KEYS):
+                    continue
+                q_end = [float(q_series[k][-1]) for k in QUANTILE_KEYS]
+                if not all(math.isfinite(v) and v > 0.0 for v in q_end):
+                    continue
+                raw_q50_val = sota_meta.get("raw_q50") if sota_meta is not None else None
+                pred_q50 = (
+                    float(raw_q50_val)
+                    if (
+                        isinstance(raw_q50_val, (int, float))
+                        and not isinstance(raw_q50_val, bool)
+                        and math.isfinite(float(raw_q50_val))
+                        and float(raw_q50_val) > 0.0
+                    )
+                    else q_end[4]
+                )
+                actuals.append(real_c)
+                preds.append(pred_q50)
+                fc_id = int(fc.id)
+                if fc_id not in seen_set:
+                    last_ret = math.log(real_c / cur_c)
+                    last_q_ret = [math.log(v / cur_c) for v in q_end]
+                    expert_losses = _compute_unit_matched_expert_losses(sota_meta, last_ret)
+                    new_resolved.append((fc_id, last_ret, last_q_ret, expert_losses))
+            if not new_resolved:
+                return
+            new_ids = [item[0] for item in new_resolved]
+            to_apply = [new_resolved[-1]] if not seen_ids else new_resolved
+            cfg = engine.conformal_cfg or {}
+            rolling_state: dict[str, Any] = dict(cur_state)
+            for _fid, step_ret, step_q_ret, step_losses in to_apply[:-1]:
+                rolling_state = update_split_tail_and_hedge_state(
+                    rolling_state,
+                    actual_ret=step_ret,
+                    q_ret_deciles=step_q_ret,
+                    expert_losses_bps=step_losses,
+                    alpha_lo=float(cfg.get("alpha_lo", 0.10)),
+                    alpha_hi=float(cfg.get("alpha_hi", 0.10)),
+                    gamma=float(cfg.get("aci_gamma", 0.05)),
+                    min_scale=float(cfg.get("min_scale", 0.65)),
+                    max_scale=float(cfg.get("max_scale", 1.75)),
+                    eta=float(cfg.get("hedge_eta", 0.012)),
+                )
+            _last_fid, last_ret, last_q_ret, last_expert_losses = to_apply[-1]
+            pb_bps = pinball_loss_bps(last_ret, last_q_ret)
+            updated = evaluate_and_update_calibration_state(
+                rolling_state,
+                actual_closes=actuals,
+                predicted_q50s=preds,
+                last_actual_ret=last_ret,
+                last_q_ret_deciles=last_q_ret,
+                expert_losses_bps=last_expert_losses,
+                conformal_cfg=engine.conformal_cfg,
+            )
+            updated["last_pinball_bps"] = round(pb_bps, 2)
+            updated["processed_forecast_ids"] = (seen_ids + new_ids)[-200:]
+            await save_calibration_state(session, symbol, timeframe, updated)
     except Exception as cal_err:
         logger.debug("[%s/%s] Closed-loop calibration update skipped: %s", symbol, timeframe, cal_err)
 

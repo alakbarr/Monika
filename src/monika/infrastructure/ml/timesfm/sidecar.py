@@ -487,7 +487,9 @@ async def predict_via_sidecar_http(
     horizon_steps: int,
     covariates: Optional[Dict[str, pd.Series]] = None,
     *,
+    past_only_covariates: Optional[Dict[str, List[float]]] = None,
     past_future_covariates: Optional[List[List[float]]] = None,
+    padding_mode: str = "none",
     use_linear_detrending: bool = False,
     use_znorm: bool = False,
     make_positive: bool = False,
@@ -521,9 +523,11 @@ async def predict_via_sidecar_http(
         "make_positive": bool(make_positive),
         "use_symmetric_averaging": bool(use_symmetric_averaging),
     }
-    covar_dict = _serialize_causal_covariates(covariates)
+    covar_dict = past_only_covariates if past_only_covariates is not None else _serialize_causal_covariates(covariates)
     if covar_dict:
         payload["past_only_covariates"] = covar_dict
+    if padding_mode == "edge":
+        payload["padding_mode"] = "edge"
     if past_future_covariates:
         pf_rows: List[List[float]] = []
         for row in past_future_covariates:
@@ -654,7 +658,9 @@ async def predict_batch_via_sidecar_http(
             sidecar_timeout,
             np.asarray(item["context"], dtype=np.float64),
             int(item.get("horizon", 24)),
+            past_only_covariates=item.get("past_only_covariates"),
             past_future_covariates=item.get("past_future_covariates"),
+            padding_mode=str(item.get("padding_mode", "none")),
             use_linear_detrending=bool(item.get("use_linear_detrending", False)),
             use_znorm=bool(item.get("use_znorm", False)),
             make_positive=bool(item.get("make_positive", False)),

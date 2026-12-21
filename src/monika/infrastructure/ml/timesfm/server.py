@@ -23,7 +23,7 @@ import secrets
 import socket
 import threading
 import time
-from typing import Any, AsyncIterator, Dict, List, Optional, Protocol
+from typing import Any, AsyncIterator, Dict, List, Literal, Optional, Protocol
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 import numpy as np
@@ -157,6 +157,7 @@ class PredictRequest(BaseModel):
     make_positive: bool = False
     use_symmetric_averaging: bool = False
     return_all_variates: bool = False
+    padding_mode: Literal["none", "edge"] = "none"
 
 
 class BatchPredictRequest(BaseModel):
@@ -166,6 +167,7 @@ class BatchPredictRequest(BaseModel):
 class PredictResponse(BaseModel):
     status: str
     quantiles: Dict[str, List[float]]
+    all_variate_quantiles: Optional[List[Dict[str, List[float]]]] = None
     inference_ms: float
     model_id: str
     device: str
@@ -174,6 +176,7 @@ class PredictResponse(BaseModel):
 class BatchPredictResponse(BaseModel):
     status: str
     results: List[Dict[str, List[float]]]
+    all_variate_results: Optional[List[Optional[List[Dict[str, List[float]]]]]] = None
     inference_ms: float
     model_id: str
     device: str
@@ -321,11 +324,20 @@ def _quantiles_array_to_dict(raw_q: Any) -> Dict[str, List[float]]:
     raise ValueError(f"Unexpected quantiles shape: {q_arr.shape}")
 
 
+def _extract_all_variate_quantiles(raw_q: Any, primary_q: Dict[str, List[float]]) -> List[Dict[str, List[float]]]:
+    """Convert 3D (V, H, 9) model quantiles to per-variate dicts, or wrap 2D output."""
+    q_arr = np.asarray(raw_q, dtype=np.float64)
+    if q_arr.ndim == 3 and q_arr.shape[0] > 0:
+        return [_quantiles_array_to_dict(q_arr[v]) for v in range(int(q_arr.shape[0]))]
+    return [primary_q]
+
+
 @app.post("/predict", response_model=PredictResponse, dependencies=[Depends(_verify_bearer_token)])
 def predict(req: PredictRequest) -> PredictResponse:
     model = _ensure_model_ready()
     ctx_arr, cov_matrix, future_cov_matrix = _validate_predict_item(req, 0)
     t0 = time.perf_counter()
+    all_variate_q: Optional[List[Dict[str, List[float]]]] = None
 
     try:
         with _model_lock:
@@ -350,11 +362,12 @@ def predict(req: PredictRequest) -> PredictResponse:
                         kwargs["make_positive"] = True
                     if req.use_symmetric_averaging:
                         kwargs["use_symmetric_averaging"] = True
-                    if req.return_all_variates:
-                        kwargs["return_all_variates"] = True
+                    if future_cov_matrix is not None or req.padding_mode == "edge":
+                        kwargs["padding_mode"] = "edge"
                     try:
                         out = model.predict(**kwargs)
-                    except TypeError:
+                    except TypeError as te:
+                        logger.warning("[TimesFMServer] predict() TypeError fallback (kwargs=%s): %s", list(kwargs), te)
                         out = model.predict(
                             context=ctx_arr.astype(np.float64),
                             horizon=req.horizon,
@@ -366,6 +379,8 @@ def predict(req: PredictRequest) -> PredictResponse:
 
                 if hasattr(out, "quantiles"):
                     quantiles = _quantiles_array_to_dict(out.quantiles)
+                    if req.return_all_variates:
+                        all_variate_q = _extract_all_variate_quantiles(out.quantiles, quantiles)
                 else:
                     raise ValueError("Model output missing 'quantiles' attribute.")
             elif hasattr(model, "forecast"):
@@ -378,6 +393,7 @@ def predict(req: PredictRequest) -> PredictResponse:
         return PredictResponse(
             status="success",
             quantiles=quantiles,
+            all_variate_quantiles=all_variate_q,
             inference_ms=round(inf_ms, 2),
             model_id=_model_id,
             device=_device,
@@ -410,10 +426,12 @@ def predict_batch(req: BatchPredictRequest) -> BatchPredictResponse:
             bool(it.make_positive),
             bool(it.use_symmetric_averaging),
             bool(it.return_all_variates),
+            str(it.padding_mode),
         )
         groups[key].append(idx)
 
     results: list[Optional[Dict[str, List[float]]]] = [None] * len(parsed)
+    all_var_res: list[Optional[List[Dict[str, List[float]]]]] = [None] * len(parsed)
     t0 = time.perf_counter()
     try:
         inner = getattr(model, "model", None)
@@ -430,6 +448,7 @@ def predict_batch(req: BatchPredictRequest) -> BatchPredictResponse:
             mpos,
             sym_avg,
             ret_all,
+            pad_mode,
         ), idxs in groups.items():
             for start in range(0, len(idxs), _SERVER_MICRO_BATCH_SIZE):
                 chunk_idxs = idxs[start : start + _SERVER_MICRO_BATCH_SIZE]
@@ -453,11 +472,16 @@ def predict_batch(req: BatchPredictRequest) -> BatchPredictResponse:
                                 batch_kwargs["past_future_covariates"] = pf
                             if sym_avg:
                                 batch_kwargs["use_symmetric_averaging"] = True
-                            if ret_all:
-                                batch_kwargs["return_all_variates"] = True
+                            if pf is not None or pad_mode == "edge":
+                                batch_kwargs["padding_mode"] = "edge"
                             try:
                                 outs = list(model.predict_batch(ctxs, **batch_kwargs))
-                            except TypeError:
+                            except TypeError as te:
+                                logger.warning(
+                                    "[TimesFMServer] predict_batch() TypeError fallback (kwargs=%s): %s",
+                                    list(batch_kwargs),
+                                    te,
+                                )
                                 outs = list(
                                     model.predict_batch(
                                         ctxs,
@@ -469,20 +493,28 @@ def predict_batch(req: BatchPredictRequest) -> BatchPredictResponse:
                                     )
                                 )
                             for i, out in zip(chunk_idxs, outs):
-                                results[i] = _quantiles_array_to_dict(out.quantiles)
+                                q_dict = _quantiles_array_to_dict(out.quantiles)
+                                results[i] = q_dict
+                                if ret_all:
+                                    all_var_res[i] = _extract_all_variate_quantiles(out.quantiles, q_dict)
                         else:
                             for i in chunk_idxs:
                                 out = model.predict(context=parsed[i][0], horizon=horizon, return_quantiles=True)
-                                results[i] = _quantiles_array_to_dict(out.quantiles)
+                                q_dict = _quantiles_array_to_dict(out.quantiles)
+                                results[i] = q_dict
+                                if ret_all:
+                                    all_var_res[i] = _extract_all_variate_quantiles(out.quantiles, q_dict)
                     finally:
                         if inner is not None and orig_det is not None:
                             inner.use_linear_detrending = orig_det
 
         final_results = [r for r in results if r is not None]
+        final_all_var = all_var_res if any(it.return_all_variates for it in req.items) else None
         inf_ms = (time.perf_counter() - t0) * 1000
         return BatchPredictResponse(
             status="success",
             results=final_results,
+            all_variate_results=final_all_var,
             inference_ms=round(inf_ms, 2),
             model_id=_model_id,
             device=_device,

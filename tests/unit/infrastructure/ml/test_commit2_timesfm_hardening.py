@@ -132,7 +132,7 @@ async def test_client_side_batch_chunking_909_items_and_fail_closed() -> None:
 def test_server_micro_batch_group_keys_and_covariate_validation() -> None:
     """Server validates past_future_covariates, chunks >32 items per lock, and handles 3D return_all_variates."""
     batch_call_sizes: list[int] = []
-    seen_flags: list[tuple[bool, bool, bool]] = []
+    seen_flags: list[tuple[bool, bool, bool, str]] = []
 
     class _FakeOut:
         def __init__(self, q: np.ndarray) -> None:
@@ -144,22 +144,26 @@ def test_server_micro_batch_group_keys_and_covariate_validation() -> None:
 
         def predict(self, *, context: np.ndarray, horizon: int, **kwargs: Any) -> _FakeOut:
             del context
+            assert "return_all_variates" not in kwargs
             seen_flags.append(
                 (
                     bool(kwargs.get("use_symmetric_averaging", False)),
-                    bool(kwargs.get("return_all_variates", False)),
+                    "return_all_variates" in kwargs,
                     kwargs.get("past_future_covariates") is not None,
+                    str(kwargs.get("padding_mode", "none")),
                 )
             )
             return _FakeOut(np.full((2, horizon, 9), 7.5))
 
         def predict_batch(self, ctxs: list[np.ndarray], *, horizon: int, **kwargs: Any) -> list[_FakeOut]:
             batch_call_sizes.append(len(ctxs))
+            assert "return_all_variates" not in kwargs
             seen_flags.append(
                 (
                     bool(kwargs.get("use_symmetric_averaging", False)),
-                    bool(kwargs.get("return_all_variates", False)),
+                    "return_all_variates" in kwargs,
                     kwargs.get("past_future_covariates") is not None,
+                    str(kwargs.get("padding_mode", "none")),
                 )
             )
             return [_FakeOut(np.full((2, horizon, 9), float(idx + 1))) for idx in range(len(ctxs))]
@@ -186,7 +190,8 @@ def test_server_micro_batch_group_keys_and_covariate_validation() -> None:
         )
         assert r_single.status_code == 200
         assert r_single.json()["quantiles"]["q50"] == [7.5] * 4
-        assert (True, True, True) in seen_flags
+        assert len(r_single.json()["all_variate_quantiles"]) == 2
+        assert (True, False, True, "edge") in seen_flags
 
         # Invalid past_future_covariates (mismatched lengths) -> 400
         r_bad = client.post(
@@ -219,6 +224,7 @@ def test_server_micro_batch_group_keys_and_covariate_validation() -> None:
         )
         assert r_batch.status_code == 200
         assert len(r_batch.json()["results"]) == 40
+        assert len(r_batch.json()["all_variate_results"]) == 40
         assert batch_call_sizes == [32, 8]
     finally:
         srv_mod._model = orig_model
