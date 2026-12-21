@@ -561,11 +561,13 @@ async def test_tier2_kernel_full(tmp_path, monkeypatch):
     assert none_child_to.is_timeout is True
 
     with (
+        monkeypatch.context() as mp_win,
         patch("monika.application.analysis.tools.environments.tier2_kernel.validate_command"),
         patch("monika.application.analysis.tools.environments.tier2_kernel.sanitize_path", return_value=tmp_path),
         patch("subprocess.Popen", return_value=fake_proc_to),
         patch("subprocess.run"),
     ):
+        mp_win.setattr(sys, "platform", "win32")
         to_out = await env.run_command("sleep 10", timeout_seconds=1.0)
     assert to_out.is_timeout is True
 
@@ -595,6 +597,38 @@ async def test_tier2_kernel_full(tmp_path, monkeypatch):
         lin_out = await env.run_command("sleep 10", timeout_seconds=1.0)
     assert lin_out.is_timeout is True
     fake_proc_lin.kill.assert_called_once()
+
+    fake_proc_lin.communicate.side_effect = [
+        subprocess.TimeoutExpired("cmd", 1.0, output=b"", stderr=b"err"),
+        (b"", b""),
+    ]
+    with (
+        patch("monika.application.analysis.tools.environments.tier2_kernel.validate_command"),
+        patch("monika.application.analysis.tools.environments.tier2_kernel.sanitize_path", return_value=tmp_path),
+        patch("subprocess.Popen", return_value=fake_proc_lin),
+        patch("os.getpgid", return_value=0, create=True),
+        patch("os.getpgrp", return_value=1234, create=True),
+        patch("os.killpg", create=True) as mock_zero_kpg,
+        patch("signal.SIGKILL", 9, create=True),
+    ):
+        assert (await env.run_command("sleep 10", timeout_seconds=1.0)).is_timeout is True
+    mock_zero_kpg.assert_not_called()
+
+    fake_proc_lin.communicate.side_effect = [
+        subprocess.TimeoutExpired("cmd", 1.0, output=b"", stderr=b"err"),
+        (b"", b""),
+    ]
+    with (
+        patch("monika.application.analysis.tools.environments.tier2_kernel.validate_command"),
+        patch("monika.application.analysis.tools.environments.tier2_kernel.sanitize_path", return_value=tmp_path),
+        patch("subprocess.Popen", return_value=fake_proc_lin),
+        patch("os.getpgid", return_value=99999, create=True),
+        patch("os.getpgrp", return_value=1234, create=True),
+        patch("os.killpg", create=True) as mock_ok_kpg,
+        patch("signal.SIGKILL", 9, create=True),
+    ):
+        assert (await env.run_command("sleep 10", timeout_seconds=1.0)).is_timeout is True
+    mock_ok_kpg.assert_called_once_with(99999, 9)
 
     # Non-win32 normal success + Popen exception + asyncio.to_thread exception
     fake_proc_lin_ok = MagicMock(pid=1111, returncode=0)

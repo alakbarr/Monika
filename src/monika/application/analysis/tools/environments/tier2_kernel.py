@@ -135,7 +135,11 @@ class Tier2HostKernelEnvironment(BaseExecutionEnvironment):
                         )
                     else:
                         try:
-                            os.killpg(os.getpgid(child.pid), signal.SIGKILL)
+                            pgid = os.getpgid(child.pid)
+                            if pgid > 0 and pgid != os.getpgrp():
+                                os.killpg(pgid, signal.SIGKILL)
+                            else:
+                                child.kill()
                         except OSError:
                             child.kill()
                     try:

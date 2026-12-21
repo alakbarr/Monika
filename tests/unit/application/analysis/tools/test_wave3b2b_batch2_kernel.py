@@ -423,10 +423,12 @@ async def test_ptc_sdk_executor_full(monkeypatch):
     fake_proc_to = MagicMock(args=["py"], returncode=-1)
     fake_proc_to.communicate.side_effect = [subprocess.TimeoutExpired("py", 30.0), ("out", "err")]
     with (
+        monkeypatch.context() as mp_win,
         patch("subprocess.Popen", return_value=fake_proc_to),
         patch("subprocess.run"),
         patch("os.remove", side_effect=OSError("locked")),
     ):
+        mp_win.setattr(sys, "platform", "win32")
         with pytest.raises(subprocess.TimeoutExpired):
             await ptc_exec.execute("x = 1")
 
@@ -443,6 +445,32 @@ async def test_ptc_sdk_executor_full(monkeypatch):
         with pytest.raises(subprocess.TimeoutExpired):
             await ptc_exec.execute("x = 1")
     fake_proc_lin.kill.assert_called_once()
+
+    fake_proc_lin.communicate.side_effect = [subprocess.TimeoutExpired("py", 30.0), ("out", "err")]
+    with (
+        patch("subprocess.Popen", return_value=fake_proc_lin),
+        patch("os.getpgid", return_value=0, create=True),
+        patch("os.getpgrp", return_value=1234, create=True),
+        patch("os.killpg", create=True) as mock_zero_kpg,
+        patch("signal.SIGKILL", 9, create=True),
+        patch("os.remove"),
+    ):
+        with pytest.raises(subprocess.TimeoutExpired):
+            await ptc_exec.execute("x = 1")
+    mock_zero_kpg.assert_not_called()
+
+    fake_proc_lin.communicate.side_effect = [subprocess.TimeoutExpired("py", 30.0), ("out", "err")]
+    with (
+        patch("subprocess.Popen", return_value=fake_proc_lin),
+        patch("os.getpgid", return_value=99999, create=True),
+        patch("os.getpgrp", return_value=1234, create=True),
+        patch("os.killpg", create=True) as mock_ok_kpg,
+        patch("signal.SIGKILL", 9, create=True),
+        patch("os.remove"),
+    ):
+        with pytest.raises(subprocess.TimeoutExpired):
+            await ptc_exec.execute("x = 1")
+    mock_ok_kpg.assert_called_once_with(99999, 9)
 
 
 # ---------------------------------------------------------------------------
