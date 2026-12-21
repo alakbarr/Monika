@@ -366,7 +366,7 @@ def ts_argmax(df: Any, n: int) -> Any:
             else pd.DataFrame(rust_arr, index=input_df.index, columns=input_df.columns)
         )
 
-    if HAS_BOTTLENECK and bn is not None:
+    if HAS_BOTTLENECK and bn is not None and arr.shape[0] >= n:
         raw = bn.move_argmax(arr, window=n, min_count=n, axis=0)
         res_df = pd.DataFrame((n - 1) - raw, index=input_df.index, columns=input_df.columns)
         return res_df.iloc[:, 0].rename(s_name) if is_series else res_df
@@ -411,7 +411,7 @@ def ts_argmin(df: Any, n: int) -> Any:
             else pd.DataFrame(rust_arr, index=input_df.index, columns=input_df.columns)
         )
 
-    if HAS_BOTTLENECK and bn is not None:
+    if HAS_BOTTLENECK and bn is not None and arr.shape[0] >= n:
         raw = bn.move_argmin(arr, window=n, min_count=n, axis=0)
         res_df = pd.DataFrame((n - 1) - raw, index=input_df.index, columns=input_df.columns)
         return res_df.iloc[:, 0].rename(s_name) if is_series else res_df

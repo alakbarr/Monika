@@ -441,6 +441,8 @@ def test_time_series_primitives_full_coverage(monkeypatch):
     fake_bn = types.ModuleType("bottleneck")
 
     def _move_argmax(a: np.ndarray, window: int, min_count: int | None = None, axis: int = -1) -> np.ndarray:
+        if window > a.shape[0]:
+            raise ValueError(f"Moving window (={window}) must between 1 and {a.shape[0]}, inclusive")
         out = np.full(a.shape, np.nan, dtype=np.float64)
         mc = window if min_count is None else min_count
         for i in range(mc - 1, a.shape[0]):
@@ -451,6 +453,8 @@ def test_time_series_primitives_full_coverage(monkeypatch):
         return out
 
     def _move_argmin(a: np.ndarray, window: int, min_count: int | None = None, axis: int = -1) -> np.ndarray:
+        if window > a.shape[0]:
+            raise ValueError(f"Moving window (={window}) must between 1 and {a.shape[0]}, inclusive")
         out = np.full(a.shape, np.nan, dtype=np.float64)
         mc = window if min_count is None else min_count
         for i in range(mc - 1, a.shape[0]):
@@ -474,6 +478,9 @@ def test_time_series_primitives_full_coverage(monkeypatch):
         np.testing.assert_allclose(bn_max_df.to_numpy(), argmax_fb_df.to_numpy(), equal_nan=True)
         np.testing.assert_allclose(bn_min_s.to_numpy(), argmin_fb_s.to_numpy(), equal_nan=True)
         np.testing.assert_allclose(bn_min_df.to_numpy(), argmin_fb_df.to_numpy(), equal_nan=True)
+        short_s = pd.Series([1.0, 2.0, 3.0], name="short")
+        assert reloaded.ts_argmax(short_s, 5).isna().all()
+        assert reloaded.ts_argmin(short_s, 5).isna().all()
     finally:
         monkeypatch.delitem(sys.modules, "bottleneck", raising=False)
         importlib.reload(ts_mod)

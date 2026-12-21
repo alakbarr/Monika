@@ -941,8 +941,8 @@ def test_rust_bridge_respects_monika_rust_lib_path_override(tmp_path, monkeypatc
         plat_dir = tmp_path / plat
         plat_dir.mkdir()
         monkeypatch.setenv("MONIKA_RUST_LIB_PATH", str(plat_dir))
-        assert rb._get_shared_lib_path() is None or rb._get_shared_lib_path().name != fname
         plat_lib = plat_dir / fname
+        assert rb._get_shared_lib_path() != plat_lib
         plat_lib.write_bytes(b"so")
         assert rb._get_shared_lib_path() == plat_lib
 
