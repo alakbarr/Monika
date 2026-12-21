@@ -369,13 +369,22 @@ jobs:
           path: ${{ runner.temp }}/release-assets/windows/*
           if-no-files-found: error
 
+      - name: Check Optional SignPath Secret Availability
+        id: signpath_secret
+        shell: pwsh
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        run: |
+          $hasTok = (-not [string]::IsNullOrWhiteSpace($env:SIGNPATH_API_TOKEN)).ToString().ToLowerInvariant()
+          "present=$hasTok" >> $env:GITHUB_OUTPUT
+
       - name: Submit Free SignPath OSS Code Signing (Public Repo + Configured Secrets Only)
         id: signpath
         if: >-
           github.event.repository.private == false &&
           vars.SIGNPATH_ORGANIZATION_ID != '' &&
           vars.SIGNPATH_PROJECT_SLUG != '' &&
-          secrets.SIGNPATH_API_TOKEN != ''
+          steps.signpath_secret.outputs.present == 'true'
         uses: signpath/github-action-submit-signing-request@v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -466,7 +475,6 @@ jobs:
           python3 installer/android/prepare_android_project.py --sync-after-init
 
       - name: Configure Optional Android Release Signing Keystore
-        if: secrets.ANDROID_KEYSTORE_BASE64 != ''
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -474,6 +482,10 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          if [[ -z "${ANDROID_KEYSTORE_BASE64}" ]]; then
+            echo "Android release keystore secret not configured; skipping signing keystore setup."
+            exit 0
+          fi
           KS_PATH="${RUNNER_TEMP}/monika-upload.keystore"
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KS_PATH"
           cat > apps/monika-native/src-tauri/gen/android/keystore.properties <<EOF
@@ -567,8 +579,20 @@ jobs:
           name: monika-android-artifacts
           path: release-dist
 
+      - name: Check Optional Tauri Updater Signing Key
+        id: tauri_key
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [[ -n "${TAURI_SIGNING_PRIVATE_KEY}" ]]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install Tauri CLI v2 When Re-Signing Authenticode Updater Payload
-        if: needs.windows-native-build.outputs.signpath_submitted == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY != ''
+        if: needs.windows-native-build.outputs.signpath_submitted == 'true' && steps.tauri_key.outputs.present == 'true'
         uses: taiki-e/install-action@cargo-tauri
 
       - name: Generate Deterministic SHA256SUMS.txt & Tauri Updater latest.json

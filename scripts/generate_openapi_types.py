@@ -416,7 +416,20 @@ def main() -> int:
         if args.json_out.exists():
             current_json = args.json_out.read_text(encoding="utf-8")
             if current_json != spec_json:
+                import difflib
+
                 print(f"[DRIFT DETECTED] {args.json_out} is out of sync with FastAPI schema.")
+                diff_lines = list(
+                    difflib.unified_diff(
+                        current_json.splitlines(),
+                        spec_json.splitlines(),
+                        fromfile="openapi.json (disk)",
+                        tofile="openapi.json (generated)",
+                        lineterm="",
+                    )
+                )
+                for dline in diff_lines[:60]:
+                    print(f"  {dline}")
                 drift = True
         else:
             print(f"[DRIFT DETECTED] {args.json_out} does not exist.")

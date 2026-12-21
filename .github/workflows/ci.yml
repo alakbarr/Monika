@@ -267,7 +267,8 @@ jobs:
             tests/unit/infrastructure/storage `
             tests/unit/interfaces/cli `
             tests/unit/application/test_root_wiring_full_coverage.py `
-            tests/unit/application/analysis/tools/test_file_patch_engine.py `
+            tests/unit/application/analysis/tools/test_tool_engine_and_patching.py `
+            tests/unit/application/analysis/tools/test_wave3b2b_batch3_root_core_b.py `
             -n auto --dist worksteal -q -m "not live and not network" `
             --cov=src/monika --cov-branch --cov-report=term-missing:skip-covered
           python -m coverage combine
