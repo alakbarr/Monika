@@ -123,12 +123,13 @@ async def compute_sota_pool_via_sidecar(
         "padding_mode": "edge",
     }
     if isinstance(target_df.index, pd.DatetimeIndex) and timeframe.upper() not in ("D1", "W1"):
-        idx_slice = target_df.index[-yz_ctx.size :]
+        idx_slice = pd.DatetimeIndex(target_df.index[-yz_ctx.size :])
         idx_utc = idx_slice.tz_convert("UTC") if idx_slice.tz is not None else idx_slice
         step_td = timeframe_step_timedelta(timeframe)
-        last_ts = idx_utc[-1]
-        future_hours = [(last_ts + step_td * k).hour for k in range(1, horizon_steps + 1)]
-        all_hours = [int(h) for h in idx_utc.hour.tolist()] + [int(h) for h in future_hours]
+        idx_list = idx_utc.tolist()
+        last_ts = idx_list[-1]
+        future_hours = [int((last_ts + step_td * k).hour) for k in range(1, horizon_steps + 1)]
+        all_hours = [int(ts.hour) for ts in idx_list] + future_hours
         yz_item["past_future_covariates"] = [
             [math.sin(2.0 * math.pi * h / 24.0) for h in all_hours],
             [math.cos(2.0 * math.pi * h / 24.0) for h in all_hours],
