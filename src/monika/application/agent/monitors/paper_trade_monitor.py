@@ -159,7 +159,10 @@ async def run_paper_trade_monitor(agent: Any) -> None:
                     if sched and hasattr(sched, "_update_adaptive_thresholds_realtime"):
                         await sched._update_adaptive_thresholds_realtime(session, closed)
                     try:
-                        from monika.application.calibration.decision_calibrator import get_decision_calibrator
+                        from monika.application.calibration.decision_calibrator import (
+                            get_decision_calibrator,
+                            record_closed_trade_decision_outcomes,
+                        )
                         from monika.core.primitives.decision_ensemble import get_rolling_brier_tracker
 
                         cal = get_decision_calibrator()
@@ -171,15 +174,8 @@ async def run_paper_trade_monitor(agent: Any) -> None:
                             pnl_val = tr.get("pnl_usd", tr.get("pnl_pct"))
                             if isinstance(pnl_val, (int, float)) and not isinstance(pnl_val, bool):
                                 y_win = 1 if float(pnl_val) > 0.0 else 0
-                                mod_name = str(tr.get("decision_model") or "gemini-decision-2")
-                                task_role = str(tr.get("decision_task_role") or "stage2_prescreen")
-                                dec_probs = tr.get("decision_probs")
-                                if isinstance(dec_probs, dict):
-                                    for qk, pv in dec_probs.items():
-                                        if isinstance(pv, (int, float)) and not isinstance(pv, bool):
-                                            cal.record_observation(mod_name, task_role, str(qk), float(pv), y_win)
-                                            brier_tr.record(mod_name, task_role, float(pv), y_win)
-                                            cal_recorded = True
+                                if record_closed_trade_decision_outcomes(cal, brier_tr, tr, y_win=y_win):
+                                    cal_recorded = True
                         if cal_recorded:
                             cal.refit_all_from_observations()
                             await cal.save_to_store(session)

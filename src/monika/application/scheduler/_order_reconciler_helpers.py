@@ -480,21 +480,13 @@ async def reconcile_positions(
                         tx=session,
                     )
 
-                    strat_id = getattr(related_analysis, "source_strategy_id", None) if related_analysis else None
-                    if strat_id:
-                        try:
-                            from monika.application.analysis.strategies.decay_monitor import (
-                                get_strategy_decay_monitor,
-                            )
+                    from monika.application.calibration.decision_calibrator import (
+                        record_live_closed_position_learning,
+                    )
 
-                            decay_mon = get_strategy_decay_monitor()
-                            decay_mon.record_trade_outcome(
-                                strategy_id=str(strat_id),
-                                win=(db_pos.pnl or 0.0) > 0,
-                            )
-                            await decay_mon.save_to_db(session)
-                        except Exception as decay_err:
-                            _or_mod.logger.debug(f"[OrderReconciler] StrategyDecayMonitor record error: {decay_err}")
+                    await record_live_closed_position_learning(
+                        session, related_analysis, db_pos, claimed_close=claimed_close
+                    )
             except Exception as out_err:
                 _or_mod.logger.debug(f"[OrderReconciler] TradeOutcome creation error: {out_err}")
 

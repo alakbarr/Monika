@@ -53,6 +53,139 @@ def _graph_store() -> GraphStorePort:
     return resolve_port("graph_store", GraphStorePort)
 
 
+def _resolve_presized_lots_or_reject(
+    sizing_res: Any,
+    sizer_invoked: bool,
+    fallback_lot: Any,
+    sizer_error: Exception | None,
+) -> tuple[float, str | None]:
+    """Fail-closed lot resolution: never invent a synthetic 0.01 fallback lot."""
+    if sizer_error is not None:
+        return 0.0, f"presizing_error:{type(sizer_error).__name__}"
+    if sizer_invoked:
+        if sizing_res is None or getattr(sizing_res, "is_valid", True) is False:
+            reason = getattr(sizing_res, "rejection_reason", None) or "presizing_zero_or_invalid_lots"
+            return 0.0, str(reason)
+        raw_lots = getattr(sizing_res, "recommended_lots", None)
+        if isinstance(raw_lots, bool) or not isinstance(raw_lots, (int, float)):
+            return 0.0, str(getattr(sizing_res, "rejection_reason", None) or "presizing_zero_or_invalid_lots")
+        lots_f = float(raw_lots)
+        if not math.isfinite(lots_f) or lots_f <= 0.0:
+            return 0.0, str(getattr(sizing_res, "rejection_reason", None) or "presizing_zero_or_invalid_lots")
+        return lots_f, None
+    if isinstance(fallback_lot, bool) or not isinstance(fallback_lot, (int, float)):
+        return 0.0, "missing_positive_lot_size"
+    fb_f = float(fallback_lot)
+    if not math.isfinite(fb_f) or fb_f <= 0.0:
+        return 0.0, "missing_positive_lot_size"
+    return fb_f, None
+
+
+async def _presize_candidate_or_reject(
+    *,
+    rg_session: Any,
+    scheduler: Any,
+    configurable: Any,
+    sym: str,
+    dec: str,
+    r: Dict[str, Any],
+    ana: Any,
+    entry_price: float,
+    sl: float,
+    tp: float,
+    equity: float,
+    acc: Any,
+    is_paper: bool,
+    rejected_candidates: List[Dict[str, Any]],
+) -> tuple[float, bool]:
+    """Calculate pre-proposal lots or record a fail-closed rejection; returns (lots, ok)."""
+    raw_fallback = r.get("lot_size", 0.0)
+    try:
+        calc_lots = float(raw_fallback or 0.0)
+    except TypeError, ValueError:
+        calc_lots = 0.0
+    sizing_res = None
+    sizer_invoked = False
+    sizer_err_exc: Exception | None = None
+    if not math.isfinite(calc_lots) or calc_lots <= 0.0:
+        sizer_invoked = True
+        try:
+            from monika.application.graph.nodes._risk_gate_group_count import resolve_pre_slot_multiplier
+            from monika.core.container import resolve_shared_position_sizer
+
+            s_cfg = scheduler.settings if scheduler else {}
+            r_cfg = s_cfg.get("trading", {}).get("risk", {}) if isinstance(s_cfg, dict) else {}
+            pre_sig_mult = r.get("risk_multiplier") or (
+                getattr(ana, "risk_multiplier", None) if ana is not None else None
+            )
+            pre_strat_id = str(
+                r.get("strategy_id")
+                or r.get("source_strategy_id")
+                or (getattr(ana, "source_strategy_id", "") if ana is not None else "")
+                or ""
+            )
+            pre_dec_src = r.get("decision_source") or (
+                getattr(ana, "decision_source", None) if ana is not None else None
+            )
+            if is_macro_council_source(pre_strat_id or None, pre_dec_src):
+                raw_mc_risk = r_cfg.get("ai_council_risk_percent_per_trade") if isinstance(r_cfg, dict) else None
+                pre_base_pct = float(0.40 if raw_mc_risk is None else raw_mc_risk)
+            else:
+                pre_base_pct = float(r_cfg.get("risk_percent_per_trade", 1.0)) if isinstance(r_cfg, dict) else 1.0
+            pre_slot_mult = await resolve_pre_slot_multiplier(
+                r_cfg, session=rg_session, strategy_id=pre_strat_id, is_paper=is_paper
+            )
+            sizer = (
+                (configurable.get("position_sizer") if isinstance(configurable, dict) else None)
+                or getattr(scheduler, "position_sizer", None)
+                or getattr(scheduler, "_position_sizer", None)
+                or resolve_shared_position_sizer(settings=s_cfg)
+            )
+            sizing_res = await sizer.calculate_with_session(
+                session=rg_session,
+                symbol=sym,
+                direction=dec,
+                entry_price=entry_price,
+                stop_loss=sl,
+                take_profit=tp,
+                account_equity=equity,
+                risk_percent_override=pre_base_pct,
+                signal_risk_multiplier=pre_sig_mult,
+                slot_decay_multiplier=pre_slot_mult,
+                enforce_risk_ceiling=True,
+                deterministic_quant=(pre_strat_id in DETERMINISTIC_QUANT_PROFILE_STRATEGIES),
+                source_strategy_id=pre_strat_id or None,
+                decision_source=pre_dec_src,
+                is_ai_discretionary=is_ai_discretionary_source(pre_strat_id or None, pre_dec_src),
+                is_paper=is_paper,
+                account_info=acc,
+                timesfm_meta=r.get("timesfm_3frame") or r.get("timesfm_forecast"),
+            )
+        except Exception as sizer_err:
+            logger.warning("[RiskGate] Pre-sizing failed for %s (fail-closed reject): %s", sym, sizer_err)
+            sizer_err_exc = sizer_err
+
+    resolved_lots, reject_reason = _resolve_presized_lots_or_reject(
+        sizing_res, sizer_invoked, raw_fallback, sizer_err_exc
+    )
+    if reject_reason is not None:
+        logger.warning("[RiskGate] Rejected %s at pre-sizing: %s", sym, reject_reason)
+        rejected_candidates.append({"symbol": sym, "trade": r, "reasons": [f"presizing: {reject_reason}"]})
+        await audit_trade_rejection(
+            rg_session,
+            symbol=sym,
+            trade_data=r,
+            reasons=[reject_reason],
+            stage="presizing",
+            analysis_record=ana,
+        )
+        return 0.0, False
+    if sizer_invoked:
+        r["lot_size"] = resolved_lots
+        r["sizing"] = sizing_res
+    return resolved_lots, True
+
+
 def get_session() -> AsyncContextManager[Any]:
     return _graph_store().open_tx()
 
@@ -261,82 +394,25 @@ async def _risk_gate_node_impl(state: TradingState, config: Optional[RunnableCon
                     )
 
                     try:
-                        # Pre-sizing: calculate genuine lot size and dollar risk before TradeProposal
-                        calc_lots = float(r.get("lot_size", 0.0) or 0.0)
-                        sizing_res = None
-                        if calc_lots <= 0.0:
-                            try:
-                                from monika.core.container import resolve_shared_position_sizer
-
-                                s_cfg = scheduler.settings if scheduler else {}
-                                r_cfg = s_cfg.get("trading", {}).get("risk", {}) if isinstance(s_cfg, dict) else {}
-                                pre_sig_mult = r.get("risk_multiplier") or (
-                                    getattr(ana, "risk_multiplier", None) if ana is not None else None
-                                )
-                                pre_strat_id = str(
-                                    r.get("strategy_id")
-                                    or r.get("source_strategy_id")
-                                    or (getattr(ana, "source_strategy_id", "") if ana is not None else "")
-                                    or ""
-                                )
-                                pre_dec_src = r.get("decision_source") or (
-                                    getattr(ana, "decision_source", None) if ana is not None else None
-                                )
-                                if is_macro_council_source(pre_strat_id or None, pre_dec_src):
-                                    raw_mc_risk = (
-                                        r_cfg.get("ai_council_risk_percent_per_trade")
-                                        if isinstance(r_cfg, dict)
-                                        else None
-                                    )
-                                    pre_base_pct = float(0.40 if raw_mc_risk is None else raw_mc_risk)
-                                else:
-                                    pre_base_pct = (
-                                        float(r_cfg.get("risk_percent_per_trade", 1.0))
-                                        if isinstance(r_cfg, dict)
-                                        else 1.0
-                                    )
-                                from monika.application.graph.nodes._risk_gate_group_count import (
-                                    resolve_pre_slot_multiplier,
-                                )
-
-                                pre_slot_mult = await resolve_pre_slot_multiplier(
-                                    r_cfg, session=rg_session, strategy_id=pre_strat_id, is_paper=is_paper
-                                )
-                                sizer = (
-                                    (configurable.get("position_sizer") if isinstance(configurable, dict) else None)
-                                    or getattr(scheduler, "position_sizer", None)
-                                    or getattr(scheduler, "_position_sizer", None)
-                                    or resolve_shared_position_sizer(settings=s_cfg)
-                                )
-                                sizing_res = await sizer.calculate_with_session(
-                                    session=rg_session,
-                                    symbol=sym,
-                                    direction=dec,
-                                    entry_price=entry_price,
-                                    stop_loss=sl,
-                                    take_profit=tp,
-                                    account_equity=equity,
-                                    risk_percent_override=pre_base_pct,
-                                    signal_risk_multiplier=pre_sig_mult,
-                                    slot_decay_multiplier=pre_slot_mult,
-                                    enforce_risk_ceiling=True,
-                                    deterministic_quant=(pre_strat_id in DETERMINISTIC_QUANT_PROFILE_STRATEGIES),
-                                    source_strategy_id=pre_strat_id or None,
-                                    decision_source=pre_dec_src,
-                                    is_ai_discretionary=is_ai_discretionary_source(pre_strat_id or None, pre_dec_src),
-                                    is_paper=is_paper,
-                                    account_info=acc,
-                                    timesfm_meta=r.get("timesfm_3frame") or r.get("timesfm_forecast"),
-                                )
-                                if sizing_res and sizing_res.recommended_lots > 0:
-                                    calc_lots = sizing_res.recommended_lots
-                                    r["lot_size"] = calc_lots
-                                    r["sizing"] = sizing_res
-                            except Exception as sizer_err:
-                                logger.debug(f"[RiskGate] Pre-sizing calculation non-fatal: {sizer_err}")
-                                calc_lots = float(r.get("lot_size", 0.01) or 0.01)
-                        if calc_lots <= 0.0:
-                            calc_lots = 0.01
+                        # Pre-sizing: calculate genuine lot size and dollar risk before TradeProposal (fail-closed)
+                        calc_lots, presized_ok = await _presize_candidate_or_reject(
+                            rg_session=rg_session,
+                            scheduler=scheduler,
+                            configurable=configurable,
+                            sym=sym,
+                            dec=dec,
+                            r=r,
+                            ana=ana,
+                            entry_price=entry_price,
+                            sl=sl,
+                            tp=tp,
+                            equity=equity,
+                            acc=acc,
+                            is_paper=is_paper,
+                            rejected_candidates=rejected_candidates,
+                        )
+                        if not presized_ok:
+                            continue
 
                         proposal = TradeProposal.from_analysis(
                             symbol=sym,

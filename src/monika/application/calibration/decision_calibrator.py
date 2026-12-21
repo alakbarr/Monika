@@ -26,7 +26,11 @@ from monika.application.calibration.confidence_calibrator import (
     fit_isotonic_pav,
     fit_platt_scaling,
 )
-from monika.core.primitives.decision_ensemble import get_rolling_brier_tracker
+from monika.core.primitives.decision_ensemble import (
+    RollingBrierTracker,
+    get_rolling_brier_tracker,
+    resolve_calibration_target,
+)
 from monika.domain.ports.calibration_validation_store_port import CalibrationValidationStorePort
 
 logger = logging.getLogger("TradingAgent.DecisionCalibrator")
@@ -470,11 +474,12 @@ class DecisionModelCalibrator:
         session: Any,
         *,
         store: Optional[CalibrationValidationStorePort] = None,
+        commit: bool = True,
     ) -> None:
         """Persist calibrated model params into SystemConfig via CalibrationValidationStorePort."""
         repo = _resolve_store(store)
         payload = json.dumps(self.snapshot(), sort_keys=True)
-        await repo.upsert_system_config_value(_CONFIG_STORE_KEY, payload, tx=session, commit=True)
+        await repo.upsert_system_config_value(_CONFIG_STORE_KEY, payload, tx=session, commit=commit)
 
     async def load_from_store(
         self,
@@ -512,11 +517,95 @@ def reset_decision_calibrator() -> None:
     _DEFAULT_CALIBRATOR.clear()
 
 
+def record_closed_trade_decision_outcomes(
+    cal: DecisionModelCalibrator,
+    brier_tr: RollingBrierTracker,
+    trade_record: Mapping[str, Any],
+    *,
+    y_win: int,
+) -> bool:
+    """Record uncalibrated (or legacy) decision probabilities for non-factual questions."""
+    task_role = str(trade_record.get("decision_task_role") or "stage2_prescreen")
+    recorded = False
+    raw_probs = trade_record.get("decision_raw_probs")
+    if isinstance(raw_probs, Mapping) and raw_probs:
+        for model_id, q_map in raw_probs.items():
+            if not isinstance(q_map, Mapping):
+                continue
+            for qk, pv in q_map.items():
+                if isinstance(pv, bool) or not isinstance(pv, (int, float)) or not math.isfinite(float(pv)):
+                    continue
+                target = resolve_calibration_target(str(qk), y_win)
+                if target is None:
+                    continue
+                cal.record_observation(str(model_id), task_role, str(qk), float(pv), target)
+                brier_tr.record(str(model_id), task_role, float(pv), target)
+                recorded = True
+        return recorded
+
+    mod_name = str(trade_record.get("decision_model") or "gemini-decision-2")
+    dec_probs = trade_record.get("decision_probs")
+    if isinstance(dec_probs, Mapping):
+        for qk, pv in dec_probs.items():
+            if isinstance(pv, bool) or not isinstance(pv, (int, float)) or not math.isfinite(float(pv)):
+                continue
+            target = resolve_calibration_target(str(qk), y_win)
+            if target is None:
+                continue
+            cal.record_observation(mod_name, task_role, str(qk), float(pv), target)
+            brier_tr.record(mod_name, task_role, float(pv), target)
+            recorded = True
+    return recorded
+
+
+async def record_live_closed_position_learning(
+    session: object,
+    related_analysis: Any,
+    db_pos: Any,
+    *,
+    claimed_close: bool,
+) -> None:
+    """Update StrategyDecayMonitor and live decision calibration/Brier on reconciled closes."""
+    strat_id = getattr(related_analysis, "source_strategy_id", None) if related_analysis else None
+    if strat_id:
+        try:
+            from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+
+            decay_mon = get_strategy_decay_monitor()
+            decay_mon.record_trade_outcome(strategy_id=str(strat_id), win=(db_pos.pnl or 0.0) > 0)
+            await decay_mon.save_to_db(session)
+        except Exception as decay_err:
+            logger.debug("StrategyDecayMonitor record error: %s", decay_err)
+
+    if not claimed_close or getattr(db_pos, "accounting_status", None) != "ok":
+        return
+    pnl_raw = getattr(db_pos, "pnl", None)
+    if isinstance(pnl_raw, bool) or not isinstance(pnl_raw, (int, float)) or not math.isfinite(float(pnl_raw)):
+        return
+    raw_biases = getattr(related_analysis, "specialist_biases_json", None) if related_analysis else None
+    if not raw_biases:
+        return
+    try:
+        biases = json.loads(raw_biases) if isinstance(raw_biases, str) else raw_biases
+        cog = biases.get("cognitive_audit") if isinstance(biases, Mapping) else None
+        if not isinstance(cog, Mapping):
+            return
+        cal = get_decision_calibrator()
+        brier_tr = get_rolling_brier_tracker()
+        if record_closed_trade_decision_outcomes(cal, brier_tr, cog, y_win=1 if float(pnl_raw) > 0.0 else 0):
+            cal.refit_all_from_observations()
+            await cal.save_to_store(session, commit=False)
+    except Exception as cal_err:
+        logger.debug("Live decision calibrator observation skipped: %s", cal_err)
+
+
 __all__ = [
     "CalibratorMethod",
     "DecisionCalibratorEntry",
     "DecisionModelCalibrator",
     "compute_calibration_metrics",
     "get_decision_calibrator",
+    "record_closed_trade_decision_outcomes",
+    "record_live_closed_position_learning",
     "reset_decision_calibrator",
 ]

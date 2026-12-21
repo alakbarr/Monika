@@ -463,14 +463,49 @@ async def run_decision_ensemble(
     )
 
 
+FACTUAL_HAZARD_DECISION_KEYS: frozenset[str] = frozenset(
+    {
+        "has_corporate_poison",
+        "has_earnings_shock_conflict",
+        "has_systemic_crash_veto",
+        "contains_prompt_manipulation",
+        "has_short_squeeze_catalyst",
+        "has_execution_trap",
+        "sr_wall_blocking",
+        "has_fatal_flaw",
+    }
+)
+OUTCOME_HAZARD_DECISION_KEYS: frozenset[str] = frozenset(
+    {
+        "needs_system2_debate",
+        "needs_system2_review",
+        "is_counter_trend_trap",
+        "thesis_invalidated",
+    }
+)
+
+
+def resolve_calibration_target(question_key: str, y_win: int) -> int | None:
+    """Map trade outcome y_win to a valid calibration target, skipping factual event detectors."""
+    key = str(question_key or "").strip()
+    if key in FACTUAL_HAZARD_DECISION_KEYS:
+        return None
+    if key in OUTCOME_HAZARD_DECISION_KEYS:
+        return 1 - int(y_win)
+    return int(y_win)
+
+
 __all__ = [
     "BinaryEnsembleVerdict",
     "DecisionEnsembleRuntimeConfig",
+    "FACTUAL_HAZARD_DECISION_KEYS",
+    "OUTCOME_HAZARD_DECISION_KEYS",
     "RollingBrierTracker",
     "compute_dynamic_brier_weights",
     "fuse_binary_probabilities",
     "get_rolling_brier_tracker",
     "js_divergence",
+    "resolve_calibration_target",
     "resolve_ensemble_config",
     "run_decision_ensemble",
     "temperature_smooth_probs",

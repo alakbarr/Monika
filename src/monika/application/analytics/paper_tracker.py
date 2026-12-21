@@ -203,7 +203,7 @@ class PaperTracker:
 
     async def _enrich_closed_with_decision_meta(self, session: object, closed_item: dict[str, Any]) -> None:
         """Attach cognitive audit decision_model/task_role/probs from AssetAnalysis.specialist_biases_json."""
-        if "decision_probs" in closed_item:
+        if "decision_probs" in closed_item and "decision_raw_probs" in closed_item:
             return
         ana_id = closed_item.get("analysis_id")
         if not isinstance(ana_id, int) or isinstance(ana_id, bool) or ana_id <= 0:
@@ -224,6 +224,8 @@ class PaperTracker:
             closed_item["decision_task_role"] = cog["decision_task_role"]
         if isinstance(cog.get("decision_probs"), dict) and cog["decision_probs"]:
             closed_item["decision_probs"] = dict(cog["decision_probs"])
+        if isinstance(cog.get("decision_raw_probs"), dict) and cog["decision_raw_probs"]:
+            closed_item["decision_raw_probs"] = dict(cog["decision_raw_probs"])
 
     async def check_and_close_trades(self, session: object) -> list[dict]:
         """Check and close paper trades using adaptive TF and strategy exit modes."""

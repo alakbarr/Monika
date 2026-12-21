@@ -302,9 +302,15 @@ async def run_track1_decision_cascade(
 
     verdicts: dict[str, BinaryEnsembleVerdict] = {}
     calibrated_probs: dict[str, Optional[float]] = {}
+    raw_primary_probs: dict[str, float] = {}
+    raw_secondary_probs: dict[str, float] = {}
     for qk in _TRACK1_ENSEMBLE_BINARY_KEYS:
         pp = extract_binary_prob(primary_res, qk)
         ps = extract_binary_prob(sec_res, qk) if isinstance(sec_res, Mapping) else None
+        if pp is not None:
+            raw_primary_probs[qk] = round(float(pp), 4)
+        if ps is not None:
+            raw_secondary_probs[qk] = round(float(ps), 4)
         if pp is None and ps is None:
             calibrated_probs[qk] = None
             continue
@@ -341,7 +347,15 @@ async def run_track1_decision_cascade(
 
     decision_probs: dict[str, float] = {k: round(float(v), 4) for k, v in calibrated_probs.items() if v is not None}
     if p_manip is not None:
+        raw_primary_probs["contains_prompt_manipulation"] = round(float(p_manip), 4)
         decision_probs["contains_prompt_manipulation"] = round(p_manip_eff, 4)
+    if isinstance(sec_res, Mapping):
+        ps_manip = extract_binary_prob(sec_res, "contains_prompt_manipulation")
+        if ps_manip is not None:
+            raw_secondary_probs["contains_prompt_manipulation"] = round(float(ps_manip), 4)
+    decision_raw_probs: dict[str, dict[str, float]] = {primary_model_id: raw_primary_probs}
+    if sec_res is not None and raw_secondary_probs:
+        decision_raw_probs[ens_cfg.secondary_model] = raw_secondary_probs
 
     ensemble_telemetry = {
         "mode": ens_cfg.mode,
@@ -374,6 +388,7 @@ async def run_track1_decision_cascade(
             "decision_model": primary_model_id,
             "decision_task_role": _TRACK1_TASK_ROLE,
             "decision_probs": decision_probs,
+            "decision_raw_probs": decision_raw_probs,
             "ensemble_telemetry": ensemble_telemetry,
         }
     if (
@@ -404,6 +419,7 @@ async def run_track1_decision_cascade(
             "decision_model": primary_model_id,
             "decision_task_role": _TRACK1_TASK_ROLE,
             "decision_probs": decision_probs,
+            "decision_raw_probs": decision_raw_probs,
             "ensemble_telemetry": ensemble_telemetry,
         }
     return None
