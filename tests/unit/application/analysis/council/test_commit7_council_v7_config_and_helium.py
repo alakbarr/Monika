@@ -192,7 +192,7 @@ def test_gemini_4_helium_acp_registration_and_xhigh_effort_preserved() -> None:
 
 def test_v7_multi_asset_core_profile_settings_and_migrations() -> None:
     assert DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT == pytest.approx(10.0)
-    assert CURRENT_CONFIG_VERSION == 7
+    assert CURRENT_CONFIG_VERSION == 8
 
     # Clean universal display naming while preserving canonical penta_multi_asset ID
     spec = StrategyProfileCatalogBase.get_profile("adaptive_core")
@@ -214,7 +214,7 @@ def test_v7_multi_asset_core_profile_settings_and_migrations() -> None:
     raw_yaml = (REPO_ROOT / "config" / "settings.example.yaml").read_text(encoding="utf-8")
     assert "gemini-2.5-flash" not in raw_yaml
     cfg = yaml.safe_load(raw_yaml)
-    assert cfg["_config_version"] == 7
+    assert cfg["_config_version"] == 8
     assert cfg["paper_trading"]["enabled"] is True
     assert cfg["trading"]["decision_mode"] == "quant_profile"
     assert cfg["trading"]["risk"]["max_weekly_drawdown_percent"] == 10.0
@@ -263,7 +263,7 @@ def test_v7_multi_asset_core_profile_settings_and_migrations() -> None:
     }
     m_cfg, modified = migrate_config(v6_partial)
     assert modified is True
-    assert m_cfg["_config_version"] == 7
+    assert m_cfg["_config_version"] == 8
     assert m_cfg["paper_trading"]["enabled"] is True
     assert m_cfg["trading"]["decision_mode"] == "quant_profile"
     assert m_cfg["trading"]["risk"]["max_weekly_drawdown_percent"] == 10.0
@@ -275,9 +275,16 @@ def test_v7_multi_asset_core_profile_settings_and_migrations() -> None:
     assert "fallback_2" not in m_cfg["llm"]["task_roles"]["debate_judge"]
 
     m_set, notes = migrate_settings(v6_partial)
-    assert m_set["_config_version"] == 7
-    assert any("version to 7" in n for n in notes)
+    assert m_set["_config_version"] == 8
+    assert any("version to 8" in n for n in notes)
+
+    # v7 -> v8 Helium ID normalization check
+    m_v7, mod7 = migrate_config(
+        {"_config_version": 7, "llm": {"task_roles": {"x": {"primary": "gemini-4-helium-xhigh"}}}}
+    )
+    assert mod7 is True and m_v7["_config_version"] == 8
+    assert m_v7["llm"]["task_roles"]["x"]["primary"] == "gemini-helium-xhigh"
 
     # v0 empty partial dict round-trip via migrate_config
     m_v0, mod0 = migrate_config({})
-    assert mod0 is True and m_v0["_config_version"] == 7 and m_v0["paper_trading"]["enabled"] is True
+    assert mod0 is True and m_v0["_config_version"] == 8 and m_v0["paper_trading"]["enabled"] is True

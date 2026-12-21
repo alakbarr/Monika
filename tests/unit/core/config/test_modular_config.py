@@ -38,13 +38,13 @@ def test_load_settings_scans_plugins_directory():
 
 
 def test_unified_config_migrations():
-    assert CURRENT_CONFIG_VERSION == 7
+    assert CURRENT_CONFIG_VERSION == 8
     assert DEFAULT_SUBSETS is not None
 
     raw = {"trading": {}}
     migrated, modified = migrate_config(raw)
     assert modified is True
-    assert migrated["_config_version"] == 7
+    assert migrated["_config_version"] == 8
 
     settings_migrated, actions = migrate_settings({"trading": {}})
     assert "_config_version" in settings_migrated
