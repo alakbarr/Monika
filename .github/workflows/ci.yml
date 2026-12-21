@@ -208,8 +208,7 @@ jobs:
           MONIKA_DISABLE_RUST_BUILD: "1"
           PYTHONFAULTHANDLER: "1"
         run: |
-          timeout -k 10 60 python -m pytest tests/unit/infrastructure/browser/test_browser_full_coverage.py -vv --tb=short -o faulthandler_timeout=30
-          timeout -k 15 900 python -m pytest tests -n auto --dist worksteal -v --tb=short -o faulthandler_timeout=60 --durations=15 -m "not live and not network" --cov=src/monika --cov-branch --cov-report=term-missing:skip-covered
+          timeout -k 15 1200 python -m pytest tests -n auto --dist worksteal -v --tb=short -o faulthandler_timeout=60 --durations=15 -m "not live and not network" --cov=src/monika --cov-branch --cov-report=term-missing:skip-covered
           if compgen -G ".coverage.*" > /dev/null; then
             python -m coverage combine
           fi

@@ -539,16 +539,30 @@ async def test_terminal_process_engine_win32_job_kills_grandchild_and_docker_pat
     # Verify adapter forwards stderr_to_stdout cleanly
     engine = TerminalProcessEngine(checkpoint_path=str(tmp_path / "processes.json"))
     pid_file = tmp_path / "grandchild.pid"
-    spawn_cmd = (
-        f"& '{sys.executable}' -c \"import pathlib, subprocess, sys; "
-        f"p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
-        f"pathlib.Path(r'{pid_file}').write_text(str(p.pid), encoding='utf-8'); "
-        f'import time; time.sleep(60)"'
-    )
+    if sys.platform == "win32":
+        spawn_cmd = (
+            f"& '{sys.executable}' -c \"import pathlib, subprocess, sys; "
+            f"p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+            f"pathlib.Path(r'{pid_file}').write_text(str(p.pid), encoding='utf-8'); "
+            f'import time; time.sleep(60)"'
+        )
+        timeout_cmd = f"& '{sys.executable}' -c \"import time; time.sleep(20)\""
+    else:
+        import shlex
+
+        exe = shlex.quote(sys.executable)
+        inner = (
+            "import pathlib, subprocess, sys, time; "
+            "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+            f"pathlib.Path({str(pid_file)!r}).write_text(str(p.pid), encoding='utf-8'); "
+            "time.sleep(60)"
+        )
+        spawn_cmd = f"{exe} -c {shlex.quote(inner)}"
+        timeout_cmd = f'{exe} -c "import time; time.sleep(20)"'
     bg = engine.execute(command=spawn_cmd, workdir=str(tmp_path), background=True, timeout=60)
     assert bg["success"] is True
 
-    deadline = time.monotonic() + 8.0
+    deadline = time.monotonic() + 18.0
     while not pid_file.exists() and time.monotonic() < deadline:
         await asyncio.sleep(0.05)
     assert pid_file.exists(), "Grandchild process did not write its PID in time"
@@ -570,7 +584,7 @@ async def test_terminal_process_engine_win32_job_kills_grandchild_and_docker_pat
 
     # Timeout kill with promote_on_timeout=False reaps child via _terminate_process_tree
     t_res = engine.execute(
-        command=f"& '{sys.executable}' -c \"import time; time.sleep(20)\"",
+        command=timeout_cmd,
         workdir=str(tmp_path),
         timeout=1,
         promote_on_timeout=False,

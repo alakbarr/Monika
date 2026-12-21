@@ -767,6 +767,15 @@ def test_windows_cred_manager_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.undo()
 
     # Available manager with mocked advapi32 functions
+    if sys.platform != "win32":
+        monkeypatch.setattr(sys, "platform", "win32")
+        fake_advapi = SimpleNamespace(
+            CredWriteW=SimpleNamespace(),
+            CredReadW=SimpleNamespace(),
+            CredDeleteW=SimpleNamespace(),
+            CredFree=SimpleNamespace(),
+        )
+        monkeypatch.setattr(ctypes, "windll", SimpleNamespace(advapi32=fake_advapi), raising=False)
     mgr = cv._WindowsCredManager()
     assert mgr.available is True
 

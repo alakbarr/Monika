@@ -335,7 +335,7 @@ def terminate_process_group(pid: Optional[int]) -> bool:
         return False
     try:
         raw_pgid = getpgid_fn(pid)
-        if not isinstance(raw_pgid, int) or isinstance(raw_pgid, bool):
+        if not isinstance(raw_pgid, int) or isinstance(raw_pgid, bool) or raw_pgid <= 0:
             return False
         getpgrp_fn = getattr(os, "getpgrp", None)
         if callable(getpgrp_fn) and raw_pgid == getpgrp_fn():

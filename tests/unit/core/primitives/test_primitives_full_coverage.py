@@ -513,15 +513,44 @@ class TestFileLock:
         guard_unused = FileLockGuard(lock_file, timeout=0.05)
         guard_unused.__exit__(None, None, None)
 
-        import msvcrt
+        if sys.platform == "win32":
+            import msvcrt
 
-        with FileLockGuard(lock_file, timeout=0.2) as g1:
-            with pytest.raises(TimeoutError):
-                with FileLockGuard(lock_file, timeout=0.06):
-                    pass
-            monkeypatch.setattr(msvcrt, "locking", lambda *_a: (_ for _ in ()).throw(OSError("unlock fail")))
-            assert g1._fd is not None
-        monkeypatch.undo()
+            with FileLockGuard(lock_file, timeout=0.2) as g1:
+                with pytest.raises(TimeoutError):
+                    with FileLockGuard(lock_file, timeout=0.06):
+                        pass
+                monkeypatch.setattr(msvcrt, "locking", lambda *_a: (_ for _ in ()).throw(OSError("unlock fail")))
+                assert g1._fd is not None
+            monkeypatch.undo()
+        else:
+            locked_fds: set[int] = set()
+            fail_win_unlock = [False]
+            fake_msvcrt: Any = ModuleType("msvcrt")
+            fake_msvcrt.LK_NBLCK = 2
+            fake_msvcrt.LK_UNLCK = 0
+
+            def fake_locking(fd: int, mode: int, _nbytes: int) -> None:
+                if mode == 2:
+                    if locked_fds:
+                        raise OSError("locked")
+                    locked_fds.add(fd)
+                elif fail_win_unlock[0]:
+                    raise OSError("unlock fail")
+                else:
+                    locked_fds.discard(fd)
+
+            fake_msvcrt.locking = fake_locking
+            monkeypatch.setattr(sys, "platform", "win32")
+            monkeypatch.setattr(time, "sleep", lambda _s: None)
+            monkeypatch.setitem(sys.modules, "msvcrt", fake_msvcrt)
+            with FileLockGuard(lock_file, timeout=0.2) as g1:
+                with pytest.raises(TimeoutError):
+                    with FileLockGuard(lock_file, timeout=0.0):
+                        pass
+                fail_win_unlock[0] = True
+                assert g1._fd is not None
+            monkeypatch.undo()
 
         # Linux OFD branch
         monkeypatch.setattr(sys, "platform", "linux")

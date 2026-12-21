@@ -144,7 +144,17 @@ def test_oauth_store_lock_paths_and_platform_branches(tmp_path: Path, monkeypatc
 
 
 def test_oauth_store_win32_locks_and_context_managers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import msvcrt
+    if sys.platform == "win32":
+        import msvcrt
+    else:
+        from types import ModuleType
+
+        fake_msvcrt: Any = ModuleType("msvcrt")
+        fake_msvcrt.LK_NBLCK = 2
+        fake_msvcrt.LK_UNLCK = 0
+        fake_msvcrt.locking = lambda _fd, _mode, _nbytes: None
+        monkeypatch.setitem(sys.modules, "msvcrt", fake_msvcrt)
+        msvcrt = fake_msvcrt
 
     monkeypatch.setattr(oauth_store, "_get_lock_file_path", lambda name: tmp_path / f"{name}.lock")
     monkeypatch.setattr(oauth_store.sys, "platform", "win32")
@@ -1269,6 +1279,7 @@ def test_antigravity_bridge_v3_and_launcher_remaining_branches(tmp_path: Path, m
     assert ag_bridge._role_uses_antigravity({"fallbacks": [123, "", "openai:gpt-5"]}) is False
 
     # _wait_pid_exit POSIX early return & timeout SIGKILL fallback
+    orig_platform = ag_bridge.sys.platform
     monkeypatch.setattr(ag_bridge.sys, "platform", "linux")
     monkeypatch.setattr(ag_bridge.time, "sleep", lambda _s: None)
     kill_calls: list[tuple[int, int]] = []
@@ -1294,7 +1305,7 @@ def test_antigravity_bridge_v3_and_launcher_remaining_branches(tmp_path: Path, m
         ag_bridge.os, "killpg", lambda pgid, sig: (_ for _ in ()).throw(OSError("no pg")), raising=False
     )
     ag_bridge._wait_pid_exit(999, timeout_sec=1.0)
-    monkeypatch.setattr(ag_bridge.sys, "platform", "win32")
+    monkeypatch.setattr(ag_bridge.sys, "platform", orig_platform)
 
     # _kill_tracked_bridge_pid missing file, duplicate candidate, and killed=False
     assert ag_bridge._kill_tracked_bridge_pid(run_dir) is False

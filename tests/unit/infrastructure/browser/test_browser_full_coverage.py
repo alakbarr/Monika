@@ -717,6 +717,7 @@ async def test_ssrf_pinning_resolver_stealth_helpers_and_wave2_controller_full_c
         await ctrl_p.get_or_open_page("s_loop")
         ctrl_p._pages.clear()
         await asyncio.sleep(0.05)
+        await ctrl_p.close()
 
     # Cancelled future inside acquire_browser else branch (`fut.done()` True + False on cancellation)
     ctrl_c = PlaywrightBrowserController(idle_ttl_seconds=0.0)

@@ -232,6 +232,12 @@ def test_win32_job_windows_and_non_windows_branches(tmp_path: Path) -> None:
         patch.object(win32_mod.os, "killpg", MagicMock(), create=True),
     ):
         assert win32_mod.terminate_process_group(123) is False
+    with (
+        patch.object(win32_mod.os, "getpgid", MagicMock(return_value=0), create=True),
+        patch.object(win32_mod.os, "killpg", MagicMock(), create=True) as mock_kpg_zero,
+    ):
+        assert win32_mod.terminate_process_group(20) is False
+        mock_kpg_zero.assert_not_called()
 
     assert win32_mod.kill_process_tree(None) is False
     assert win32_mod.kill_process_tree(True) is False

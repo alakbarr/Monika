@@ -73,16 +73,20 @@ class DashboardQueryService:
             logger.debug("Failed writing activity log: %s", exc)
 
     @staticmethod
-    async def get_health(*, start_time: float) -> Dict[str, Any]:
-        db_ok = await _query_store().probe_engine_health()
-
+    def _resolve_ea_heartbeat_path() -> Path:
         mt5_common = os.getenv("MT5_COMMON_FILES_PATH")
         if not mt5_common:
             if os.name == "nt":
                 mt5_common = os.path.expandvars(r"%APPDATA%\MetaQuotes\Terminal\Common\Files")
             else:
                 mt5_common = "/root/.wine/drive_c/users/root/AppData/Roaming/MetaQuotes/Terminal/Common/Files"
-        ea_hb_file = Path(mt5_common) / "ea_heartbeat.txt"
+        return Path(mt5_common) / "ea_heartbeat.txt"
+
+    @staticmethod
+    async def get_health(*, start_time: float) -> Dict[str, Any]:
+        db_ok = await _query_store().probe_engine_health()
+
+        ea_hb_file = DashboardQueryService._resolve_ea_heartbeat_path()
         mt5_connected = False
         try:
             if ea_hb_file.exists():
@@ -108,8 +112,7 @@ class DashboardQueryService:
         diag = await _query_store().fetch_health_diagnostics_bundle(tx_opener=session_factory)
         db_ok = bool(diag.get("db_ok", False))
 
-        mt5_common = os.path.expandvars(r"%APPDATA%\MetaQuotes\Terminal\Common\Files")
-        ea_hb_file = Path(mt5_common) / "ea_heartbeat.txt"
+        ea_hb_file = DashboardQueryService._resolve_ea_heartbeat_path()
         heartbeat_age: Optional[int] = None
         mt5_connected = False
         try:

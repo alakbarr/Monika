@@ -1418,6 +1418,19 @@ async def test_dashboard_analysis_and_query_services_full_coverage(
         diag_common.mkdir(parents=True)
         (diag_common / "ea_heartbeat.txt").write_text(f"{int(now.timestamp())}|diag", encoding="utf-8")
         monkeypatch.setenv("APPDATA", str(diag_appdata))
+        import os as _os
+
+        if _os.name != "nt":
+            monkeypatch.setattr(
+                "monika.application.services.dashboard_query_service.os",
+                SimpleNamespace(
+                    name="nt",
+                    getenv=_os.getenv,
+                    path=SimpleNamespace(
+                        expandvars=lambda s: s.replace("%APPDATA%", str(diag_appdata)).replace("\\", "/")
+                    ),
+                ),
+            )
         await DashboardQueryService.get_health(start_time=now.timestamp() - 5)
         for env_k in (
             "GEMINI_API_KEY",
@@ -1465,8 +1478,6 @@ async def test_dashboard_analysis_and_query_services_full_coverage(
         (diag_common / "ea_heartbeat.txt").unlink()
         diag_no_hb = await DashboardQueryService.get_health_diagnostics(start_time=now.timestamp() - 5)
         assert diag_no_hb["mt5_connected"] is False
-
-        import os as _os
 
         monkeypatch.setattr(
             "monika.application.services.dashboard_query_service.os",
