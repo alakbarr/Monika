@@ -173,19 +173,21 @@ async def test_track2_multimodal_all_5_roles_text_fallback_and_fatal_flaw_veto()
 
 def test_gemini_4_helium_acp_registration_and_xhigh_effort_preserved() -> None:
     for eff in ("low", "medium", "high", "xhigh"):
-        mid = f"gemini-4-helium-{eff}"
+        mid = f"gemini-helium-{eff}"
         assert mid in _FALLBACK_ACP_MODELS
+        assert f"gemini-4-helium-{eff}" not in _FALLBACK_ACP_MODELS
 
     resolved_id, effort = resolve_model_with_effort("gemini-4-helium-xhigh")
-    assert resolved_id == "gemini-4-helium-xhigh"
+    assert resolved_id == "gemini-helium-xhigh"
     assert effort == "xhigh"
 
     seed_data = yaml.safe_load((REPO_ROOT / "config" / "models.seed.yaml").read_text(encoding="utf-8"))
     models = seed_data["models"]
     for eff in ("low", "medium", "high", "xhigh"):
-        assert f"gemini-4-helium-{eff}" in models
+        assert f"gemini-helium-{eff}" in models
         assert f"gemini-4-neon-{eff}" in models
-        assert models[f"gemini-4-helium-{eff}"]["provider"] == "antigravity"
+        assert models[f"gemini-helium-{eff}"]["provider"] == "antigravity"
+        assert f"gemini-4-helium-{eff}" in models[f"gemini-helium-{eff}"]["aliases"]
 
 
 def test_v7_multi_asset_core_profile_settings_and_migrations() -> None:
