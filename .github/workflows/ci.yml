@@ -174,8 +174,9 @@ jobs:
           DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
           TEST_DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
           COVERAGE_PROCESS_START: pyproject.toml
+          PYTHONFAULTHANDLER: "1"
         run: |
-          python -m pytest tests -n auto --dist worksteal -q -m "not live and not network" --cov=src/monika --cov-branch --cov-report=term-missing:skip-covered
+          python -m pytest tests -n auto --dist worksteal -q -o faulthandler_timeout=120 -m "not live and not network" --cov=src/monika --cov-branch --cov-report=term-missing:skip-covered
           python -m coverage combine
           cp .coverage .coverage.ubuntu
 
@@ -256,6 +257,7 @@ jobs:
         shell: pwsh
         env:
           PYTHONPATH: src
+          PYTHONFAULTHANDLER: "1"
         run: |
           python -m pytest `
             tests/unit/core `
@@ -269,7 +271,7 @@ jobs:
             tests/unit/application/test_root_wiring_full_coverage.py `
             tests/unit/application/analysis/tools/test_tool_engine_and_patching.py `
             tests/unit/application/analysis/tools/test_wave3b2b_batch3_root_core_b.py `
-            -n auto --dist worksteal -q -m "not live and not network" `
+            -n auto --dist worksteal -q -o faulthandler_timeout=120 -m "not live and not network" `
             --cov=src/monika --cov-branch --cov-report=term-missing:skip-covered
           python -m coverage combine
           Copy-Item .coverage .coverage.windows
