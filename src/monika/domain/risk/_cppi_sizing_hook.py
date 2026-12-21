@@ -111,9 +111,17 @@ async def apply_readonly_cppi_sizing(
                     nav_units = parsed["units"]
                     hwm_nav = parsed["hwm_nav"]
                     state_source = "persisted_nav_state"
+                elif not is_paper:
+                    hwm_nav = None
+                    state_source = "live_missing_nav_fail_closed"
+            elif not is_paper:
+                hwm_nav = None
+                state_source = "live_missing_repo_fail_closed"
         except Exception as exc:
             logger.warning("[%s] CPPI state read failed (fail-closed defensive fallback): %s", symbol, exc)
             hwm_nav = None
+
+    from monika.domain.market.instrument_identity import resolve_instrument_identity
 
     decision = evaluate_linear_cppi_multiplier(
         current_equity=account_equity,
@@ -126,6 +134,7 @@ async def apply_readonly_cppi_sizing(
         friday_max_multiplier=cppi_cfg.get("friday_max_multiplier", 1.00),
         stale_mtm_fallback_multiplier=cppi_cfg.get("stale_mtm_fallback_multiplier", 0.50),
         nav_units=nav_units,
+        exempt_friday_cap=resolve_instrument_identity(symbol).is_24_7,
     )
     eff_mult = float(decision.multiplier)
     risk_pct *= eff_mult
@@ -171,11 +180,23 @@ async def resolve_session_risk_and_cppi(
     source_strategy_id: str | None = None,
     timesfm_meta: dict[str, Any] | None = None,
     cppi_multiplier_override: float | None = None,
+    vix3m_level: float | None = None,
+    vix3m_trading_days_age: int | None = None,
 ) -> tuple[float, float | None, bool, float, dict[str, Any] | None]:
-    """Run session/TimesFM multipliers followed once by read-only CPPI outside global floor."""
+    """Run session/TimesFM/SelectiveVixShield multipliers followed once by read-only CPPI outside global floor."""
     from monika.domain.risk._sizing_core import (
         apply_dynamic_session_risk_multipliers_with_ceiling,
         apply_timesfm_sizing_multiplier,
+    )
+    from monika.domain.risk.selective_vix_shield import (
+        evaluate_selective_vix_shield,
+        extract_selective_vix_shield_config,
+        is_strategy_vix_shielded,
+    )
+
+    shield_cfg = extract_selective_vix_shield_config(risk_cfg)
+    shield_applies = bool(shield_cfg and shield_cfg.get("enabled", False)) and is_strategy_vix_shielded(
+        source_strategy_id, shield_cfg
     )
 
     streak_applied = False
@@ -203,6 +224,7 @@ async def resolve_session_risk_and_cppi(
             enforce_ceiling,
             source_strategy_id=source_strategy_id,
             timesfm_meta=timesfm_meta,
+            skip_vix_scaling=shield_applies,
         )
     else:
         risk_pct, risk_ceiling = await apply_timesfm_sizing_multiplier(
@@ -220,6 +242,37 @@ async def resolve_session_risk_and_cppi(
             timesfm_meta=timesfm_meta,
             deterministic_quant=True,
         )
+
+    if shield_applies:
+        eff_vix = vix_level
+        eff_vix3m = vix3m_level
+        eff_age = vix3m_trading_days_age
+        if eff_vix3m is None and session is not None:
+            try:
+                from monika.domain.ports import get_default_risk_data_provider
+
+                repo = get_default_risk_data_provider(session=session)
+                if repo is not None:
+                    db_vix, db_vix3m, db_age = await repo.get_recent_vix_term_structure(session=session, as_of=as_of)
+                    if eff_vix is None and db_vix is not None:
+                        eff_vix = db_vix
+                    eff_vix3m = db_vix3m
+                    if eff_age is None:
+                        eff_age = db_age
+            except Exception as exc:
+                logger.warning("[%s] VIX3M term-structure read failed (fail-closed): %s", symbol, exc)
+                eff_vix3m = None
+                eff_age = None
+        shield_mult, _shield_reason = evaluate_selective_vix_shield(
+            strategy_id=source_strategy_id,
+            vix=eff_vix,
+            vix3m=eff_vix3m,
+            trading_days_age=eff_age,
+            cfg=shield_cfg,
+        )
+        risk_pct *= shield_mult
+        if shield_mult < 1.0 and risk_ceiling is not None:
+            risk_ceiling *= shield_mult
 
     risk_pct, risk_ceiling, cppi_meta = await apply_readonly_cppi_sizing(
         session=session,

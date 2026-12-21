@@ -409,6 +409,8 @@ class PositionSizer:
             source_strategy_id=kwargs.get("source_strategy_id"),
             timesfm_meta=timesfm_meta,
             cppi_multiplier_override=float(raw_cppi_ov) if raw_cppi_ov is not None else None,
+            vix3m_level=kwargs.get("vix3m_level"),
+            vix3m_trading_days_age=kwargs.get("vix3m_trading_days_age"),
         )
 
         spec = await self._get_instrument_spec_dynamic(

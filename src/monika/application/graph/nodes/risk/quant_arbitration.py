@@ -31,6 +31,29 @@ def get_session() -> AsyncContextManager[Any]:
     return _graph_store().open_tx()
 
 
+_ORTHOGONAL_QUANT_STRATEGIES: frozenset[str] = frozenset(
+    {
+        "london_gold_breakout",
+        "asia_brk_metals",
+        "metals_donchian_trend",
+        "crypto_donchian_h4",
+        "crypto_asymmetric_trend",
+        "fx_yield_carry_jpy",
+        "connors_rsi2_equity",
+        "equity_intraday_gap_fade",
+        "index_ibs_pullback",
+    }
+)
+
+
+def _is_orthogonal_quant_strategy(strat_id: str, sig_meta_dict: dict[str, Any]) -> bool:
+    return bool(
+        sig_meta_dict.get("macro_gate_exempt")
+        or sig_meta_dict.get("pretrade_profile")
+        or strat_id in _ORTHOGONAL_QUANT_STRATEGIES
+    )
+
+
 def _extract_regime_label(regime_dict: Any) -> str:
     if isinstance(regime_dict, dict):
         return str(regime_dict.get("regime") or "")
@@ -232,6 +255,7 @@ async def run_quant_arbitration(
                         sid = str(getattr(s, "strategy_id", "") or "")
                         if (
                             not sid
+                            or sid == "equity_gap_fade_bear_short"
                             or sid in QUARANTINED_STRATEGY_IDS
                             or sid in TOXIC_STRATEGIES
                             or (sid, sym.upper()) in TOXIC_PAIRS
@@ -271,20 +295,7 @@ async def run_quant_arbitration(
                         strat_id = str(getattr(active_quant_signal, "strategy_id", "") or "")
                         sig_meta = getattr(active_quant_signal, "meta", None)
                         sig_meta_dict = sig_meta if isinstance(sig_meta, dict) else {}
-                        is_orthogonal = bool(
-                            sig_meta_dict.get("macro_gate_exempt")
-                            or sig_meta_dict.get("pretrade_profile")
-                            or strat_id
-                            in (
-                                "london_gold_breakout",
-                                "asia_brk_metals",
-                                "metals_donchian_trend",
-                                "crypto_donchian_h4",
-                                "connors_rsi2_equity",
-                                "equity_intraday_gap_fade",
-                                "index_ibs_pullback",
-                            )
-                        )
+                        is_orthogonal = _is_orthogonal_quant_strategy(strat_id, sig_meta_dict)
                         tier = StrategyRegistry.get_tier(strat_id, symbol=sym)
                         is_validated_ready = (tier == StrategyTier.VALIDATED) or bool(decay_mon.is_live_ready(strat_id))
                         if not is_validated_ready and is_orthogonal and ev_store is not None:

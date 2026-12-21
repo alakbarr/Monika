@@ -15,6 +15,13 @@ XAU_EXCLUSIVE_STRATEGIES: frozenset[str] = frozenset(
         "london_gold_breakout",
     }
 )
+US_EQUITY_LONG_STRATEGIES: frozenset[str] = frozenset(
+    {
+        "connors_rsi2_equity",
+        "equity_intraday_gap_fade",
+    }
+)
+US_EQUITY_SHORT_STRATEGIES: frozenset[str] = frozenset({"equity_gap_fade_bear_short"})
 
 
 def check_xau_metals_exclusivity(
@@ -48,6 +55,39 @@ def check_xau_metals_exclusivity(
     return True, "xau_exclusivity_ok"
 
 
+def check_us_equity_opposite_exclusivity(
+    entries: Iterable[Any],
+    *,
+    symbol: str,
+    source_strategy_id: str | None = None,
+    decision_source: str | None = None,
+    default_symbol: str = "",
+) -> tuple[bool, str]:
+    """Reject simultaneous long and short US equity sleeves on the same symbol even when allow_hedging=True."""
+    req_slot = resolve_effective_strategy_slot(source_strategy_id, decision_source)
+    if req_slot in US_EQUITY_LONG_STRATEGIES:
+        opposing = US_EQUITY_SHORT_STRATEGIES
+    elif req_slot in US_EQUITY_SHORT_STRATEGIES:
+        opposing = US_EQUITY_LONG_STRATEGIES
+    else:
+        return True, "us_equity_exclusivity_na"
+
+    canon_sym = canonical_symbol(symbol)
+    eff_default_sym = default_symbol or symbol
+    for entry in entries:
+        e_sym, e_strat, e_dec = _extract_entry_fields(entry, default_symbol=eff_default_sym)
+        if canonical_symbol(e_sym) != canon_sym:
+            continue
+        e_slot = resolve_effective_strategy_slot(e_strat, e_dec)
+        if e_slot in opposing:
+            return (
+                False,
+                f"Exclusive US equity opposite-direction conflict on {canon_sym}: "
+                f"{e_slot} already open/pending (blocking {req_slot})",
+            )
+    return True, "us_equity_exclusivity_ok"
+
+
 def check_overlap_and_xau_exclusivity(
     entries: list[Any],
     *,
@@ -57,7 +97,7 @@ def check_overlap_and_xau_exclusivity(
     risk_cfg: dict[str, Any] | None = None,
     entries_already_symbol_filtered: bool = False,
 ) -> tuple[bool, str]:
-    """Run index overlap policy followed by exclusive XAUUSD metals sleeve guard."""
+    """Run index overlap policy, XAUUSD exclusivity, and US equity opposite-direction exclusivity."""
     ok_ov, reason_ov = check_index_overlap_policy(
         entries,
         symbol=symbol,
@@ -68,7 +108,16 @@ def check_overlap_and_xau_exclusivity(
     )
     if not ok_ov:
         return False, reason_ov
-    return check_xau_metals_exclusivity(
+    ok_xau, reason_xau = check_xau_metals_exclusivity(
+        entries,
+        symbol=symbol,
+        source_strategy_id=source_strategy_id,
+        decision_source=decision_source,
+        default_symbol=symbol if entries_already_symbol_filtered else "",
+    )
+    if not ok_xau:
+        return False, reason_xau
+    return check_us_equity_opposite_exclusivity(
         entries,
         symbol=symbol,
         source_strategy_id=source_strategy_id,
@@ -77,4 +126,11 @@ def check_overlap_and_xau_exclusivity(
     )
 
 
-__all__ = ["XAU_EXCLUSIVE_STRATEGIES", "check_overlap_and_xau_exclusivity", "check_xau_metals_exclusivity"]
+__all__ = [
+    "US_EQUITY_LONG_STRATEGIES",
+    "US_EQUITY_SHORT_STRATEGIES",
+    "XAU_EXCLUSIVE_STRATEGIES",
+    "check_overlap_and_xau_exclusivity",
+    "check_us_equity_opposite_exclusivity",
+    "check_xau_metals_exclusivity",
+]

@@ -9,6 +9,7 @@ Provides pure abstract domain protocols for persistence, Unit of Work, and
 external boundaries, upholding the Dependency Inversion Principle.
 """
 
+from monika.domain.ports.vix_term_structure_port import VixTermStructurePort
 from monika.domain.ports.agent_workspace_ports import (
     AgentMemoryStorePort,
     AgentRoomStorePort,
@@ -433,6 +434,7 @@ __all__ = [
     "SpillArtifactRecord",
     "StructuredGenerationResult",
     "UnitOfWorkFactoryPort",
+    "VixTermStructurePort",
     "WebDocumentSnapshot",
     "WebSearchResult",
     "WebhookNonceStorePort",

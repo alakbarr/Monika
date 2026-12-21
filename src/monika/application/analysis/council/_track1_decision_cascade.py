@@ -22,6 +22,7 @@ from monika.core.primitives.decision_primitives import (
     normalize_decisions_questions,
     safe_finite_float,
 )
+from monika.domain.market.instrument_identity import is_equity_cfd_symbol
 from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
 from monika.domain.ports.runtime_ports import resolve_native_decision_client
 
@@ -36,9 +37,9 @@ _TRACK1_ENSEMBLE_BINARY_KEYS: tuple[str, ...] = (
 _TRACK1_TASK_ROLE = "track1_quant_audit"
 
 
-def build_track1_decision_questions(symbol: str, strategy_id: str) -> dict[str, Any]:
+def build_track1_decision_questions(symbol: str, strategy_id: str, direction: str = "buy") -> dict[str, Any]:
     """Build Track 1 mean-reversion corporate/macro poison & escalation Noul/Score questions."""
-    return {
+    questions: dict[str, Any] = {
         "has_corporate_poison": Noul(
             instructions=(
                 f"For mean-reversion pullback setup {symbol} ({strategy_id}), is there concrete corporate poison "
@@ -100,6 +101,18 @@ def build_track1_decision_questions(symbol: str, strategy_id: str) -> dict[str, 
             ],
         ),
     }
+    if direction.lower() == "sell" and (strategy_id == "equity_gap_fade_bear_short" or is_equity_cfd_symbol(symbol)):
+        questions["has_short_squeeze_catalyst"] = Noul(
+            instructions=(
+                f"For bearish short setup {symbol} ({strategy_id}), is there an acute short-squeeze catalyst "
+                "(M&A buyout, surprise guidance raise, activist stake, FDA approval, or high-momentum squeeze headline)?"
+            ),
+            criteria={
+                "true": "Verified bullish shock/catalyst creating acute short-squeeze hazard.",
+                "false": "Routine dead-cat bounce / gap-up in weak trend with no squeeze catalyst.",
+            },
+        )
+    return questions
 
 
 def format_bounded_symbol_news(
@@ -186,6 +199,47 @@ async def _invoke_secondary_bounded(
         return None, False
 
 
+def _fuse_track1_binary_keys(
+    *,
+    active_binary_keys: tuple[str, ...],
+    primary_res: Mapping[str, Any],
+    sec_res: Optional[Mapping[str, Any]],
+    ens_cfg: Any,
+    primary_model_id: str,
+) -> tuple[dict[str, BinaryEnsembleVerdict], dict[str, Optional[float]], dict[str, float], dict[str, float]]:
+    calibrator = get_decision_calibrator()
+    brier_tracker = get_rolling_brier_tracker()
+    p_brier = brier_tracker.get_brier(primary_model_id, _TRACK1_TASK_ROLE, min_samples=ens_cfg.brier_window_min_samples)
+    s_brier = brier_tracker.get_brier(
+        ens_cfg.secondary_model, _TRACK1_TASK_ROLE, min_samples=ens_cfg.brier_window_min_samples
+    )
+    verdicts: dict[str, BinaryEnsembleVerdict] = {}
+    calibrated_probs: dict[str, Optional[float]] = {}
+    raw_primary_probs: dict[str, float] = {}
+    raw_secondary_probs: dict[str, float] = {}
+    for qk in active_binary_keys:
+        pp = extract_binary_prob(primary_res, qk)
+        ps = extract_binary_prob(sec_res, qk) if isinstance(sec_res, Mapping) else None
+        if pp is not None:
+            raw_primary_probs[qk] = round(float(pp), 4)
+        if ps is not None:
+            raw_secondary_probs[qk] = round(float(ps), 4)
+        if pp is None and ps is None:
+            calibrated_probs[qk] = None
+            continue
+        verdict = fuse_binary_probabilities(
+            pp,
+            ps,
+            config=ens_cfg,
+            primary_brier=p_brier,
+            secondary_brier=s_brier,
+            positive_is_hazard=True,
+        )
+        verdicts[qk] = verdict
+        calibrated_probs[qk] = calibrator.calibrate(primary_model_id, _TRACK1_TASK_ROLE, qk, verdict.p_fused)
+    return verdicts, calibrated_probs, raw_primary_probs, raw_secondary_probs
+
+
 async def run_track1_decision_cascade(
     *,
     candidate: Mapping[str, Any],
@@ -217,8 +271,19 @@ async def run_track1_decision_cascade(
 
     sym = str(candidate.get("symbol") or "UNKNOWN")
     strat = str(candidate.get("strategy_id") or "")
+    direction_str = str(candidate.get("direction") or "buy")
+    is_equity_short = direction_str.lower() == "sell" and (
+        strat == "equity_gap_fade_bear_short" or is_equity_cfd_symbol(sym)
+    )
+    active_binary_keys = (
+        (*_TRACK1_ENSEMBLE_BINARY_KEYS, "has_short_squeeze_catalyst")
+        if is_equity_short
+        else _TRACK1_ENSEMBLE_BINARY_KEYS
+    )
     primary_model_id = _resolve_client_model_name(dec_client)
-    qs = normalize_decisions_questions(build_track1_decision_questions(sym, strat), allow_indeterminate=True)
+    qs = normalize_decisions_questions(
+        build_track1_decision_questions(sym, strat, direction=direction_str), allow_indeterminate=True
+    )
     bounded_news = format_bounded_symbol_news(recent_symbol_news, max_items=5, max_chars=600)
     state: dict[str, Any] = {
         "symbol": sym,
@@ -278,7 +343,7 @@ async def run_track1_decision_cascade(
     else:
         primary_res = await _run_primary()
         if primary_res is not None and sec_client is not None:
-            raw_p_vals = [extract_binary_prob(primary_res, k) for k in _TRACK1_ENSEMBLE_BINARY_KEYS]
+            raw_p_vals = [extract_binary_prob(primary_res, k) for k in active_binary_keys]
             if any(
                 pv is not None and ens_cfg.uncertainty_band_low <= pv <= ens_cfg.uncertainty_band_high
                 for pv in raw_p_vals
@@ -294,46 +359,27 @@ async def run_track1_decision_cascade(
         return None
 
     calibrator = get_decision_calibrator()
-    brier_tracker = get_rolling_brier_tracker()
-    p_brier = brier_tracker.get_brier(primary_model_id, _TRACK1_TASK_ROLE, min_samples=ens_cfg.brier_window_min_samples)
-    s_brier = brier_tracker.get_brier(
-        ens_cfg.secondary_model, _TRACK1_TASK_ROLE, min_samples=ens_cfg.brier_window_min_samples
+    verdicts, calibrated_probs, raw_primary_probs, raw_secondary_probs = _fuse_track1_binary_keys(
+        active_binary_keys=active_binary_keys,
+        primary_res=primary_res,
+        sec_res=sec_res,
+        ens_cfg=ens_cfg,
+        primary_model_id=primary_model_id,
     )
-
-    verdicts: dict[str, BinaryEnsembleVerdict] = {}
-    calibrated_probs: dict[str, Optional[float]] = {}
-    raw_primary_probs: dict[str, float] = {}
-    raw_secondary_probs: dict[str, float] = {}
-    for qk in _TRACK1_ENSEMBLE_BINARY_KEYS:
-        pp = extract_binary_prob(primary_res, qk)
-        ps = extract_binary_prob(sec_res, qk) if isinstance(sec_res, Mapping) else None
-        if pp is not None:
-            raw_primary_probs[qk] = round(float(pp), 4)
-        if ps is not None:
-            raw_secondary_probs[qk] = round(float(ps), 4)
-        if pp is None and ps is None:
-            calibrated_probs[qk] = None
-            continue
-        verdict = fuse_binary_probabilities(
-            pp,
-            ps,
-            config=ens_cfg,
-            primary_brier=p_brier,
-            secondary_brier=s_brier,
-            positive_is_hazard=True,
-        )
-        verdicts[qk] = verdict
-        calibrated_probs[qk] = calibrator.calibrate(primary_model_id, _TRACK1_TASK_ROLE, qk, verdict.p_fused)
 
     p_poison = calibrated_probs["has_corporate_poison"]
     p_earn = calibrated_probs["has_earnings_shock_conflict"]
     p_sys = calibrated_probs["has_systemic_crash_veto"]
     p_debate = calibrated_probs["needs_system2_debate"]
+    p_squeeze = calibrated_probs.get("has_short_squeeze_catalyst")
+    p_squeeze_eff = float(p_squeeze) if p_squeeze is not None else 1.0
     p_hazard = max(
         p_poison if p_poison is not None else 1.0,
         p_earn if p_earn is not None else 1.0,
         p_sys if p_sys is not None else 1.0,
     )
+    if strat == "equity_gap_fade_bear_short":
+        p_hazard = max(p_hazard, p_squeeze_eff)
     p_manip = extract_binary_prob(primary_res, "contains_prompt_manipulation")
     p_manip_eff = (
         calibrator.calibrate(primary_model_id, _TRACK1_TASK_ROLE, "contains_prompt_manipulation", p_manip)
@@ -366,7 +412,11 @@ async def run_track1_decision_cascade(
         "jsd_escalated": any_jsd_escalate,
     }
 
-    if p_hazard >= 0.72 or (p_manip_eff >= 0.75 and (p_poison or 0.0) >= 0.50):
+    if (
+        p_hazard >= 0.72
+        or (strat == "equity_gap_fade_bear_short" and p_squeeze_eff >= 0.65)
+        or (p_manip_eff >= 0.75 and (p_poison or 0.0) >= 0.50)
+    ):
         return {
             "status": "system1_fast_veto",
             "track": "track1_text",
@@ -376,7 +426,12 @@ async def run_track1_decision_cascade(
             "conviction_tier": "CAUTIOUS",
             "poison_or_defect_flags": [
                 k
-                for k, pv in (("corporate_poison", p_poison), ("earnings_shock", p_earn), ("systemic_crash", p_sys))
+                for k, pv in (
+                    ("corporate_poison", p_poison),
+                    ("earnings_shock", p_earn),
+                    ("systemic_crash", p_sys),
+                    ("short_squeeze_catalyst", p_squeeze_eff if strat == "equity_gap_fade_bear_short" else 0.0),
+                )
                 if (pv or 0.0) >= 0.60
             ],
             "rationale": f"System-1 Track 1 fast veto (hazard={p_hazard:.2f}, manip={p_manip_eff:.2f})",

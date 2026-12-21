@@ -269,11 +269,13 @@ async def apply_dynamic_session_risk_multipliers_with_ceiling(
     enforce_ceiling: bool,
     source_strategy_id: str | None = None,
     timesfm_meta: dict[str, Any] | None = None,
+    skip_vix_scaling: bool = False,
 ) -> tuple[float, float | None, bool, float]:
     """Apply VIX, ADX regime, TimesFM 3.0, EVT fat-tail, streak loss, and churn multipliers without final ceiling clamp."""
     streak_applied = False
     streak_scale_mult = 1.0
-    risk_pct = apply_vix_multiplier(risk_pct, risk_cfg, vix_level, default_defensive=True)
+    if not skip_vix_scaling:
+        risk_pct = apply_vix_multiplier(risk_pct, risk_cfg, vix_level, default_defensive=True)
 
     regime_multiplier = await sizer._get_regime_size_multiplier(session, symbol, as_of=as_of)
     if enforce_ceiling and not risk_cfg.get("dynamic_risk_scaling", True):

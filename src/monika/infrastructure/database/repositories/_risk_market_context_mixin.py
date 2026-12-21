@@ -49,6 +49,16 @@ class _RiskMarketContextComponent(_RiskRepositoryBase):
             return float(vix_row.close)
         return None
 
+    async def get_recent_vix_term_structure(
+        self,
+        session: Optional[Any] = None,
+        as_of: Optional[datetime] = None,
+    ) -> tuple[float | None, float | None, int | None]:
+        """Retrieve ``(vix, vix3m, nyse_trading_days_age)`` with strict dual-series fail-closed staleness."""
+        from monika.infrastructure.database.repositories._vix_term_structure_query import query_vix_term_structure
+
+        return await self._run_read(session, lambda s: query_vix_term_structure(s, as_of=as_of))
+
     async def get_recent_price_bars(
         self,
         symbol: str,

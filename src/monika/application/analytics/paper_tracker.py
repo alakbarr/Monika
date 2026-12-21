@@ -255,6 +255,8 @@ class PaperTracker:
                     effective_max_hours = float(override_cfg["max_hold_hours"])
                 elif "max_hold_trading_days" in override_cfg:
                     effective_max_hours = max(MAX_TRADE_AGE_HOURS, float(override_cfg["max_hold_trading_days"]) * 48.0)
+                elif "max_hold_calendar_days" in override_cfg:
+                    effective_max_hours = max(MAX_TRADE_AGE_HOURS, float(override_cfg["max_hold_calendar_days"]) * 24.0)
                 else:
                     effective_max_hours = MAX_TRADE_AGE_HOURS
 
@@ -301,7 +303,7 @@ class PaperTracker:
 
                     if result is None:
                         trade_age_h = (now_utc - opened_utc).total_seconds() / 3600 if opened_utc is not None else 0.0
-                        if custom_mode == "equity_sma5_d1":
+                        if custom_mode in ("equity_sma5_d1", "d1_atr_trail"):
                             tfs_to_check = ["D1", "H4", "H1", "M15"]
                         elif custom_mode == LONDON_GOLD_INTRADAY_MODE:
                             tfs_to_check = ["M15", "H1"]

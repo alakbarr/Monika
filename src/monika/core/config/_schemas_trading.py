@@ -9,7 +9,7 @@ from typing import Any, Literal, Union
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
-from monika.core.config._schemas_cppi import CppiGovernorConfig
+from monika.core.config._schemas_cppi import CppiGovernorConfig, SelectiveVixShieldConfig
 from monika.core.config._strategy_profile_catalog import DEFAULT_AI_ENGINE
 from monika.core.config.risk_defaults import (
     DEFAULT_AI_RISK_MULTIPLIER,
@@ -166,6 +166,9 @@ class RiskConfig(SubscriptableConfig):
     max_portfolio_heat_pct: float | None = Field(default=4.0, ge=0.5, le=25.0)
     max_daily_new_entry_heat_pct: float | None = Field(default=6.5, ge=1.0, le=25.0)
     cppi_governor: CppiGovernorConfig | None = None
+    selective_vix_shield: SelectiveVixShieldConfig | None = None
+    max_usd_exposure: int | None = Field(default=None, ge=1, le=20)
+    max_jpy_exposure: int | None = Field(default=None, ge=1, le=20)
     max_daily_trades: int | None = Field(default=10, ge=1, le=100)
     correlation_limit: int | None = Field(default=3, ge=1, le=50)
     news_window_minutes: int | None = Field(default=15, ge=0, le=240)

@@ -228,6 +228,7 @@ class PositionGuardian:
                         if isinstance(ov, dict) and ov.get("mode") in (
                             "equity_sma5_d1",
                             "equity_intraday_eod",
+                            "d1_atr_trail",
                             "metals_m15_be65",
                             "metals_h4_ema20_trail",
                             "ai_r_ratchet",

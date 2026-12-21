@@ -19,12 +19,14 @@ from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
 from monika.core.container import get_container
+from monika.domain.ports._factor_families import BUILTIN_FACTOR_FAMILIES
+from monika.domain.ports.vix_term_structure_port import VixTermStructurePort
 
 logger = logging.getLogger(__name__)
 
 
 @runtime_checkable
-class RiskDataProviderProtocol(Protocol):
+class RiskDataProviderProtocol(VixTermStructurePort, Protocol):
     """
     Pure domain protocol for retrieving historical data, open positions,
     account equity, loss streaks, and configuration required by RiskGate.
@@ -624,24 +626,10 @@ def register_strategy_factor_family_resolver(resolver: Any) -> None:
     get_container().set_port("strategy_factor_family_resolver", resolver)
 
 
-_BUILTIN_FACTOR_FAMILIES: dict[str, str] = {
-    "connors_rsi2_equity": "mean_reversion_equity",
-    "equity_intraday_gap_fade": "mean_reversion_equity",
-    "index_ibs_pullback": "mean_reversion_index",
-    "asia_brk_metals": "breakout_metals",
-    "metals_donchian_trend": "trend_metals",
-    "crypto_donchian_h4": "trend_crypto",
-    "cta_d1_trend": "trend_cta",
-    "london_gold_breakout": "trend_metals",
-    "ai_confluence": "ai_discretionary",
-    "macro_regime_council": "ai_macro_council",
-}
-
-
 def get_strategy_factor_family(strategy_id: str | None) -> str:
     """Resolve factor family for given strategy id via registered resolver or builtin fallback."""
-    if strategy_id and str(strategy_id) in _BUILTIN_FACTOR_FAMILIES:
-        return _BUILTIN_FACTOR_FAMILIES[str(strategy_id)]
+    if strategy_id and str(strategy_id) in BUILTIN_FACTOR_FAMILIES:
+        return BUILTIN_FACTOR_FAMILIES[str(strategy_id)]
     resolver = get_container().get_port("strategy_factor_family_resolver")
     if resolver is not None:
         return str(resolver(strategy_id))

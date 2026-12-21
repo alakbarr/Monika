@@ -9,6 +9,9 @@ _D1_TIMESFM_STRATEGIES: frozenset[str] = frozenset(
         "connors_rsi2_equity",
         "index_ibs_pullback",
         "equity_intraday_gap_fade",
+        "equity_gap_fade_bear_short",
+        "fx_yield_carry_jpy",
+        "crypto_asymmetric_trend",
     }
 )
 _H4_TIMESFM_STRATEGIES: frozenset[str] = frozenset(

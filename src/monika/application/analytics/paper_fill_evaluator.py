@@ -466,7 +466,7 @@ class PaperFillEvaluator:
                 "accounting_status": trade.accounting_status,
                 "detection_tf": (
                     "D1"
-                    if mode == "equity_sma5_d1"
+                    if mode in ("equity_sma5_d1", "d1_atr_trail")
                     else (
                         "M15"
                         if (mode in R_TRAILING_MODES or mode in ("equity_intraday_eod", LONDON_GOLD_INTRADAY_MODE))
@@ -615,6 +615,20 @@ class PaperFillEvaluator:
                 mode=mode,
                 spread=spread,
                 sym_aliases=list(sym_aliases),
+                trail_fn=trail_fn,
+                finalize_bar_close=_finalize_bar_close,
+            )
+
+        if mode == "d1_atr_trail":
+            from monika.application.analytics._paper_d1_atr_exit import apply_d1_atr_trail_paper_exit
+
+            return await apply_d1_atr_trail_paper_exit(
+                evaluator=self,
+                session=session,
+                trade=trade,
+                override_cfg=override_cfg,
+                now=now,
+                spread=spread,
                 trail_fn=trail_fn,
                 finalize_bar_close=_finalize_bar_close,
             )

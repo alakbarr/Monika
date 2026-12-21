@@ -401,3 +401,102 @@ async def eval_metals_h4_ema20_trail(
         if (current_sl is None or current_sl <= 0 or trail_sl < current_sl) and trail_sl > current_price:
             return True, trail_sl, f"metals_h4_ema20_trail (EMA20={ema_val:.3f}, ATR={h4_atr:.3f})", None
     return True, None, "", None
+
+
+def _count_nyse_business_days_elapsed(opened_utc: datetime, now_utc: datetime) -> int:
+    from datetime import timedelta
+
+    from monika.core.validation.market_calendar import is_nyse_holiday
+
+    start_d = opened_utc.date()
+    end_d = now_utc.date()
+    if end_d <= start_d:
+        return 0
+    days = 0
+    cur = start_d + timedelta(days=1)
+    while cur <= end_d:
+        if cur.weekday() < 5 and not is_nyse_holiday(cur):
+            days += 1
+        cur += timedelta(days=1)
+    return days
+
+
+async def eval_d1_atr_trail(
+    manager: Any,
+    session: Any,
+    store: Any,
+    pos: Any,
+    sym_aliases: Collection[str],
+    override_cfg: Dict[str, Any],
+    current_price: float,
+    entry: float,
+    current_sl: Optional[float],
+    atr: float,
+    now_utc: datetime,
+) -> tuple[bool, Optional[float], str, Optional[dict[str, Any]]]:
+    """Evaluate UTC closed-D1 Chandelier ATR14 trailing stop and trading/calendar hold expiry."""
+    _ = entry
+    raw_opened = getattr(pos, "opened_at", None)
+    opened_utc = (
+        (raw_opened.replace(tzinfo=timezone.utc) if raw_opened.tzinfo is None else raw_opened.astimezone(timezone.utc))
+        if isinstance(raw_opened, datetime)
+        else now_utc
+    )
+    if "max_hold_calendar_days" in override_cfg:
+        cal_days = max(0, (now_utc.date() - opened_utc.date()).days)
+        max_cal = int(override_cfg["max_hold_calendar_days"])
+        if cal_days >= max_cal:
+            reason = f"d1_atr_trail_max_hold ({cal_days}d >= {max_cal}d)"
+            ok = await manager._close_position_with_paper_sync(
+                session, pos, requested_by="trailing_stop_manager_d1_atr", reason=reason, exit_price=current_price
+            )
+            return closed_exit_result(pos, reason, ok)
+    elif "max_hold_trading_days" in override_cfg:
+        tdays = _count_nyse_business_days_elapsed(opened_utc, now_utc)
+        max_tdays = int(override_cfg["max_hold_trading_days"])
+        if tdays >= max_tdays:
+            reason = f"d1_atr_trail_max_hold ({tdays}td >= {max_tdays}td)"
+            ok = await manager._close_position_with_paper_sync(
+                session, pos, requested_by="trailing_stop_manager_d1_atr", reason=reason, exit_price=current_price
+            )
+            return closed_exit_result(pos, reason, ok)
+
+    d1_rows: list[Any] = await store.list_recent_ohlcv_bars(
+        symbols=sym_aliases, timeframe="D1", before_or_at=now_utc, inclusive=True, limit=75, tx=session
+    )
+    closed_d1: list[Any] = []
+    for b in reversed(d1_rows):
+        bt = getattr(b, "timestamp", None)
+        if not isinstance(bt, datetime):
+            continue
+        bt_utc = bt.replace(tzinfo=timezone.utc) if bt.tzinfo is None else bt.astimezone(timezone.utc)
+        if bt_utc.date() < now_utc.date():
+            closed_d1.append((bt_utc, b))
+    if len(closed_d1) < 15:
+        return True, None, "", None
+
+    d1_atr = atr if atr > 0.0 else 0.0
+    if d1_atr <= 0.0:
+        trs = [
+            max(
+                float(closed_d1[i][1].high) - float(closed_d1[i][1].low),
+                abs(float(closed_d1[i][1].high) - float(closed_d1[i - 1][1].close)),
+                abs(float(closed_d1[i][1].low) - float(closed_d1[i - 1][1].close)),
+            )
+            for i in range(1, len(closed_d1))
+        ]
+        d1_atr = sum(trs[-14:]) / float(min(14, len(trs)))
+    held_bars = [b for bt_utc, b in closed_d1 if bt_utc >= opened_utc]
+    if not held_bars or d1_atr <= 0.0:
+        return True, None, "", None
+
+    trail_mult = float(override_cfg.get("trail_mult", 2.2) or 2.2)
+    if pos.direction == "buy":
+        cand_sl = max(float(b.high) for b in held_bars) - trail_mult * d1_atr
+        if cand_sl > (current_sl or 0.0) and cand_sl < current_price:
+            return True, cand_sl, f"d1_atr_trail (mult={trail_mult:.2f}, ATR={d1_atr:.4f})", None
+    elif pos.direction == "sell":
+        cand_sl = min(float(b.low) for b in held_bars) + trail_mult * d1_atr
+        if (current_sl is None or current_sl <= 0.0 or cand_sl < current_sl) and cand_sl > current_price:
+            return True, cand_sl, f"d1_atr_trail (mult={trail_mult:.2f}, ATR={d1_atr:.4f})", None
+    return True, None, "", None

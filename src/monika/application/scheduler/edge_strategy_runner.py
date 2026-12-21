@@ -44,6 +44,20 @@ def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
     return _risk_store().open_tx(read_only=read_only)
 
 
+_US_EQ_LONG_SLOTS: frozenset[str] = frozenset({"connors_rsi2_equity", "equity_intraday_gap_fade"})
+_US_EQ_SHORT_SLOTS: frozenset[str] = frozenset({"equity_gap_fade_bear_short"})
+
+
+def _is_slot_blocked_by_active(sig_slot: str, blocked_strategies: set[str]) -> bool:
+    if sig_slot in blocked_strategies:
+        return True
+    if sig_slot in _US_EQ_LONG_SLOTS and (blocked_strategies & _US_EQ_SHORT_SLOTS):
+        return True
+    if sig_slot in _US_EQ_SHORT_SLOTS and (blocked_strategies & _US_EQ_LONG_SLOTS):
+        return True
+    return False
+
+
 class EdgeStrategyRunner:
     def __init__(
         self,
@@ -442,7 +456,7 @@ class EdgeStrategyRunner:
                             logger.debug(f"[{sig.strategy_id}] Suppressed toxic strategy/pair on {symbol}.")
                             continue
                         sig_slot = resolve_effective_strategy_slot(sig.strategy_id, "edge_registry") or sig.strategy_id
-                        if sig_slot in blocked_strategies:
+                        if _is_slot_blocked_by_active(sig_slot, blocked_strategies):
                             logger.debug(f"[{sig.strategy_id}] Active position already exists for {symbol}, skipping.")
                             continue
                         if await self._is_disabled(session, sig.strategy_id, symbol):

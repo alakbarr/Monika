@@ -115,6 +115,7 @@ class PositionExitReviewer:
                     in (
                         "equity_sma5_d1",
                         "equity_intraday_eod",
+                        "d1_atr_trail",
                         "metals_m15_be65",
                         "metals_h4_ema20_trail",
                         "ai_r_ratchet",
@@ -132,6 +133,9 @@ class PositionExitReviewer:
         if getattr(position, "source_strategy_id", None) in (
             "connors_rsi2_equity",
             "equity_intraday_gap_fade",
+            "equity_gap_fade_bear_short",
+            "fx_yield_carry_jpy",
+            "crypto_asymmetric_trend",
             "index_ibs_pullback",
             "cta_d1_trend",
             "asia_brk_metals",

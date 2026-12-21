@@ -67,6 +67,8 @@ def _resolve_live_open_quote(
     today_bar: Optional[CandleDict],
     prev_close: float,
     assumed_spread_usd: float = 0.0,
+    direction: str = "buy",
+    as_of: Optional[datetime] = None,
 ) -> tuple[float, float, bool]:
     """Resolve current open quote `(open_quote, spread, genuine_open)` strictly without look-ahead."""
     live_ticks = (
@@ -104,6 +106,24 @@ def _resolve_live_open_quote(
                 tick_info = {"ask": ask_px, "bid": bid_px}
         except Exception as exc:
             logger.debug("ConnorsRsi2Equity MT5 tick quote lookup skipped for %s: %s", symbol, exc)
+
+    if str(direction).lower() == "sell":
+        if isinstance(tick_info, dict):
+            raw_bid = tick_info.get("bid")
+            raw_ask = tick_info.get("ask")
+            if (
+                raw_bid is not None
+                and raw_ask is not None
+                and not isinstance(raw_bid, bool)
+                and not isinstance(raw_ask, bool)
+            ):
+                bid_f = float(raw_bid)
+                ask_f = float(raw_ask)
+                if math.isfinite(bid_f) and math.isfinite(ask_f) and bid_f > 0.0 and ask_f > bid_f:
+                    return bid_f, ask_f - bid_f, True
+        if as_of is not None and today_bar is not None and float(today_bar.open) > 0:
+            return float(today_bar.open), assumed_spread_usd, True
+        return prev_close, 0.0, False
 
     if isinstance(tick_info, dict) and float(tick_info.get("ask", 0.0) or 0.0) > 0:
         open_quote = float(tick_info["ask"])

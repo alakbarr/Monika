@@ -20,6 +20,7 @@ from monika.domain.risk.defaults import (
     DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT,
     DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT,
 )
+from monika.domain.risk.evaluators._council_risk_helpers import resolve_currency_concentration_limits
 from monika.domain.risk.evaluators._daily_heat_checks import check_daily_new_entry_heat as _eval_daily_new_entry_heat
 from monika.domain.risk.evaluators._drawdown_mtm_helpers import (
     compute_live_unrealized_mtm_pnl,
@@ -84,10 +85,12 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
 
         family_defaults = {
             "mean_reversion_equity": _cfg_int("us_equity_max_concurrent", 14),
+            "mean_reversion_equity_short": _cfg_int("us_equity_max_concurrent", 14),
             "mean_reversion_index": _cfg_int("index_ibs_max_concurrent", 3),
             "breakout_metals": _cfg_int("metals_breakout_max_concurrent", 1),
             "trend_metals": _cfg_int("metals_trend_max_concurrent", _cfg_int("metals_max_concurrent", 3)),
             "trend_crypto": _cfg_int("crypto_max_concurrent", 2),
+            "fx_carry_macro": int((risk_cfg.get("group_position_limits") or {}).get("FX_CROSSES", 4)),
             "ai_discretionary": _cfg_int("max_concurrent_positions", 10),
             "ai_macro_council": _cfg_int("ai_council_max_concurrent", 8),
         }
@@ -353,21 +356,26 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
                     session, is_paper=is_paper, exclude_order_id=exclude_order_id
                 )
 
+        all_open_positions = list(open_positions)
         open_positions = scope_entries_to_engine_leg(
-            list(open_positions),
+            all_open_positions,
             source_strategy_id=source_strategy_id,
             decision_source=decision_source,
             symbol=symbol,
         )
+        risk_cfg = settings.get("trading", {}).get("risk", {})
+        corr_limit_val = float(
+            getattr(host, "correlation_limit", DEFAULT_CORRELATION_LIMIT) or DEFAULT_CORRELATION_LIMIT
+        )
+        eff_max_usd, eff_max_jpy = resolve_currency_concentration_limits(risk_cfg, corr_limit_val)
 
         if not open_positions:
             ok_conc, conc_reason = check_single_proposal_concentration(
                 symbol=symbol,
                 direction=direction,
-                open_positions=[],
-                max_usd_exposure=int(
-                    getattr(host, "correlation_limit", DEFAULT_CORRELATION_LIMIT) or DEFAULT_CORRELATION_LIMIT
-                ),
+                open_positions=all_open_positions,
+                max_usd_exposure=eff_max_usd,
+                max_jpy_exposure=eff_max_jpy,
                 settings=settings or None,
                 source_strategy_id=source_strategy_id,
                 decision_source=decision_source,
@@ -376,7 +384,6 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
                 return False, conc_reason
             return True, "no existing positions"
 
-        risk_cfg = settings.get("trading", {}).get("risk", {})
         base_risk_pct = max(
             0.5,
             float(
@@ -424,7 +431,6 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
         else:
             cand_risk_unit = 1.0
 
-        corr_limit_val = float(getattr(host, "correlation_limit", 3) or 3)
         eff_slot_c = resolve_effective_strategy_slot(source_strategy_id, decision_source)
         has_slot_decay_eq = (is_equity_cfd_symbol(symbol) and bool(risk_cfg.get("slot_decay_weights"))) or (
             eff_slot_c
@@ -434,7 +440,10 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
                 "metals_donchian_trend",
                 "london_gold_breakout",
                 "crypto_donchian_h4",
+                "crypto_asymmetric_trend",
+                "fx_yield_carry_jpy",
                 "equity_intraday_gap_fade",
+                "equity_gap_fade_bear_short",
             )
             and bool(risk_cfg.get("group_slot_decay_weights"))
         )
@@ -491,8 +500,9 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
         conc_ok, conc_reason = check_single_proposal_concentration(
             symbol=symbol,
             direction=direction,
-            open_positions=open_positions,
-            max_usd_exposure=int(corr_limit_val),
+            open_positions=all_open_positions,
+            max_usd_exposure=eff_max_usd,
+            max_jpy_exposure=eff_max_jpy,
             settings=settings,
             source_strategy_id=source_strategy_id,
             decision_source=decision_source,

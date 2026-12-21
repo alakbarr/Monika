@@ -27,7 +27,12 @@ _PENTA_SLEEVES: tuple[str, ...] = (
     "london_gold_breakout",
     "crypto_donchian_h4",
     "equity_intraday_gap_fade",
+    "equity_gap_fade_bear_short",
+    "fx_yield_carry_jpy",
+    "crypto_asymmetric_trend",
 )
+_US_EQ_LONG_IDS: frozenset[str] = frozenset({"connors_rsi2_equity", "equity_intraday_gap_fade"})
+_US_EQ_SHORT_IDS: frozenset[str] = frozenset({"equity_gap_fade_bear_short"})
 
 
 async def arbitrate_and_route_candidates(
@@ -40,6 +45,15 @@ async def arbitrate_and_route_candidates(
 ) -> None:
     """De-duplicate per-symbol candidate signals, arbitrate conflicts, and route selected signals."""
     from monika.application.scheduler import edge_strategy_runner as _esr
+
+    batch_sids = {c.strategy_id for c in candidates}
+    if (batch_sids & _US_EQ_LONG_IDS) and (batch_sids & _US_EQ_SHORT_IDS):
+        _esr.logger.warning(
+            f"[ParallelQuant] Suppressing opposite-direction US equity batch conflict on {symbol}: {sorted(batch_sids)}"
+        )
+        candidates = [c for c in candidates if c.strategy_id not in (_US_EQ_LONG_IDS | _US_EQ_SHORT_IDS)]
+        if not candidates:
+            return
 
     directions = {(c.direction or "").lower() for c in candidates}
     if "buy" in directions and "sell" in directions:
@@ -109,6 +123,9 @@ async def arbitrate_and_route_candidates(
                 "index_ibs_pullback",
                 "crypto_donchian_h4",
                 "equity_intraday_gap_fade",
+                "equity_gap_fade_bear_short",
+                "fx_yield_carry_jpy",
+                "crypto_asymmetric_trend",
                 "london_gold_breakout",
                 "cta_d1_trend",
             )

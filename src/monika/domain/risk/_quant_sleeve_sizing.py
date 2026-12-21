@@ -7,10 +7,13 @@ from typing import Any
 _QUANT_SLEEVE_GROUP_MAP: dict[str, str] = {
     "connors_rsi2_equity": "US_EQUITIES",
     "equity_intraday_gap_fade": "US_EQUITIES",
+    "equity_gap_fade_bear_short": "US_EQUITIES",
     "index_ibs_pullback": "INDICES",
     "metals_donchian_trend": "METALS",
     "london_gold_breakout": "METALS",
     "crypto_donchian_h4": "CRYPTO",
+    "crypto_asymmetric_trend": "CRYPTO",
+    "fx_yield_carry_jpy": "FX_CROSSES",
 }
 
 

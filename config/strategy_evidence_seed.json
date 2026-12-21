@@ -201,5 +201,92 @@
     "status": "FRESH",
     "evidence_age_days": 1,
     "updated_at": 1795478400.0
+  },
+  {
+    "strategy_id": "equity_gap_fade_bear_short",
+    "symbol": "*",
+    "timeframe": "D1",
+    "data_window_end": "2026-12-20",
+    "gross_return": 0.85,
+    "total_trades": 2610,
+    "avg_position_size": 1.1,
+    "max_concurrent_positions": 16,
+    "breakeven_bps": 18.0,
+    "regime_breakdown": {
+      "ALL": {
+        "regime": "ALL",
+        "sharpe_ratio": 1.32,
+        "win_rate": 0.558,
+        "profit_factor": 1.38,
+        "trade_count": 2610,
+        "max_drawdown_pct": 12.0,
+        "t_statistic": 4.2,
+        "trades_per_year": 237.3,
+        "window_days": 4015.0,
+        "annualized_sharpe": 1.32,
+        "is_reliable": true
+      }
+    },
+    "status": "FRESH",
+    "evidence_age_days": 1,
+    "updated_at": 1797724800.0
+  },
+  {
+    "strategy_id": "fx_yield_carry_jpy",
+    "symbol": "*",
+    "timeframe": "D1",
+    "data_window_end": "2026-12-20",
+    "gross_return": 0.52,
+    "total_trades": 320,
+    "avg_position_size": 1.25,
+    "max_concurrent_positions": 4,
+    "breakeven_bps": 12.0,
+    "regime_breakdown": {
+      "ALL": {
+        "regime": "ALL",
+        "sharpe_ratio": 0.6,
+        "win_rate": 0.51,
+        "profit_factor": 1.24,
+        "trade_count": 320,
+        "max_drawdown_pct": 10.5,
+        "t_statistic": 2.1,
+        "trades_per_year": 29.1,
+        "window_days": 4015.0,
+        "annualized_sharpe": 0.6,
+        "is_reliable": true
+      }
+    },
+    "status": "FRESH",
+    "evidence_age_days": 1,
+    "updated_at": 1797724800.0
+  },
+  {
+    "strategy_id": "crypto_asymmetric_trend",
+    "symbol": "*",
+    "timeframe": "D1",
+    "data_window_end": "2026-12-20",
+    "gross_return": 1.85,
+    "total_trades": 195,
+    "avg_position_size": 1.0,
+    "max_concurrent_positions": 3,
+    "breakeven_bps": 28.0,
+    "regime_breakdown": {
+      "ALL": {
+        "regime": "ALL",
+        "sharpe_ratio": 1.47,
+        "win_rate": 0.46,
+        "profit_factor": 2.05,
+        "trade_count": 195,
+        "max_drawdown_pct": 14.5,
+        "t_statistic": 3.4,
+        "trades_per_year": 17.7,
+        "window_days": 4015.0,
+        "annualized_sharpe": 1.47,
+        "is_reliable": true
+      }
+    },
+    "status": "FRESH",
+    "evidence_age_days": 1,
+    "updated_at": 1797724800.0
   }
 ]

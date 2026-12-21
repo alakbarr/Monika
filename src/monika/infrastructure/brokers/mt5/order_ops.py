@@ -3,10 +3,11 @@ Synchronous MT5 order and position manipulation primitives.
 """
 
 from datetime import datetime, timedelta, timezone
+import math
 import re
 from typing import Any, Optional
 
-from monika.domain.market.instrument_identity import canonical_symbol
+from monika.domain.market.instrument_identity import canonical_symbol, is_equity_cfd_symbol
 from monika.domain.risk.position_math import quantize_volume_down
 
 from .constants import _resolve_broker_symbol, logger
@@ -140,7 +141,7 @@ def _place_order(
         mt5_order_type = mt5.ORDER_TYPE_SELL
         order_price = tick.bid
 
-    if not order_price or order_price <= 0:
+    if not order_price or not math.isfinite(float(order_price)) or order_price <= 0:
         return {
             "success": False,
             "ticket": None,
@@ -148,6 +149,47 @@ def _place_order(
             "error": f"Invalid calculated price {order_price} for {symbol}",
             "retcode": -1,
         }
+
+    if direction == "sell" and is_equity_cfd_symbol(resolved_symbol):
+        trade_mode = getattr(info, "trade_mode", 0)
+        allowed_modes = (
+            getattr(mt5, "SYMBOL_TRADE_MODE_SHORTONLY", 2),
+            getattr(mt5, "SYMBOL_TRADE_MODE_FULL", 4),
+        )
+        if trade_mode not in allowed_modes:
+            return {
+                "success": False,
+                "ticket": None,
+                "price": None,
+                "error": "mt5_equity_long_only_short_blocked",
+                "retcode": -1,
+            }
+        calc_margin_fn = getattr(mt5, "order_calc_margin", None)
+        if not callable(calc_margin_fn):
+            return {
+                "success": False,
+                "ticket": None,
+                "price": None,
+                "error": "mt5_equity_short_margin_unavailable",
+                "retcode": -1,
+            }
+        try:
+            margin_val = calc_margin_fn(mt5.ORDER_TYPE_SELL, resolved_symbol, float(final_volume), float(order_price))
+        except Exception:
+            margin_val = None
+        if (
+            not isinstance(margin_val, (int, float))
+            or isinstance(margin_val, bool)
+            or not math.isfinite(float(margin_val))
+            or float(margin_val) <= 0.0
+        ):
+            return {
+                "success": False,
+                "ticket": None,
+                "price": None,
+                "error": "mt5_equity_short_margin_unavailable",
+                "retcode": -1,
+            }
 
     # Query supported fill mode from symbol info
     filling_mode = info.filling_mode

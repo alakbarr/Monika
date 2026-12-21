@@ -18,7 +18,9 @@ from monika.domain.ports.macro_data_port import get_macro_data_port
 logger = logging.getLogger("TradingAgent.EdgeCalendarAndExpiry")
 
 _NY_TZ = ZoneInfo("America/New_York")
-_EQUITY_SLEEVES: frozenset[str] = frozenset({"connors_rsi2_equity", "equity_intraday_gap_fade"})
+_EQUITY_SLEEVES: frozenset[str] = frozenset(
+    {"connors_rsi2_equity", "equity_intraday_gap_fade", "equity_gap_fade_bear_short"}
+)
 _MACRO_SENSITIVE_SLEEVES: frozenset[str] = frozenset(
     {"index_ibs_pullback", "metals_donchian_trend", "london_gold_breakout"}
 )
@@ -192,7 +194,8 @@ async def run_penta_calendar_and_cognitive_audit(
         if isinstance(cog_cfg, dict) and cog_cfg.get("enabled") is not None
         else (bool(zoma_cfg.get("enabled", True)) if isinstance(zoma_cfg, dict) else True)
     )
-    if not cog_enabled:
+    is_e8 = sig.strategy_id == "equity_gap_fade_bear_short"
+    if not cog_enabled and not is_e8:
         return False, None
 
     from monika.application.analysis.council.cognitive_strategy_auditor import (
@@ -261,6 +264,7 @@ async def run_penta_calendar_and_cognitive_audit(
         telemetry=sig_meta,
         recent_symbol_news=recent_symbol_news,
         as_of=now_utc,
+        require_cognitive_approval=is_e8,
     )
     sig.meta["cognitive_audit"] = cognitive_audit_meta
     logger.debug(

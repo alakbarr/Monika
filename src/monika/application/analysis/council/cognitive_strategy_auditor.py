@@ -28,8 +28,11 @@ import json
 import logging
 import math
 from typing import Any, Literal, Optional
+from zoneinfo import ZoneInfo
 
 import pandas as pd
+
+import monika.core.primitives.clock as clock
 
 from monika.application.analysis.council._track1_decision_cascade import (
     run_track1_decision_cascade as _run_track1_decision_cascade_impl,
@@ -47,6 +50,7 @@ _TRACK1_MEAN_REVERSION_STRATEGIES: frozenset[str] = frozenset(
         "connors_rsi2_equity",
         "index_ibs_pullback",
         "equity_intraday_gap_fade",
+        "equity_gap_fade_bear_short",
     }
 )
 _TRACK2_BREAKOUT_STRATEGIES: frozenset[str] = frozenset(
@@ -100,6 +104,7 @@ STRATEGY_BASE_WR: dict[str, float] = {
     "metals_donchian_trend": 0.50,
     "london_gold_breakout": 0.54,
     "equity_intraday_gap_fade": 0.60,
+    "equity_gap_fade_bear_short": 0.558,
 }
 
 
@@ -414,6 +419,94 @@ def _format_zoma_fast_outcome(
     return None
 
 
+_NY_TZ = ZoneInfo("America/New_York")
+
+
+async def _enforce_e8_track1_fail_closed(
+    *,
+    candidate: Mapping[str, Any],
+    settings: Optional[Mapping[str, Any]],
+    model_gateway: Optional[ModelProviderGatewayPort],
+    macro_brief: Optional[Mapping[str, Any]],
+    telemetry: Optional[Mapping[str, Any]],
+    sizing_mode: str,
+    recent_symbol_news: Optional[Sequence[Mapping[str, Any]]],
+    manifest: dict[str, Any],
+    as_of: Optional[datetime],
+) -> dict[str, Any]:
+    """Fail-closed Track 1 gate for E8 enforcing 09:38 ET cutoff both pre- and post-await."""
+
+    def _veto(reason: str) -> dict[str, Any]:
+        return {
+            "status": "e8_track1_fail_closed_veto",
+            "track": "track1_text",
+            "approved": False,
+            "verdict": "VETO",
+            "confidence": 1.0,
+            "conviction_tier": "CAUTIOUS",
+            "poison_or_defect_flags": [reason],
+            "rationale": f"E8 Track 1 fail-closed veto: {reason}",
+            "sizing_multiplier": 0.0,
+            "shadow_visual_conviction_multiplier": 0.0,
+            "visual_conviction_sizing_mode": sizing_mode,
+            "chart_manifest": manifest,
+            "decision_model": None,
+            "decision_task_role": "track1_quant_audit",
+            "decision_probs": {},
+        }
+
+    et_pre = (clock.ensure_utc(as_of) or clock.now()).astimezone(_NY_TZ)
+    if (et_pre.hour, et_pre.minute) > (9, 38):
+        return _veto("cutoff_exceeded_pre_audit")
+    if model_gateway is None:
+        return _veto("no_model_gateway")
+    t1_res = await _run_track1_decision_cascade(
+        candidate=candidate,
+        settings=settings,
+        model_gateway=model_gateway,
+        macro_brief=macro_brief,
+        telemetry=telemetry,
+        sizing_mode=sizing_mode,
+        recent_symbol_news=recent_symbol_news,
+    )
+    et_post = (clock.ensure_utc(as_of) or clock.now()).astimezone(_NY_TZ)
+    if (et_post.hour, et_post.minute) > (9, 38):
+        return _veto("cutoff_exceeded_post_audit")
+    if t1_res is None:
+        return _veto("track1_unavailable_or_uncertain")
+    return t1_res
+
+
+def _maybe_render_track2_chart(
+    *,
+    track: str,
+    sym: str,
+    strat: str,
+    candidate: Mapping[str, Any],
+    bars_by_tf: Optional[Mapping[str, Sequence[Mapping[str, Any]] | pd.DataFrame]],
+    as_of: Optional[datetime],
+    telemetry: Optional[Mapping[str, Any]],
+) -> tuple[Optional[str], dict[str, Any]]:
+    if not (track == "track2_multimodal" and isinstance(bars_by_tf, Mapping) and bars_by_tf):
+        return None, {}
+    raw_cand_meta = candidate.get("meta")
+    cand_meta: Mapping[str, Any] = raw_cand_meta if isinstance(raw_cand_meta, Mapping) else {}
+    bo_time = candidate.get("breakout_bar_time") or cand_meta.get("breakout_bar_time")
+    return render_multi_tf_chart_png(
+        sym,
+        bars_by_tf=bars_by_tf,
+        direction=str(candidate.get("direction") or ""),
+        entry_price=candidate.get("entry_price"),
+        stop_loss=candidate.get("stop_loss"),
+        take_profit=candidate.get("take_profit"),
+        blocking_sr_level=candidate.get("blocking_sr_level"),
+        as_of=as_of,
+        telemetry_summary=telemetry,
+        strategy_id=strat or None,
+        breakout_bar_time=bo_time,
+    )
+
+
 async def audit_edge_candidate(
     candidate: Mapping[str, Any],
     *,
@@ -433,24 +526,27 @@ async def audit_edge_candidate(
     sizing_mode = _resolve_sizing_mode(settings)
     outage_mult = _resolve_outage_fallback_multiplier(settings)
 
-    chart_b64: Optional[str] = None
-    manifest: dict[str, Any] = {}
-    if track == "track2_multimodal" and isinstance(bars_by_tf, Mapping) and bars_by_tf:
-        raw_cand_meta = candidate.get("meta")
-        cand_meta: Mapping[str, Any] = raw_cand_meta if isinstance(raw_cand_meta, Mapping) else {}
-        bo_time = candidate.get("breakout_bar_time") or cand_meta.get("breakout_bar_time")
-        chart_b64, manifest = render_multi_tf_chart_png(
-            sym,
-            bars_by_tf=bars_by_tf,
-            direction=str(candidate.get("direction") or ""),
-            entry_price=candidate.get("entry_price"),
-            stop_loss=candidate.get("stop_loss"),
-            take_profit=candidate.get("take_profit"),
-            blocking_sr_level=candidate.get("blocking_sr_level"),
+    chart_b64, manifest = _maybe_render_track2_chart(
+        track=track,
+        sym=sym,
+        strat=strat,
+        candidate=candidate,
+        bars_by_tf=bars_by_tf,
+        as_of=as_of,
+        telemetry=telemetry,
+    )
+
+    if strat == "equity_gap_fade_bear_short":
+        return await _enforce_e8_track1_fail_closed(
+            candidate=candidate,
+            settings=settings,
+            model_gateway=model_gateway,
+            macro_brief=macro_brief,
+            telemetry=telemetry,
+            sizing_mode=sizing_mode,
+            recent_symbol_news=recent_symbol_news,
+            manifest=manifest,
             as_of=as_of,
-            telemetry_summary=telemetry,
-            strategy_id=strat or None,
-            breakout_bar_time=bo_time,
         )
 
     if model_gateway is None:

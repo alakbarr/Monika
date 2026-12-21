@@ -85,20 +85,48 @@ def _get_usd_directional_delta(symbol: str, direction: str) -> int:
     return 0
 
 
+def _get_jpy_directional_delta(symbol: str, direction: str) -> int:
+    """Compute JPY directional exposure (+1 Long JPY, -1 Short JPY, 0 non-JPY)."""
+    sym = canonical_symbol(symbol)
+    dir_lower = (direction or "").lower()
+    if dir_lower not in ("buy", "sell"):
+        return 0
+    if sym.startswith("JPY"):
+        return 1 if dir_lower == "buy" else -1
+    if sym.endswith("JPY"):
+        return -1 if dir_lower == "buy" else 1
+    return 0
+
+
+def _resolve_currency_caps(
+    settings: dict[str, Any] | None,
+    max_usd_exposure: int | None,
+    max_jpy_exposure: int | None,
+) -> tuple[int, int | None]:
+    risk_cfg = (settings or {}).get("trading", {}).get("risk", {}) if isinstance(settings, dict) else {}
+    raw_usd = max_usd_exposure if max_usd_exposure is not None else risk_cfg.get("max_usd_exposure")
+    eff_usd = int(raw_usd) if raw_usd is not None else 3
+    raw_jpy = max_jpy_exposure if max_jpy_exposure is not None else risk_cfg.get("max_jpy_exposure")
+    eff_jpy = int(raw_jpy) if raw_jpy is not None else None
+    return eff_usd, eff_jpy
+
+
 def check_single_proposal_concentration(
     symbol: str,
     direction: str,
     open_positions: list[Any],
-    max_usd_exposure: int = 3,
+    max_usd_exposure: int | None = None,
     settings: dict[str, Any] | None = None,
     source_strategy_id: str | None = None,
     decision_source: str | None = None,
+    max_jpy_exposure: int | None = None,
 ) -> tuple[bool, str]:
-    """Enforce systemic net-USD and sector/group position limits for one candidate trade."""
+    """Enforce portfolio-wide net-USD/net-JPY caps and leg-scoped sector/group position limits."""
     dir_lower = (direction or "").lower()
     if dir_lower not in ("buy", "sell"):
         return True, "concentration_non_directional"
 
+    eff_max_usd, eff_max_jpy = _resolve_currency_caps(settings, max_usd_exposure, max_jpy_exposure)
     scoped_positions = scope_entries_to_engine_leg(
         open_positions,
         source_strategy_id=source_strategy_id,
@@ -107,27 +135,42 @@ def check_single_proposal_concentration(
     )
     eff_group_limits = resolve_group_position_limits(settings)
     net_usd_exposure = 0
-    group_counts: dict[str, int] = {k: 0 for k in eff_group_limits}
-    for pos in scoped_positions:
+    net_jpy_exposure = 0
+    for pos in open_positions:
         p_sym = str(getattr(pos, "symbol", None) or (pos.get("symbol") if isinstance(pos, dict) else "") or "").strip()
         if not p_sym:
             continue
         p_dir = str(
             getattr(pos, "direction", None) or (pos.get("direction") if isinstance(pos, dict) else "") or ""
         ).lower()
-        grp = get_asset_group(p_sym)
         net_usd_exposure += _get_usd_directional_delta(p_sym, p_dir)
+        net_jpy_exposure += _get_jpy_directional_delta(p_sym, p_dir)
+
+    group_counts: dict[str, int] = {k: 0 for k in eff_group_limits}
+    for pos in scoped_positions:
+        p_sym = str(getattr(pos, "symbol", None) or (pos.get("symbol") if isinstance(pos, dict) else "") or "").strip()
+        if not p_sym:
+            continue
+        grp = get_asset_group(p_sym)
         group_counts[grp] = group_counts.get(grp, 0) + 1
 
     grp = get_asset_group(symbol)
     usd_delta = _get_usd_directional_delta(symbol, dir_lower)
+    jpy_delta = _get_jpy_directional_delta(symbol, dir_lower)
     max_grp_limit = eff_group_limits.get(grp, 2)
 
-    if usd_delta != 0 and abs(net_usd_exposure + usd_delta) > max_usd_exposure:
+    if usd_delta != 0 and abs(net_usd_exposure + usd_delta) > eff_max_usd:
         bias_str = "Long-USD" if (net_usd_exposure + usd_delta) > 0 else "Short-USD"
         return (
             False,
-            f"Systemic concentration cap: aggregate net {bias_str} positions would exceed {max_usd_exposure}.",
+            f"Systemic concentration cap: aggregate net {bias_str} positions would exceed {eff_max_usd}.",
+        )
+
+    if jpy_delta != 0 and eff_max_jpy is not None and abs(net_jpy_exposure + jpy_delta) > eff_max_jpy:
+        bias_jpy = "Long-JPY" if (net_jpy_exposure + jpy_delta) > 0 else "Short-JPY"
+        return (
+            False,
+            f"Systemic concentration cap: aggregate net {bias_jpy} positions would exceed {eff_max_jpy}.",
         )
 
     if group_counts.get(grp, 0) + 1 > max_grp_limit:
@@ -173,10 +216,11 @@ async def filter_correlated_proposals(
     session: Any | None,
     actionable_trades: list,
     threshold: float = 0.65,
-    max_usd_exposure: int = 3,
+    max_usd_exposure: int | None = None,
     as_of: datetime | None = None,
     settings: dict[str, Any] | None = None,
     is_paper: bool | None = None,
+    max_jpy_exposure: int | None = None,
 ) -> tuple[list, list]:
     """
     Menyaring proposal trade yang berkorelasi tinggi atau menumpuk risiko sistemik USD agregat,
@@ -237,9 +281,10 @@ async def filter_correlated_proposals(
             in (c_leg, "default")
         ]
 
+        eff_max_usd, eff_max_jpy = _resolve_currency_caps(settings, max_usd_exposure, max_jpy_exposure)
         net_usd_exposure = 0
-        group_counts: dict[str, int] = {k: 0 for k in eff_group_limits}
-        for pos in scoped_open:
+        net_jpy_exposure = 0
+        for pos in open_positions:
             p_dir = str(
                 getattr(pos, "direction", None) or (pos.get("direction") if isinstance(pos, dict) else "") or ""
             ).lower()
@@ -247,22 +292,40 @@ async def filter_correlated_proposals(
             p_grp = get_asset_group(p_sym)
             if p_grp != "US_EQUITIES":
                 net_usd_exposure += _get_usd_directional_delta(p_sym, p_dir)
-            group_counts[p_grp] = group_counts.get(p_grp, 0) + 1
-        for ks, kr in scoped_kept:
+                net_jpy_exposure += _get_jpy_directional_delta(p_sym, p_dir)
+        for ks, kr in kept_trades:
             k_grp = get_asset_group(ks)
+            k_dir = str(kr.get("decision", "wait")).lower()
             if k_grp != "US_EQUITIES":
-                net_usd_exposure += _get_usd_directional_delta(ks, str(kr.get("decision", "wait")).lower())
+                net_usd_exposure += _get_usd_directional_delta(ks, k_dir)
+                net_jpy_exposure += _get_jpy_directional_delta(ks, k_dir)
+
+        group_counts: dict[str, int] = {k: 0 for k in eff_group_limits}
+        for pos in scoped_open:
+            p_sym = str(getattr(pos, "symbol", None) or (pos.get("symbol") if isinstance(pos, dict) else "") or "")
+            p_grp = get_asset_group(p_sym)
+            group_counts[p_grp] = group_counts.get(p_grp, 0) + 1
+        for ks, _kr in scoped_kept:
+            k_grp = get_asset_group(ks)
             group_counts[k_grp] = group_counts.get(k_grp, 0) + 1
 
         grp = get_asset_group(sym)
         # US Equities use dedicated cluster caps/slot-decay and do not count toward FX USD delta
         usd_delta = 0 if grp == "US_EQUITIES" else _get_usd_directional_delta(sym, direction)
+        jpy_delta = 0 if grp == "US_EQUITIES" else _get_jpy_directional_delta(sym, direction)
         max_grp_limit = eff_group_limits.get(grp, 2)
 
-        # 1. Systemic Net USD Concentration Check (including open positions)
-        if usd_delta != 0 and abs(net_usd_exposure + usd_delta) > max_usd_exposure:
+        # 1. Systemic Net USD/JPY Concentration Check (portfolio-wide across all open positions + kept batch)
+        if usd_delta != 0 and abs(net_usd_exposure + usd_delta) > eff_max_usd:
             bias_str = "Long-USD" if (net_usd_exposure + usd_delta) > 0 else "Short-USD"
-            reason = f"Systemic concentration cap: aggregate net {bias_str} positions would exceed {max_usd_exposure}."
+            reason = f"Systemic concentration cap: aggregate net {bias_str} positions would exceed {eff_max_usd}."
+            logger.info(f"Correlation Gate: Rejected {sym} {direction}. {reason}")
+            rejected_trades.append((sym, r, reason))
+            continue
+
+        if jpy_delta != 0 and eff_max_jpy is not None and abs(net_jpy_exposure + jpy_delta) > eff_max_jpy:
+            bias_jpy = "Long-JPY" if (net_jpy_exposure + jpy_delta) > 0 else "Short-JPY"
+            reason = f"Systemic concentration cap: aggregate net {bias_jpy} positions would exceed {eff_max_jpy}."
             logger.info(f"Correlation Gate: Rejected {sym} {direction}. {reason}")
             rejected_trades.append((sym, r, reason))
             continue

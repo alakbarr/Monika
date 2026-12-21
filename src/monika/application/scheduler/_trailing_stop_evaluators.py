@@ -9,6 +9,7 @@ import logging
 from typing import Any, Dict, Optional
 
 from monika.application.scheduler._trailing_stop_exit_helpers import (
+    eval_d1_atr_trail,
     eval_equity_intraday_eod,
     eval_equity_sma5_d1,
     eval_london_gold_intraday,
@@ -51,7 +52,7 @@ async def _resolve_price_and_atr(
 
     pref_atr_tfs = (
         ("D1", manager.check_timeframe, "H4", "H1", "M15")
-        if custom_mode in ("equity_sma5_d1", "equity_intraday_eod")
+        if custom_mode in ("equity_sma5_d1", "equity_intraday_eod", "d1_atr_trail")
         else ("H4", manager.check_timeframe, "D1", "H1", "M15")
         if custom_mode == "metals_h4_ema20_trail"
         else (manager.check_timeframe, "D1", "H4", "H1", "M15")
@@ -154,6 +155,7 @@ async def check_position(
     if custom_mode in (
         "equity_sma5_d1",
         "equity_intraday_eod",
+        "d1_atr_trail",
         "metals_h4_ema20_trail",
         _tsm.LONDON_GOLD_INTRADAY_MODE,
         *_tsm.R_TRAILING_MODES,
@@ -239,6 +241,10 @@ async def evaluate_custom_exit_mode(
         return await eval_equity_intraday_eod(manager, session, pos, override_cfg, current_price, now_utc)
     if mode == "equity_sma5_d1":
         return await eval_equity_sma5_d1(
+            manager, session, store, pos, sym_aliases, override_cfg, current_price, entry, current_sl, atr, now_utc
+        )
+    if mode == "d1_atr_trail":
+        return await eval_d1_atr_trail(
             manager, session, store, pos, sym_aliases, override_cfg, current_price, entry, current_sl, atr, now_utc
         )
     if mode in _tsm.R_TRAILING_MODES:

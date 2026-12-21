@@ -164,10 +164,13 @@ KNOWN_BUILTIN_STRATEGY_IDS: tuple[str, ...] = (
     "btcusd_dynamic_donchian",
     "connors_rsi2_equity",
     "crude_london_breakout",
+    "crypto_asymmetric_trend",
     "crypto_donchian_h4",
     "cta_d1_trend",
     "donchian_breakout",
+    "equity_gap_fade_bear_short",
     "equity_intraday_gap_fade",
+    "fx_yield_carry_jpy",
     "gap_fade",
     "gbpusd_trend_breakout",
     "index_ibs_pullback",
@@ -199,7 +202,10 @@ DETERMINISTIC_QUANT_PROFILE_STRATEGIES: frozenset[str] = frozenset(
         "cta_d1_trend",
         "london_gold_breakout",
         "crypto_donchian_h4",
+        "crypto_asymmetric_trend",
         "equity_intraday_gap_fade",
+        "equity_gap_fade_bear_short",
+        "fx_yield_carry_jpy",
     }
 )
 

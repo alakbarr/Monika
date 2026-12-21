@@ -213,6 +213,24 @@ def _load_equity_intraday_gap_fade() -> None:
     _ = _m
 
 
+def _load_equity_gap_fade_bear_short() -> None:
+    import monika.application.analysis.strategies.equity_gap_fade_bear_short as _m
+
+    _ = _m
+
+
+def _load_fx_yield_carry_jpy() -> None:
+    import monika.application.analysis.strategies.fx_yield_carry_jpy as _m
+
+    _ = _m
+
+
+def _load_crypto_asymmetric_trend() -> None:
+    import monika.application.analysis.strategies.crypto_asymmetric_trend as _m
+
+    _ = _m
+
+
 _BUILTIN_LOADERS: tuple[tuple[str, Callable[[], None]], ...] = (
     ("gap_fade", _load_gap_fade),
     ("tsm_momentum", _load_tsm_momentum),
@@ -244,7 +262,10 @@ _BUILTIN_LOADERS: tuple[tuple[str, Callable[[], None]], ...] = (
     ("cta_d1_trend", _load_cta_d1_trend),
     ("index_ibs_pullback", _load_index_ibs_pullback),
     ("crypto_donchian_h4", _load_crypto_donchian_h4),
+    ("crypto_asymmetric_trend", _load_crypto_asymmetric_trend),
     ("equity_intraday_gap_fade", _load_equity_intraday_gap_fade),
+    ("equity_gap_fade_bear_short", _load_equity_gap_fade_bear_short),
+    ("fx_yield_carry_jpy", _load_fx_yield_carry_jpy),
 )
 
 

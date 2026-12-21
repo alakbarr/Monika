@@ -71,13 +71,14 @@ def _apply_friday_cap(
     friday_cap_all_day: bool,
     friday_max_mult: Decimal,
     min_mult: Decimal,
+    exempt_friday_cap: bool = False,
 ) -> tuple[Decimal, bool]:
-    if not friday_cap_all_day or utc_now is None:
+    if exempt_friday_cap or not friday_cap_all_day or utc_now is None:
         return mult, False
     dt_utc = utc_now if utc_now.tzinfo is not None else utc_now.replace(tzinfo=timezone.utc)
     if dt_utc.weekday() >= 4:
         capped = min(mult, max(min_mult, friday_max_mult))
-        return capped, capped < mult or dt_utc.weekday() >= 4
+        return capped, capped < mult
     return mult, False
 
 
@@ -93,6 +94,7 @@ def evaluate_linear_cppi_multiplier(
     friday_max_multiplier: Any = Decimal("1.00"),
     stale_mtm_fallback_multiplier: Any = Decimal("0.50"),
     nav_units: Any = Decimal("1"),
+    exempt_friday_cap: bool = False,
 ) -> CppiDecision:
     """Evaluate exact linear Decimal CPPI multiplier with all-day Friday/weekend cap (fail-closed)."""
     with localcontext() as ctx:
@@ -122,6 +124,7 @@ def evaluate_linear_cppi_multiplier(
                     friday_cap_all_day=friday_cap_all_day,
                     friday_max_mult=Decimal("1.00"),
                     min_mult=Decimal("0.30"),
+                    exempt_friday_cap=exempt_friday_cap,
                 )
                 return CppiDecision(capped_fb, _ZERO, fri_flag, "invalid_config_fail_closed")
 
@@ -145,6 +148,7 @@ def evaluate_linear_cppi_multiplier(
                     friday_cap_all_day=friday_cap_all_day,
                     friday_max_mult=fri_m,
                     min_mult=min_m,
+                    exempt_friday_cap=exempt_friday_cap,
                 )
                 return CppiDecision(capped_fb, _ZERO, fri_flag, "invalid_equity_fail_closed")
 
@@ -161,6 +165,7 @@ def evaluate_linear_cppi_multiplier(
                 friday_cap_all_day=friday_cap_all_day,
                 friday_max_mult=fri_m,
                 min_mult=min_m,
+                exempt_friday_cap=exempt_friday_cap,
             )
             reason = "friday_all_day_cap" if fri_flag else ("cppi_boost" if final_mult > _ONE else "cppi_defensive")
             return CppiDecision(

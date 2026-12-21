@@ -29,10 +29,15 @@ US_INDEX_OVERLAP_SYMBOLS: frozenset[str] = frozenset({"US100", "USTEC", "US500",
 INDEX_IBS_STRATEGY_ID: str = "index_ibs_pullback"
 US_EQUITY_STRATEGY_ID: str = "connors_rsi2_equity"
 EQUITY_INTRADAY_STRATEGY_ID: str = "equity_intraday_gap_fade"
+EQUITY_BEAR_SHORT_STRATEGY_ID: str = "equity_gap_fade_bear_short"
 METALS_DONCHIAN_STRATEGY_ID: str = "metals_donchian_trend"
 LONDON_GOLD_STRATEGY_ID: str = "london_gold_breakout"
 CRYPTO_DONCHIAN_STRATEGY_ID: str = "crypto_donchian_h4"
-_ISOLATED_LEGS: frozenset[str] = frozenset({"ai_council", "index_ibs", "us_equity", "quant_metals"})
+CRYPTO_ASYMMETRIC_STRATEGY_ID: str = "crypto_asymmetric_trend"
+FX_CARRY_JPY_STRATEGY_ID: str = "fx_yield_carry_jpy"
+_ISOLATED_LEGS: frozenset[str] = frozenset(
+    {"ai_council", "index_ibs", "us_equity", "quant_metals", "trend_crypto", "fx_carry"}
+)
 
 
 def _extract_entry_fields(entry: Any, *, default_symbol: str = "") -> tuple[str, str | None, str | None]:
@@ -63,12 +68,14 @@ def classify_engine_leg(
     slot = resolve_effective_strategy_slot(source_strategy_id, decision_source)
     if slot == INDEX_IBS_STRATEGY_ID:
         return "index_ibs"
-    if slot in (US_EQUITY_STRATEGY_ID, EQUITY_INTRADAY_STRATEGY_ID):
+    if slot in (US_EQUITY_STRATEGY_ID, EQUITY_INTRADAY_STRATEGY_ID, EQUITY_BEAR_SHORT_STRATEGY_ID):
         return "us_equity"
     if slot in (METALS_DONCHIAN_STRATEGY_ID, LONDON_GOLD_STRATEGY_ID):
         return "quant_metals"
-    if slot == CRYPTO_DONCHIAN_STRATEGY_ID:
+    if slot in (CRYPTO_DONCHIAN_STRATEGY_ID, CRYPTO_ASYMMETRIC_STRATEGY_ID):
         return "trend_crypto"
+    if slot == FX_CARRY_JPY_STRATEGY_ID:
+        return "fx_carry"
     if slot is None and symbol and is_equity_cfd_symbol(symbol):
         return "us_equity"
     return "default"
@@ -137,6 +144,13 @@ def check_per_leg_position_cap(
             return True, "per_leg_cap_not_configured"
         cap = int(raw_cap)
         leg_label = "trend_crypto"
+    elif req_leg == "fx_carry":
+        raw_grp = cfg.get("group_position_limits")
+        raw_cap = raw_grp.get("FX_CROSSES") if isinstance(raw_grp, dict) else None
+        if raw_cap is None:
+            return True, "per_leg_cap_not_configured"
+        cap = int(raw_cap)
+        leg_label = "fx_carry"
     else:
         return True, "per_leg_cap_na"
 
@@ -149,6 +163,18 @@ def check_per_leg_position_cap(
     if leg_count >= cap:
         return False, f"Per-leg max concurrent reached for {leg_label}: {leg_count}/{cap}"
     return True, f"per_leg_ok({leg_label}={leg_count}/{cap})"
+
+
+def resolve_currency_concentration_limits(
+    risk_cfg: dict[str, Any] | None, corr_limit_val: float
+) -> tuple[int, int | None]:
+    """Resolve systemic net-USD and optional net-JPY directional concentration limits from risk config."""
+    cfg = risk_cfg if isinstance(risk_cfg, dict) else {}
+    raw_usd = cfg.get("max_usd_exposure")
+    eff_max_usd = int(raw_usd) if raw_usd is not None else int(corr_limit_val)
+    raw_jpy = cfg.get("max_jpy_exposure")
+    eff_max_jpy = int(raw_jpy) if raw_jpy is not None else None
+    return eff_max_usd, eff_max_jpy
 
 
 def check_index_overlap_policy(

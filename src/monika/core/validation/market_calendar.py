@@ -142,5 +142,6 @@ __all__ = [
     "is_equity_market_closed",
     "is_forex_market_closed",
     "is_market_reopen_window",
+    "is_nyse_holiday",
     "is_regional_index_market_closed",
 ]

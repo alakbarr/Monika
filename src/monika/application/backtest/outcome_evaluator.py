@@ -10,8 +10,10 @@ from types import SimpleNamespace
 from typing import Any, Dict, Optional
 
 from monika.application.backtest._london_gold_outcome import (
+    evaluate_d1_atr_trail_bars,
     evaluate_london_gold_bars,
     resolve_backtest_exit_config,
+    step_equity_sma5_d1_bar,
 )
 from monika.core.risk.ev_rr_policy import resolve_effective_min_rr_float
 from monika.core.risk.quant_scorecard import (
@@ -21,7 +23,6 @@ from monika.core.risk.quant_scorecard import (
 from monika.core.risk.trailing_math import (
     LONDON_GOLD_INTRADAY_MODE,
     R_TRAILING_MODES,
-    compute_equity_profit_lock_sl,
     compute_r_ratchet_stop,
     is_equity_intraday_eod_due,
 )
@@ -304,7 +305,7 @@ class OutcomeEvaluator:
                     if port is not None
                     else []
                 )
-            elif not raw_bars and is_equity_cfd_symbol(trade.symbol) and req_tf == "H1":
+            if not raw_bars and is_equity_cfd_symbol(trade.symbol) and req_tf == "H1":
                 req_tf = "D1"
                 raw_bars = (
                     await port.get_ohlcv_bars(
@@ -316,7 +317,7 @@ class OutcomeEvaluator:
             bars = [SimpleNamespace(**b) for b in raw_bars]
 
             prior_bars: list[Any] = []
-            if bars and eff_exit_mode in ("equity_sma5_d1", "metals_h4_ema20_trail"):
+            if bars and eff_exit_mode in ("equity_sma5_d1", "d1_atr_trail", "metals_h4_ema20_trail"):
                 raw_prior_dicts = (
                     await port.get_ohlcv_bars(
                         sym_aliases,
@@ -398,9 +399,12 @@ class OutcomeEvaluator:
             "cta_d1_trend",
             "metals_donchian_trend",
             "crypto_donchian_h4",
+            "crypto_asymmetric_trend",
+            "fx_yield_carry_jpy",
             "index_ibs_pullback",
             "connors_rsi2_equity",
             "equity_intraday_gap_fade",
+            "equity_gap_fade_bear_short",
         )
 
         if eff_exit_mode == LONDON_GOLD_INTRADAY_MODE:
@@ -417,6 +421,20 @@ class OutcomeEvaluator:
                 friday_close_utc=str(lg_cfg.get("friday_close_utc", "20:30")),
             )
             bars_iter: list[Any] = []
+        elif eff_exit_mode == "d1_atr_trail":
+            outcome = evaluate_d1_atr_trail_bars(
+                self,
+                trade=trade,
+                bars=bars,
+                prior_bars=prior_bars,
+                trade_entry_time=trade_entry_time,
+                spread_pip=spread_pip,
+                apply_costs=bool(apply_costs),
+                atr_pips=atr_pips,
+                strats_cfg=strats_cfg,
+                strat_id=strat_id,
+            )
+            bars_iter = []
         else:
             bars_iter = bars
         for bar in bars_iter:
@@ -531,34 +549,26 @@ class OutcomeEvaluator:
                     )
                     break
             elif eff_exit_mode == "equity_sma5_d1":
-                b_close = float(bar.close)
-                eq_closes.append(b_close)
-                if bar_dt.astimezone(ny_tz).date() > open_ny_date or bar_dt > trade_entry_time:
-                    eq_days_held += 1
-                if profit_lock_atr_mult > 0.0 and entry_atr_s1 > 0.0:
-                    fav_px = float(bar.high) if is_buy else float(bar.low)
-                    lock_sl = compute_equity_profit_lock_sl(
-                        direction="buy" if is_buy else "sell",
-                        entry_price=float(trade.entry_price),
-                        current_sl=cur_sl,
-                        favorable_price=fav_px,
-                        atr_value=entry_atr_s1,
-                        trigger_atr_mult=profit_lock_atr_mult,
-                        lock_atr_mult=1.0,
-                    )
-                    if lock_sl is not None:
-                        cur_sl = lock_sl
-                sma5 = (sum(eq_closes[-5:]) / 5.0) if len(eq_closes) >= 5 else None
-                eq_reason: Optional[str] = None
-                if sma5 is not None and ((is_buy and b_close > sma5) or (not is_buy and b_close < sma5)):
-                    eq_reason = "equity_sma5_d1"
-                elif eq_days_held >= max_hold_days:
-                    eq_reason = "max_hold_d1"
+                cur_sl, eq_days_held, eq_reason = step_equity_sma5_d1_bar(
+                    bar=bar,
+                    bar_dt=bar_dt,
+                    trade=trade,
+                    trade_entry_time=trade_entry_time,
+                    is_buy=is_buy,
+                    cur_sl=cur_sl,
+                    eq_closes=eq_closes,
+                    eq_days_held=eq_days_held,
+                    open_ny_date=open_ny_date,
+                    ny_tz=ny_tz,
+                    profit_lock_atr_mult=profit_lock_atr_mult,
+                    entry_atr_s1=entry_atr_s1,
+                    max_hold_days=max_hold_days,
+                )
                 if eq_reason:
                     outcome = self._calculate_outcome(
                         trade,
                         bar.timestamp,
-                        b_close,
+                        float(bar.close),
                         eq_reason,
                         bar=bar,
                         apply_costs=apply_costs,
