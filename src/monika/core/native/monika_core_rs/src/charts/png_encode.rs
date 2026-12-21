@@ -232,3 +232,26 @@ pub fn encode_png(canvas: &RgbCanvas) -> Vec<u8> {
     push_chunk(&mut png, b"IEND", &[]);
     png
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_zlib_far_match_exceeds_max_dist() {
+        let mut raw = vec![b'x'; 4200];
+        for (i, b) in raw.iter_mut().enumerate() {
+            *b = ((i * 31 + 17) % 251) as u8;
+        }
+        raw[0] = b'A';
+        raw[1] = b'B';
+        raw[2] = b'C';
+        raw[4105] = b'A';
+        raw[4106] = b'B';
+        raw[4107] = b'C';
+        let z = zlib_compress_fixed_lz77(&raw);
+        assert!(z.len() > 8);
+        assert!(zlib_compress_fixed_lz77(b"ab").len() >= 4);
+        assert!(zlib_compress_fixed_lz77(b"abcXabc").len() >= 4);
+    }
+}

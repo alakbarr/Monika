@@ -13,6 +13,24 @@ use crate::error::MonikaError;
 ///
 /// Returns a `Vec<i64>` where `out[i]` is the index in `secondary_times`,
 /// or `-1` if no secondary timestamp is `<= primary_times[i]`.
+fn align_monotonic_unchecked(primary_times: &[i64], secondary_times: &[i64]) -> Vec<i64> {
+    let mut out = Vec::with_capacity(primary_times.len());
+    let mut sec_idx = 0usize;
+    let sec_len = secondary_times.len();
+
+    for &p_time in primary_times {
+        while sec_idx < sec_len && secondary_times[sec_idx] <= p_time {
+            sec_idx += 1;
+        }
+        if sec_idx == 0 {
+            out.push(-1);
+        } else {
+            out.push((sec_idx - 1) as i64);
+        }
+    }
+    out
+}
+
 pub fn align_monotonic_timestamps(
     primary_times: &[i64],
     secondary_times: &[i64],
@@ -22,28 +40,7 @@ pub fn align_monotonic_timestamps(
             "Timestamp series must not be empty".to_string(),
         ));
     }
-
-    let mut out = Vec::with_capacity(primary_times.len());
-    let mut sec_idx = 0usize;
-    let sec_len = secondary_times.len();
-
-    for &p_time in primary_times {
-        // Advance secondary pointer while secondary_times[sec_idx] <= p_time
-        while sec_idx < sec_len && secondary_times[sec_idx] <= p_time {
-            sec_idx += 1;
-        }
-
-        if sec_idx == 0 {
-            // First secondary timestamp is already greater than primary timestamp
-            out.push(-1);
-        } else {
-            // sec_idx - 1 is the latest secondary bar closed on or before p_time
-            let idx_i64 = i64::try_from(sec_idx - 1).map_err(|_| MonikaError::InvalidLength)?;
-            out.push(idx_i64);
-        }
-    }
-
-    Ok(out)
+    Ok(align_monotonic_unchecked(primary_times, secondary_times))
 }
 
 // -----------------------------------------------------------------------------
@@ -70,16 +67,11 @@ pub extern "C" fn monika_sim_align_timeframes_i64(
 
         let p_slice = unsafe { std::slice::from_raw_parts(primary_times, primary_len) };
         let s_slice = unsafe { std::slice::from_raw_parts(secondary_times, secondary_len) };
-
-        match align_monotonic_timestamps(p_slice, s_slice) {
-            Ok(aligned) => {
-                unsafe {
-                    std::ptr::copy_nonoverlapping(aligned.as_ptr(), out_indices, primary_len);
-                }
-                0
-            }
-            Err(_) => -1,
+        let aligned = align_monotonic_unchecked(p_slice, s_slice);
+        unsafe {
+            std::ptr::copy_nonoverlapping(aligned.as_ptr(), out_indices, primary_len);
         }
+        0
     })
 }
 
@@ -155,9 +147,7 @@ pub extern "C" fn monika_align_multi_asset_i64(
         }
 
         let g_len = grid.len();
-        let Some(needed_map) = g_len.checked_mul(n_syms) else {
-            return -1;
-        };
+        let needed_map = g_len * n_syms;
         unsafe { *out_grid_len_ptr = g_len };
         if g_len > out_grid_cap || needed_map > out_idx_map_cap {
             return -2;
@@ -221,5 +211,58 @@ mod tests {
 
         assert!(align_monotonic_timestamps(&[], &s).is_err());
         assert!(align_monotonic_timestamps(&p, &[]).is_err());
+    }
+
+    #[test]
+    fn test_align_multi_asset_i64_all_branches() {
+        let ts = [100i64, 200, 300, 150, 200, 400];
+        let offsets = [0usize, 3, 6];
+        let mut grid = [0i64; 8];
+        let mut g_len = 0usize;
+        let mut imap = [0i64; 16];
+
+        assert_eq!(
+            monika_align_multi_asset_i64(ts.as_ptr(), offsets.as_ptr(), 2, grid.as_mut_ptr(), 8, &mut g_len, imap.as_mut_ptr(), 16),
+            0
+        );
+        assert_eq!(g_len, 5);
+        assert_eq!(&grid[..5], &[100, 150, 200, 300, 400]);
+        assert_eq!(&imap[..5], &[0, -1, 1, 2, -1]);
+        assert_eq!(&imap[5..10], &[-1, 0, 1, -1, 2]);
+
+        // Capacity too small -> -2
+        assert_eq!(
+            monika_align_multi_asset_i64(ts.as_ptr(), offsets.as_ptr(), 2, grid.as_mut_ptr(), 2, &mut g_len, imap.as_mut_ptr(), 16),
+            -2
+        );
+        assert_eq!(g_len, 5);
+
+        // Empty total timestamps -> 0 with g_len = 0
+        let empty_offsets = [0usize, 0, 0];
+        assert_eq!(
+            monika_align_multi_asset_i64(std::ptr::null(), empty_offsets.as_ptr(), 2, std::ptr::null_mut(), 0, &mut g_len, std::ptr::null_mut(), 0),
+            0
+        );
+        assert_eq!(g_len, 0);
+
+        // Fail-closed validation branches
+        assert_eq!(
+            monika_align_multi_asset_i64(ts.as_ptr(), offsets.as_ptr(), 0, grid.as_mut_ptr(), 8, &mut g_len, imap.as_mut_ptr(), 16),
+            -1
+        );
+        let bad_start = [1usize, 3, 6];
+        assert_eq!(
+            monika_align_multi_asset_i64(ts.as_ptr(), bad_start.as_ptr(), 2, grid.as_mut_ptr(), 8, &mut g_len, imap.as_mut_ptr(), 16),
+            -1
+        );
+        let bad_order = [0usize, 4, 2];
+        assert_eq!(
+            monika_align_multi_asset_i64(ts.as_ptr(), bad_order.as_ptr(), 2, grid.as_mut_ptr(), 8, &mut g_len, imap.as_mut_ptr(), 16),
+            -1
+        );
+        assert_eq!(
+            monika_align_multi_asset_i64(std::ptr::null(), offsets.as_ptr(), 2, grid.as_mut_ptr(), 8, &mut g_len, imap.as_mut_ptr(), 16),
+            -1
+        );
     }
 }

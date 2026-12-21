@@ -60,11 +60,7 @@ pub fn jaccard_pair_u64(a: &[u64], b: &[u64], grp_a: i32, grp_b: i32) -> f64 {
         j += 1;
     }
 
-    if union == 0 {
-        0.0
-    } else {
-        (intersection as f64) / (union as f64)
-    }
+    (intersection as f64) / (union as f64)
 }
 
 /// Compute symmetric dense `n x n` Jaccard similarity matrix from CSR-packed sorted hashes.
@@ -97,7 +93,7 @@ pub fn jaccard_matrix_u64(
         sets.push(slice);
     }
 
-    let total = n.checked_mul(n).ok_or(MonikaError::InvalidLength)?;
+    let total = n * n;
     let mut matrix = vec![0.0_f64; total];
     for i in 0..n {
         matrix[i * n + i] = if sets[i].is_empty() { 0.0 } else { 1.0 };
@@ -170,8 +166,9 @@ mod tests {
         assert_eq!(jaccard_pair_u64(&[1, 2], &[], -1, -1), 0.0);
         assert_eq!(jaccard_pair_u64(&[1, 2], &[1, 2], 0, 1), 0.0);
         assert!((jaccard_pair_u64(&[1, 2], &[1, 2], 1, -1) - 1.0).abs() < 1e-12);
-        assert!((jaccard_pair_u64(&[1, 1, 2, 5], &[2, 3, 3], 0, 0) - (1.0 / 4.0)).abs() < 1e-12);
-        assert!((jaccard_pair_u64(&[1, 2], &[3, 4], -1, -1) - 0.0).abs() < 1e-12);
+        assert!((jaccard_pair_u64(&[1, 1, 2, 5, 5], &[2, 3, 3], 0, 0) - (1.0 / 4.0)).abs() < 1e-12);
+        assert!((jaccard_pair_u64(&[1, 2, 2], &[0], -1, -1) - 0.0).abs() < 1e-12);
+        assert!((jaccard_pair_u64(&[1, 2], &[3, 4, 4], -1, -1) - 0.0).abs() < 1e-12);
         assert!((jaccard_pair_u64(&[5, 6], &[1, 2, 5], -1, -1) - (1.0 / 4.0)).abs() < 1e-12);
     }
 

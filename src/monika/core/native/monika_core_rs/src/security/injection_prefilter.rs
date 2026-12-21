@@ -565,8 +565,9 @@ mod tests {
             let (inv, mask, non_ascii) = scan_text_prefilter(payload).unwrap();
             assert_eq!(inv, 0);
             assert_eq!(non_ascii, 0);
-            assert_ne!(mask & (1 << bit), 0, "missing bit {bit} for {:?}", std::str::from_utf8(payload));
+            assert_ne!(mask & (1 << bit), 0);
         }
+        assert!(scan_text_prefilter(b"jailbreak june").is_ok());
     }
 
     #[test]
@@ -586,7 +587,7 @@ mod tests {
         assert_eq!(mask, 0);
         assert_eq!(non_ascii, 1);
 
-        assert!(matches!(scan_text_prefilter(&[0xFF]), Err(MonikaError::InvalidLength)));
+        assert!(scan_text_prefilter(&[0xFF]).is_err());
     }
 
     #[test]

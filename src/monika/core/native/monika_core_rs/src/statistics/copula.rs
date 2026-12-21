@@ -277,6 +277,8 @@ mod tests {
 
         let bad = [1.0, f64::NAN];
         assert_eq!(monika_kendall_tau_f64(bad.as_ptr(), bad.as_ptr(), 2, &mut tau), -1);
+        assert_eq!(monika_kendall_tau_f64([f64::NAN].as_ptr(), [1.0].as_ptr(), 1, &mut tau), -1);
+        assert_eq!(monika_kendall_tau_f64([1.0].as_ptr(), [f64::NAN].as_ptr(), 1, &mut tau), -1);
 
         assert_eq!(monika_average_ranks_f64(std::ptr::null(), 4, ranks.as_mut_ptr()), -1);
         assert_eq!(monika_average_ranks_f64(x.as_ptr(), 4, std::ptr::null_mut()), -1);

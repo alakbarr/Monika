@@ -136,10 +136,7 @@ pub extern "C" fn monika_cs_zscore_2d_f64(
                         for c in 0..n_cols {
                             let v = row[c];
                             if !v.is_nan() {
-                                let z = (v - mean) * inv_std;
-                                if z.is_finite() {
-                                    out_row[c] = z;
-                                }
+                                out_row[c] = (v - mean) * inv_std;
                             }
                         }
                     }
@@ -398,5 +395,41 @@ mod tests {
         assert!(sk[5] > 0.0);
         assert_eq!(monika_ts_skew_2d_f64(core::ptr::null(), 0, 0, 4, core::ptr::null_mut(), 0), 0);
         assert_eq!(monika_ts_skew_2d_f64(col.as_ptr(), 6, 1, 2, sk.as_mut_ptr(), 6), -1);
+
+        // Cover overflow, null, total=0, dynamic sector codes, zero/NaN scale, NaN/Inf skew
+        assert_eq!(monika_cs_rank_2d_f64(mat.as_ptr(), usize::MAX, 2, out.as_mut_ptr(), 12), -1);
+        assert_eq!(monika_cs_rank_2d_f64(core::ptr::null(), 2, 2, out.as_mut_ptr(), 4), -1);
+        assert_eq!(monika_cs_rank_2d_f64(core::ptr::null(), 0, 0, core::ptr::null_mut(), 0), 0);
+        let all_nan_row = [f64::NAN, f64::NAN];
+        let mut o2 = [0.0; 2];
+        assert_eq!(monika_cs_rank_2d_f64(all_nan_row.as_ptr(), 1, 2, o2.as_mut_ptr(), 2), 0);
+
+        assert_eq!(monika_cs_zscore_2d_f64(mat.as_ptr(), usize::MAX, 2, out.as_mut_ptr(), 12), -1);
+        assert_eq!(monika_cs_zscore_2d_f64(core::ptr::null(), 2, 2, out.as_mut_ptr(), 4), -1);
+        assert_eq!(monika_cs_zscore_2d_f64(core::ptr::null(), 0, 0, core::ptr::null_mut(), 0), 0);
+
+        assert_eq!(monika_cs_scale_2d_f64(mat.as_ptr(), usize::MAX, 2, 1.0, out.as_mut_ptr(), 12), -1);
+        assert_eq!(monika_cs_scale_2d_f64(core::ptr::null(), 2, 2, 1.0, out.as_mut_ptr(), 4), -1);
+        assert_eq!(monika_cs_scale_2d_f64(core::ptr::null(), 0, 0, 1.0, core::ptr::null_mut(), 0), 0);
+        let zeros = [0.0, 0.0];
+        assert_eq!(monika_cs_scale_2d_f64(zeros.as_ptr(), 1, 2, 1.0, o2.as_mut_ptr(), 2), 0);
+
+        let dyn_codes = [0i32, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 1];
+        assert_eq!(monika_cs_indneutralize_2d_f64(mat.as_ptr(), dyn_codes.as_ptr(), 3, 4, 2, 0, out.as_mut_ptr(), 12), 0);
+        assert_eq!(monika_cs_indneutralize_2d_f64(mat.as_ptr(), codes.as_ptr(), usize::MAX, 2, 2, 1, out.as_mut_ptr(), 12), -1);
+        assert_eq!(monika_cs_indneutralize_2d_f64(core::ptr::null(), codes.as_ptr(), 2, 2, 2, 1, out.as_mut_ptr(), 4), -1);
+        assert_eq!(monika_cs_indneutralize_2d_f64(core::ptr::null(), core::ptr::null(), 0, 0, 2, 1, core::ptr::null_mut(), 0), 0);
+        assert_eq!(monika_cs_indneutralize_2d_f64(mat.as_ptr(), codes.as_ptr(), 3, 4, 0, 1, out.as_mut_ptr(), 12), 0);
+
+        assert_eq!(monika_ts_skew_2d_f64(col.as_ptr(), usize::MAX, 2, 4, sk.as_mut_ptr(), 6), -1);
+        assert_eq!(monika_ts_skew_2d_f64(col.as_ptr(), 2, 1, 4, sk.as_mut_ptr(), 2), 0);
+        let bad_col = [1.0, f64::NAN, 3.0, 4.0, 1e308, -1e308, 1e308, -1e308];
+        let mut sk8 = [0.0; 8];
+        assert_eq!(monika_ts_skew_2d_f64(bad_col.as_ptr(), 8, 1, 4, sk8.as_mut_ptr(), 8), 0);
+        // Group with all-NaN members (cnts==0) and NaN member inside valid group
+        let nan_grp = [f64::NAN, 1.0, f64::NAN, f64::NAN];
+        let mut og4 = [0.0; 4];
+        assert_eq!(monika_cs_indneutralize_2d_f64(nan_grp.as_ptr(), [-1i32, 0, 1, 1].as_ptr(), 1, 4, 2, 1, og4.as_mut_ptr(), 4), 0);
+        assert!(og4[0].is_nan() && og4[2].is_nan());
     }
 }

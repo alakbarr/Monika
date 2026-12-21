@@ -35,10 +35,8 @@ fn project_bounded_simplex(v: &[f64], upper: f64, out: &mut [f64]) {
         out[i] = (v[i] - tau).clamp(0.0, u);
         s += out[i];
     }
-    if s > 0.0 {
-        for x in out.iter_mut() {
-            *x /= s;
-        }
+    for x in out.iter_mut() {
+        *x /= s;
     }
 }
 
@@ -264,6 +262,59 @@ mod tests {
         assert_eq!(
             monika_solve_max_sharpe_f64(cov.as_ptr(), mu.as_ptr(), 2, 0.0, 0.8, 10, w.as_mut_ptr(), 1, &mut conv),
             -1
+        );
+
+        // Overflow, NaN inputs, zero-variance cov, tiny cap, and low max_iter
+        assert_eq!(
+            monika_solve_max_sharpe_f64(cov.as_ptr(), mu.as_ptr(), usize::MAX, 0.0, 0.8, 10, w.as_mut_ptr(), 2, &mut conv),
+            -1
+        );
+        let nan_cov = [f64::NAN, 0.0, 0.0, 0.04];
+        assert_eq!(
+            monika_solve_max_sharpe_f64(nan_cov.as_ptr(), mu.as_ptr(), 2, 0.0, 0.8, 10, w.as_mut_ptr(), 2, &mut conv),
+            -1
+        );
+        let zero_cov = [0.0; 4];
+        assert_eq!(
+            monika_solve_max_sharpe_f64(zero_cov.as_ptr(), mu.as_ptr(), 2, 0.0, 0.8, 10, w.as_mut_ptr(), 2, &mut conv),
+            0
+        );
+        let cov3 = [0.04, 0.01, 0.0, 0.01, 0.09, 0.02, 0.0, 0.02, 0.16];
+        let mu3 = [0.15, 0.08, 0.03];
+        let mut w3 = [0.0; 3];
+        assert_eq!(
+            monika_solve_max_sharpe_f64(cov3.as_ptr(), mu3.as_ptr(), 3, 0.0, 0.5, 50, w3.as_mut_ptr(), 3, &mut conv),
+            0
+        );
+        assert_eq!(
+            monika_solve_max_sharpe_f64(cov3.as_ptr(), mu3.as_ptr(), 3, 0.0, 0.34, 1, w3.as_mut_ptr(), 3, &mut conv),
+            0
+        );
+        // Ill-conditioned covariance exercises backtracking step halving and small-step convergence
+        let ill_cov = [1e-6, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1e6];
+        let ill_mu = [1.0, 0.01, -1.0];
+        assert_eq!(
+            monika_solve_max_sharpe_f64(ill_cov.as_ptr(), ill_mu.as_ptr(), 3, 0.0, 0.8, 200, w3.as_mut_ptr(), 3, &mut conv),
+            0
+        );
+        // Ultra-low-variance boundary exercises line-search step halving and !accepted break
+        let tiny_cov = [1e-18, 0.0, 0.0, 1e-18];
+        let tiny_mu = [1.0, 0.0];
+        assert_eq!(
+            monika_solve_max_sharpe_f64(tiny_cov.as_ptr(), tiny_mu.as_ptr(), 2, 0.0, 1.0, 50, w.as_mut_ptr(), 2, &mut conv),
+            0
+        );
+        let tiny_cov2 = [1e-18, 0.0, 0.0, 1.0];
+        assert_eq!(
+            monika_solve_max_sharpe_f64(tiny_cov2.as_ptr(), tiny_mu.as_ptr(), 2, 0.0, 0.6, 50, w.as_mut_ptr(), 2, &mut conv),
+            0
+        );
+        // Near-singular negatively correlated pair triggers full 40-step backtracking reject
+        let rej_cov = [1.0, -0.99999999, -0.99999999, 1.0];
+        let rej_mu = [100.0, -1.0];
+        assert_eq!(
+            monika_solve_max_sharpe_f64(rej_cov.as_ptr(), rej_mu.as_ptr(), 2, 0.0, 0.9, 200, w.as_mut_ptr(), 2, &mut conv),
+            0
         );
     }
 }

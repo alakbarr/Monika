@@ -326,5 +326,19 @@ mod tests {
         }
         assert!(find_swing_pivots(&[], &[], 1).is_err());
         assert!(find_swing_pivots(&h, &l[..2], 1).is_err());
+
+        // Cover consecutive same-side pivot replacement (higher high & lower low) and inside-bar skip
+        let h2 = [1.0, 5.0, 4.0, 4.5, 4.2, 7.0, 2.0, 3.0, 1.0, 2.5, 2.0, 1.5];
+        let l2 = [0.5, 2.0, 2.5, 2.2, 2.3, 3.0, 0.8, 1.0, 0.2, 1.0, 0.9, 0.7];
+        let pivots = find_swing_pivots(&h2, &l2, 1).unwrap();
+        assert!(!pivots.is_empty());
+        // Explicit swing low + inside bar + right-side lower-low break + consecutive lower-low pivot replacement
+        let sw_h = [10.0, 10.0, 9.0, 11.0, 10.0, 9.0, 10.0];
+        let sw_l = [5.0, 2.0, 4.0, 3.0, 3.5, 1.0, 4.0];
+        let sw = find_swings(&sw_h, &sw_l, 1).unwrap();
+        assert_eq!(sw.low_mask[1], 1);
+        assert_eq!(sw.low_mask[5], 1);
+        let ll_piv = find_swing_pivots(&[10.0, 9.0, 8.0, 7.0, 6.0, 7.0], &[5.0, 2.0, 4.0, 3.0, 1.0, 4.0], 1).unwrap();
+        assert!(ll_piv.iter().any(|p| p.pivot_type == 2 && p.price == 1.0));
     }
 }

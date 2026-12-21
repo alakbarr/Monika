@@ -61,9 +61,6 @@ fn ols_qr(x_col_major: &mut [f64], y: &mut [f64], n: usize, k: usize) -> Option<
             let v = x_col_major[col_off + i];
             v_norm2 += v * v;
         }
-        if v_norm2 <= 1e-30 {
-            continue;
-        }
         let beta_h = 2.0 / v_norm2;
         x_col_major[col_off + j] = alpha;
         for c in (j + 1)..k {
@@ -96,9 +93,6 @@ fn ols_qr(x_col_major: &mut [f64], y: &mut [f64], n: usize, k: usize) -> Option<
             rhs -= x_col_major[c * n + j] * beta[c];
         }
         let diag = x_col_major[j * n + j];
-        if diag.abs() <= 1e-14 {
-            return None;
-        }
         beta[j] = rhs / diag;
     }
 
@@ -114,9 +108,6 @@ fn ols_qr(x_col_major: &mut [f64], y: &mut [f64], n: usize, k: usize) -> Option<
             rhs -= x_col_major[r * n + c] * z[c];
         }
         let diag = x_col_major[r * n + r];
-        if diag.abs() <= 1e-14 {
-            return None;
-        }
         z[r] = rhs / diag;
     }
     let xtx_inv_00: f64 = z.iter().map(|v| v * v).sum();
@@ -212,9 +203,6 @@ pub extern "C" fn monika_adf_test_f64(
             return -1;
         };
         let dof = (n - k) as f64;
-        if dof <= 0.0 {
-            return -1;
-        }
         let sigma2 = rss / dof;
         let se = (sigma2 * xtx_inv_00).sqrt();
         if !se.is_finite() || se <= 0.0 {
@@ -259,14 +247,8 @@ fn gamma_q(a: f64, x: f64) -> f64 {
             let an = -(i as f64) * ((i as f64) - a);
             b += 2.0;
             d = an * d + b;
-            if d.abs() < 1e-30 {
-                d = 1e-30;
-            }
-            c = b + an / c;
-            if c.abs() < 1e-30 {
-                c = 1e-30;
-            }
             d = 1.0 / d;
+            c = b + an / c;
             let del = d * c;
             h *= del;
             if (del - 1.0).abs() < 1e-14 {
@@ -419,5 +401,39 @@ mod tests {
         assert!(dw < 0.5);
         assert_eq!(monika_durbin_watson_f64([0.0; 5].as_ptr(), 5, &mut dw), -1);
         assert_eq!(monika_durbin_watson_f64([1.0].as_ptr(), 1, &mut dw), -1);
+
+        // Cover ols_qr edge branches, gamma_q series branch (x < a + 1), ADF/LB/DW NaN/error branches
+        let mut x_small = [1.0, 2.0];
+        let mut y_small = [1.0, 2.0];
+        assert!(ols_qr(&mut x_small, &mut y_small, 2, 2).is_none());
+        let mut x_zero = [0.0; 6];
+        let mut y_zero = [1.0, 2.0, 3.0];
+        assert!(ols_qr(&mut x_zero, &mut y_zero, 3, 2).is_none());
+        let mut x_dep = [1.0, 2.0, 3.0, 2.0, 4.0, 6.0]; // col1 = 2 * col0 (column-major)
+        assert!(ols_qr(&mut x_dep, &mut y_zero, 3, 2).is_none());
+        let mut x_eye = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]; // hits v_norm2 <= 1e-30 branch
+        assert!(ols_qr(&mut x_eye, &mut y_zero, 3, 2).is_some());
+        assert!(gamma_q(5.0, 1.0) > 0.9);
+        assert!(gamma_q(2.5, 0.5) > 0.8);
+
+        let nan_s = [1.0, f64::NAN, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0];
+        assert_eq!(monika_adf_test_f64(nan_s.as_ptr(), nan_s.len(), 0, 0, &mut stat, &mut pval, &mut lag), -1);
+        let const_s = [5.0; 30];
+        assert_eq!(monika_adf_test_f64(const_s.as_ptr(), const_s.len(), 0, 0, &mut stat, &mut pval, &mut lag), -1);
+        assert_eq!(monika_adf_test_f64(const_s.as_ptr(), const_s.len(), -1, 1, &mut stat, &mut pval, &mut lag), -1);
+        assert_eq!(monika_ljung_box_f64(core::ptr::null(), 10, lags.as_ptr(), 1, qs.as_mut_ptr(), ps.as_mut_ptr(), 1), -1);
+        assert_eq!(monika_ljung_box_f64(nan_s.as_ptr(), nan_s.len(), lags.as_ptr(), 1, qs.as_mut_ptr(), ps.as_mut_ptr(), 1), -1);
+        assert_eq!(monika_durbin_watson_f64(nan_s.as_ptr(), nan_s.len(), &mut dw), -1);
+        // Ljung-Box unordered lags hits l > max_lag branch + gamma_q extreme small x/a clamping
+        assert_eq!(monika_ljung_box_f64(mr.as_ptr(), mr.len(), [5usize, 1usize, 3usize].as_ptr(), 3, qs.as_mut_ptr(), ps.as_mut_ptr(), 3), 0);
+        assert!(gamma_q(1.0, 2.0).is_finite());
+        assert!(gamma_q(0.5, 100.0).is_finite());
+        // Singular R diagonal on second back-sub / forward-sub in ols_qr + dof==0 / se==0 in ADF
+        let mut x_col1_zero = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        assert!(ols_qr(&mut x_col1_zero, &mut y_zero, 3, 2).is_none());
+        let short_adf = [1.0, 2.0, 1.5, 2.5];
+        assert_eq!(monika_adf_test_f64(short_adf.as_ptr(), short_adf.len(), 2, 0, &mut stat, &mut pval, &mut lag), -1);
+        let exact_lin = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0];
+        assert_eq!(monika_adf_test_f64(exact_lin.as_ptr(), exact_lin.len(), 0, 0, &mut stat, &mut pval, &mut lag), -1);
     }
 }

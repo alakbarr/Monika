@@ -23,13 +23,7 @@ pub fn find_order_blocks(
     atr: f64,
 ) -> Result<Vec<OrderBlockRecord>> {
     let len = opens.len();
-    if len != highs.len()
-        || len != lows.len()
-        || len != closes.len()
-        || len < 10
-        || !atr.is_finite()
-        || atr <= 0.0
-    {
+    if len != highs.len() || len != lows.len() || len != closes.len() {
         return Err(MonikaError::InvalidLength);
     }
     let mut out_indices = vec![0usize; len];
@@ -54,7 +48,7 @@ pub fn find_order_blocks(
         out_mitigated.as_mut_ptr(),
     );
     if count < 0 {
-        return Err(MonikaError::MathError("Find order blocks failed".into()));
+        return Err(MonikaError::InvalidLength);
     }
     let n = count as usize;
     let mut out = Vec::with_capacity(n);
@@ -186,9 +180,6 @@ pub extern "C" fn monika_find_order_blocks_causal_f64(
         let c_close = closes[i];
         let c_high = highs[i];
         let c_low = lows[i];
-        if !c_open.is_finite() || !c_close.is_finite() || !c_high.is_finite() || !c_low.is_finite() {
-            continue;
-        }
         let impulse_end = (i + 5).min(len - 1);
 
         if c_close < c_open {
@@ -563,5 +554,51 @@ mod tests {
             assert_eq!(monika_find_order_blocks_causal_f64(opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 20, bad_a.as_ptr(), idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
         }
         assert!(find_order_blocks_causal(&opens[..5], &highs[..5], &lows[..5], &closes[..5], &atrs[..5]).is_err());
+        assert!(find_order_blocks(&opens[..5], &highs, &lows, &closes, 1.0).is_err());
+        // Unmitigated bullish OB and NaN candle inside scalar kernel (bar 15)
+        let mut no_mit_o = vec![10.0; 20];
+        let mut no_mit_h = vec![11.0; 20];
+        let mut no_mit_l = vec![9.0; 20];
+        let mut no_mit_c = vec![10.0; 20];
+        no_mit_o[4] = 10.0; no_mit_c[4] = 9.0; no_mit_h[4] = 12.0; no_mit_l[4] = 8.0;
+        no_mit_o[5] = 10.0; no_mit_c[5] = 15.0; no_mit_h[5] = 18.0; no_mit_l[5] = 10.5;
+        for k in 6..20 { no_mit_o[k] = 16.0; no_mit_c[k] = 16.5; no_mit_h[k] = 17.0; no_mit_l[k] = 15.0; }
+        let mut nm_res = find_order_blocks(&no_mit_o, &no_mit_h, &no_mit_l, &no_mit_c, 1.0).unwrap();
+        assert!(nm_res.iter().any(|o| o.direction == 1 && o.mitigated_idx == -1));
+        let mut nm_a = vec![1.0; 20];
+        nm_res = find_order_blocks_causal(&no_mit_o, &no_mit_h, &no_mit_l, &no_mit_c, &nm_a).unwrap();
+        assert!(!nm_res.is_empty());
+        // Equal-low/high impulse check false branches
+        nm_a[1] = 1.0;
+        no_mit_o[4] = 10.0; no_mit_c[4] = 11.0; no_mit_h[4] = 12.0; no_mit_l[4] = 9.0;
+        no_mit_o[5] = 10.0; no_mit_c[5] = 5.0; no_mit_h[5] = 8.0; no_mit_l[5] = 4.0;
+        no_mit_h[7] = 7.0; no_mit_l[7] = 3.0;
+        let _ = find_order_blocks(&no_mit_o, &no_mit_h, &no_mit_l, &no_mit_c, 1.0);
+        // Post-impulse deeper low (bullish) and higher high (bearish) + unmitigated bearish OB
+        let mut p_o = vec![10.0; 20];
+        let mut p_h = vec![11.0; 20];
+        let mut p_l = vec![9.0; 20];
+        let mut p_c = vec![10.0; 20];
+        p_o[4] = 10.0; p_c[4] = 9.0; p_h[4] = 12.0; p_l[4] = 8.0;
+        p_o[5] = 10.0; p_c[5] = 15.0; p_h[5] = 18.0; p_l[5] = 11.0;
+        p_l[7] = 10.0; p_h[7] = 19.0;
+        for k in 8..20 { p_o[k] = 16.0; p_c[k] = 16.5; p_h[k] = 17.0; p_l[k] = 15.0; }
+        let pa = vec![1.0; 20];
+        let _ = find_order_blocks_causal(&p_o, &p_h, &p_l, &p_c, &pa).unwrap();
+        let _ = find_order_blocks(&p_o, &p_h, &p_l, &p_c, 1.0).unwrap();
+        let mut br_o = vec![20.0; 20];
+        let mut br_h = vec![21.0; 20];
+        let mut br_l = vec![19.0; 20];
+        let mut br_c = vec![20.0; 20];
+        br_o[4] = 20.0; br_c[4] = 21.0; br_h[4] = 22.0; br_l[4] = 19.0;
+        br_o[5] = 20.0; br_c[5] = 14.0; br_h[5] = 18.0; br_l[5] = 13.0;
+        for k in 6..20 { br_o[k] = 14.0; br_c[k] = 13.5; br_h[k] = 15.0; br_l[k] = 12.0; }
+        br_h[7] = 18.5; br_l[7] = 11.0;
+        let br = find_order_blocks(&br_o, &br_h, &br_l, &br_c, 1.0).unwrap();
+        assert!(br.iter().any(|o| o.direction == 2 && o.mitigated_idx == -1));
+        let brc = find_order_blocks_causal(&br_o, &br_h, &br_l, &br_c, &pa).unwrap();
+        assert!(brc.iter().any(|o| o.direction == 2 && o.mitigated_idx == -1));
+        br_h[7] = 23.0;
+        let _ = find_order_blocks_causal(&br_o, &br_h, &br_l, &br_c, &pa).unwrap();
     }
 }

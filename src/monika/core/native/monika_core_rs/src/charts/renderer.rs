@@ -224,15 +224,14 @@ fn draw_candle_panel(
     let mut pills: Vec<GutterPill> = Vec::new();
     for hl in hlines {
         if hl.price.is_finite() {
-            if let Some(lbl) = read_str_lossy(hl.label_ptr, hl.label_len) {
-                if !lbl.is_empty() {
-                    pills.push(GutterPill {
-                        y: price_to_y(hl.price),
-                        text: lbl,
-                        bg: [hl.r, hl.g, hl.b],
-                        fg: COL_BG,
-                    });
-                }
+            let lbl = read_str_lossy(hl.label_ptr, hl.label_len).unwrap_or_default();
+            if !lbl.is_empty() {
+                pills.push(GutterPill {
+                    y: price_to_y(hl.price),
+                    text: lbl,
+                    bg: [hl.r, hl.g, hl.b],
+                    fg: COL_BG,
+                });
             }
         }
     }
@@ -295,10 +294,9 @@ fn draw_candle_panel(
         let col = [z.r, z.g, z.b];
         canvas.blend_rect(x0, y0, x1, y1, col, z.alpha);
         canvas.stroke_rect(x0, y0, x1, y1, col);
-        if let Some(lbl) = read_str_lossy(z.label_ptr, z.label_len) {
-            if !lbl.is_empty() {
-                zone_labels.push((x0 + 6, y0 + 5, lbl, col));
-            }
+        let lbl = read_str_lossy(z.label_ptr, z.label_len).unwrap_or_default();
+        if !lbl.is_empty() {
+            zone_labels.push((x0 + 6, y0 + 5, lbl, col));
         }
     }
 
@@ -410,10 +408,8 @@ fn write_png_out(png: &[u8], out_png_ptr: *mut u8, out_cap: usize, out_written_p
     if png.len() > out_cap {
         return -2;
     }
-    if !png.is_empty() {
-        unsafe {
-            std::slice::from_raw_parts_mut(out_png_ptr, png.len()).copy_from_slice(png);
-        }
+    unsafe {
+        std::slice::from_raw_parts_mut(out_png_ptr, png.len()).copy_from_slice(png);
     }
     0
 }
@@ -577,11 +573,7 @@ pub extern "C" fn monika_render_equity_png_f64(
         let dd_max = max_dd.max(1.0) * 1.1;
 
         let idx_to_x = |i: usize| -> i32 {
-            if n_points == 1 {
-                x0 + pw / 2
-            } else {
-                x0 + ((i as f64 / (n_points - 1) as f64) * (pw as f64)).round() as i32
-            }
+            x0 + ((i as f64 / (n_points - 1) as f64) * (pw as f64)).round() as i32
         };
         let eq_to_y = |v: f64| -> i32 {
             eq_y1 - (((v - e_lo) / (e_hi - e_lo)).clamp(0.0, 1.0) * ((eq_y1 - eq_y0) as f64)).round() as i32
@@ -631,8 +623,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_canvas_and_font_edge_branches() {
+        assert!(RgbCanvas::new(0, 10, COL_BG).is_none());
+        assert!(RgbCanvas::new(10, 0, COL_BG).is_none());
+        assert!(RgbCanvas::new(super::super::canvas::MAX_CANVAS_W + 1, 10, COL_BG).is_none());
+        assert!(RgbCanvas::new(10, super::super::canvas::MAX_CANVAS_H + 1, COL_BG).is_none());
+
+        let mut c = RgbCanvas::new(64, 64, COL_BG).unwrap();
+        c.set_px(-1, 0, COL_BULL);
+        c.set_px(100, 0, COL_BULL);
+        c.set_px(5, 5, COL_BULL);
+        c.blend_px(-1, 0, COL_BEAR, 128);
+        c.blend_px(5, 5, COL_BEAR, 128);
+        c.draw_hline_dashed(0, 50, -2, COL_GRID, 2, 2);
+        c.draw_hline_dashed(0, 50, 99, COL_GRID, 2, 2);
+        c.draw_hline_dashed(0, 50, 10, COL_GRID, 2, 2);
+        c.draw_line_thick(2, 2, 20, 18, COL_BULL, 1, false);
+        c.draw_line_thick(20, 18, 2, 2, COL_BEAR, 2, true);
+        c.draw_line_thick(10, 30, 30, 10, COL_BRIGHT, 3, false);
+        for kind in 0..=3 {
+            c.draw_marker(32, 32, COL_BRIGHT, kind);
+        }
+        assert_eq!(text_width("", 2), 0);
+        assert!(text_width("AB", 0) > 0);
+        draw_text(&mut c, 2, 2, "A\u{2014}B\u{2013}\u{20AC}", COL_BRIGHT, 1);
+        draw_pill(&mut c, 4, 20, "OK", COL_BULL, COL_BG, 1);
+    }
+
+    #[test]
     fn test_chart_renderers_png_and_empty_data() {
-        let mut buf = vec![0u8; 256 * 1024];
+        let mut buf = vec![0u8; 512 * 1024];
         let mut wr = 0usize;
         let eq = [100.0, 102.0, 99.0, 105.0, 104.0, 108.0];
         assert_eq!(
@@ -646,6 +666,34 @@ mod tests {
         );
         assert_eq!(&buf[..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
 
+        // Equity edge & fail-closed branches: single point, zero/neg peak, empty title, NaN, null/bad dims
+        let eq_one = [0.0];
+        assert_eq!(
+            monika_render_equity_png_f64(eq_one.as_ptr(), 1, 320, 200, core::ptr::null(), 0, buf.as_mut_ptr(), buf.len(), &mut wr),
+            0
+        );
+        let eq_neg = [-5.0, -2.0, -8.0];
+        assert_eq!(
+            monika_render_equity_png_f64(eq_neg.as_ptr(), eq_neg.len(), 320, 200, b"NEG".as_ptr(), 3, buf.as_mut_ptr(), buf.len(), &mut wr),
+            0
+        );
+        let eq_nan = [1.0, f64::NAN];
+        assert_eq!(
+            monika_render_equity_png_f64(eq_nan.as_ptr(), 2, 320, 200, b"EQ".as_ptr(), 2, buf.as_mut_ptr(), buf.len(), &mut wr),
+            -1
+        );
+        assert_eq!(
+            monika_render_equity_png_f64(eq.as_ptr(), 2, 0, 200, b"EQ".as_ptr(), 2, buf.as_mut_ptr(), buf.len(), &mut wr),
+            -1
+        );
+        assert_eq!(
+            monika_render_equity_png_f64(eq.as_ptr(), 2, 320, 200, core::ptr::null(), 2, buf.as_mut_ptr(), buf.len(), &mut wr),
+            -1
+        );
+        assert_eq!(
+            monika_render_equity_png_f64(core::ptr::null(), 2, 320, 200, b"EQ".as_ptr(), 2, buf.as_mut_ptr(), buf.len(), &mut wr),
+            -1
+        );
         assert_eq!(
             monika_render_equity_png_f64(core::ptr::null(), 0, 400, 240, b"EMPTY".as_ptr(), 5, buf.as_mut_ptr(), buf.len(), &mut wr),
             0
@@ -678,5 +726,143 @@ mod tests {
             0
         );
         assert_eq!(&buf[..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+    }
+
+    #[test]
+    fn test_full_candlestick_multi_tf_and_fail_closed_paths() {
+        let mut buf = vec![0u8; 512 * 1024];
+        let mut wr = 0usize;
+
+        let opens = [100.0, 102.0, 101.0, f64::NAN, 104.0, 106.0];
+        let highs = [103.0, 104.0, 103.5, f64::NAN, 107.0, 107.5];
+        let lows = [99.0, 100.0, 99.5, f64::NAN, 103.0, 103.0];
+        let closes = [102.0, 101.0, 103.0, f64::NAN, 106.0, 104.0];
+        let vols = [100.0, 0.0, f64::NAN, 50.0, 200.0, 120.0];
+        let ov1_vals = [100.5, 101.2, f64::NAN, 102.0, 104.0, 105.0];
+        let ov2_vals = [99.8, 100.5, 101.5, 102.5, 103.5, 104.5];
+        let overlays = [
+            CChartOverlayLine { values_ptr: ov1_vals.as_ptr(), r: 255, g: 200, b: 0, thickness: 2, dashed: 0, _pad: [0; 3] },
+            CChartOverlayLine { values_ptr: ov2_vals.as_ptr(), r: 100, g: 180, b: 255, thickness: 1, dashed: 1, _pad: [0; 3] },
+        ];
+        let zones = [
+            CChartZoneRect {
+                start_bar: 0, end_bar: 4, price_low: 98.5, price_high: 101.0,
+                r: 38, g: 166, b: 154, alpha: 60, _pad: [0; 4],
+                label_ptr: b"OB".as_ptr(), label_len: 2,
+            },
+            CChartZoneRect {
+                start_bar: 1, end_bar: 5, price_low: f64::NAN, price_high: 108.0,
+                r: 239, g: 83, b: 80, alpha: 60, _pad: [0; 4],
+                label_ptr: core::ptr::null(), label_len: 0,
+            },
+            CChartZoneRect {
+                start_bar: 2, end_bar: 6, price_low: 105.0, price_high: 108.0,
+                r: 120, g: 120, b: 255, alpha: 40, _pad: [0; 4],
+                label_ptr: core::ptr::null(), label_len: 0,
+            },
+        ];
+        // Include overlapping hline pills near bottom & top plus NaN and unlabeled hlines
+        let hlines = [
+            CChartHLine {
+                price: 90.0, start_bar: 0, end_bar: 6, r: 239, g: 83, b: 80, dashed: 1, _pad: [0; 4],
+                label_ptr: b"SL1".as_ptr(), label_len: 3,
+            },
+            CChartHLine {
+                price: 98.6, start_bar: 0, end_bar: 6, r: 239, g: 83, b: 80, dashed: 0, _pad: [0; 4],
+                label_ptr: b"SL2".as_ptr(), label_len: 3,
+            },
+            CChartHLine {
+                price: 120.0, start_bar: 0, end_bar: 6, r: 38, g: 166, b: 154, dashed: 0, _pad: [0; 4],
+                label_ptr: b"TP1".as_ptr(), label_len: 3,
+            },
+            CChartHLine {
+                price: 104.1, start_bar: 0, end_bar: 6, r: 255, g: 193, b: 7, dashed: 1, _pad: [0; 4],
+                label_ptr: core::ptr::null(), label_len: 0,
+            },
+            CChartHLine {
+                price: f64::NAN, start_bar: 0, end_bar: 6, r: 0, g: 0, b: 0, dashed: 0, _pad: [0; 4],
+                label_ptr: core::ptr::null(), label_len: 0,
+            },
+        ];
+        let markers = [
+            CChartMarker { bar_idx: 0, kind: 0, r: 239, g: 83, b: 80, price: 99.5 },
+            CChartMarker { bar_idx: 1, kind: 1, r: 38, g: 166, b: 154, price: 101.0 },
+            CChartMarker { bar_idx: 2, kind: 2, r: 239, g: 83, b: 80, price: 103.5 },
+            CChartMarker { bar_idx: 4, kind: 3, r: 255, g: 255, b: 255, price: 106.0 },
+            CChartMarker { bar_idx: 5, kind: 0, r: 255, g: 255, b: 255, price: f64::NAN },
+        ];
+
+        let full_panel = CChartCandlePanel {
+            opens_ptr: opens.as_ptr(), highs_ptr: highs.as_ptr(), lows_ptr: lows.as_ptr(), closes_ptr: closes.as_ptr(),
+            vols_ptr: vols.as_ptr(), n_bars: opens.len(), right_pad_bars: 2, show_volume: 1, price_decimals: 2,
+            _pad: [0; 2], title_ptr: b"XAUUSD H1".as_ptr(), title_len: 9,
+            overlays_ptr: overlays.as_ptr(), n_overlays: overlays.len(),
+            zones_ptr: zones.as_ptr(), n_zones: zones.len(),
+            hlines_ptr: hlines.as_ptr(), n_hlines: hlines.len(),
+            markers_ptr: markers.as_ptr(), n_markers: markers.len(),
+        };
+        assert_eq!(monika_render_candlestick_png_f64(&full_panel, 640, 360, buf.as_mut_ptr(), buf.len(), &mut wr), 0);
+        assert_eq!(&buf[..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+        // Small height forces right-gutter pill bottom clamp + upward deconfliction cascade
+        assert_eq!(monika_render_candlestick_png_f64(&full_panel, 420, 140, buf.as_mut_ptr(), buf.len(), &mut wr), 0);
+
+        // Zero-volume & no-overlay/zone/hline/marker + bullish last bar
+        let bull_closes = [101.0, 103.0];
+        let zero_vols = [0.0, 0.0];
+        let make_simple = || CChartCandlePanel {
+            opens_ptr: opens.as_ptr(), highs_ptr: highs.as_ptr(), lows_ptr: lows.as_ptr(), closes_ptr: bull_closes.as_ptr(),
+            vols_ptr: zero_vols.as_ptr(), n_bars: 2, right_pad_bars: 0, show_volume: 1, price_decimals: 5,
+            _pad: [0; 2], title_ptr: core::ptr::null(), title_len: 0,
+            overlays_ptr: core::ptr::null(), n_overlays: 0, zones_ptr: core::ptr::null(), n_zones: 0,
+            hlines_ptr: core::ptr::null(), n_hlines: 0, markers_ptr: core::ptr::null(), n_markers: 0,
+        };
+        let simple_panel = make_simple();
+        assert_eq!(monika_render_candlestick_png_f64(&simple_panel, 480, 280, buf.as_mut_ptr(), buf.len(), &mut wr), 0);
+
+        // No-volume panel + NaN last close (empty gutter pills branch)
+        let nan_last_c = [101.0, f64::NAN];
+        let no_vol_nan_panel = CChartCandlePanel {
+            show_volume: 0,
+            vols_ptr: core::ptr::null(),
+            closes_ptr: nan_last_c.as_ptr(),
+            ..make_simple()
+        };
+        assert_eq!(monika_render_candlestick_png_f64(&no_vol_nan_panel, 480, 280, buf.as_mut_ptr(), buf.len(), &mut wr), 0);
+        assert_eq!(monika_render_candlestick_png_f64(&full_panel, 480, 280, buf.as_mut_ptr(), 10, &mut wr), -2);
+
+        // Multi-TF 2-panel with header and empty header
+        let panels = [full_panel, simple_panel];
+        assert_eq!(
+            monika_render_multi_tf_png_f64(panels.as_ptr(), 2, 800, 500, b"MTF".as_ptr(), 3, buf.as_mut_ptr(), buf.len(), &mut wr),
+            0
+        );
+        assert_eq!(
+            monika_render_multi_tf_png_f64(panels.as_ptr(), 1, 640, 360, core::ptr::null(), 0, buf.as_mut_ptr(), buf.len(), &mut wr),
+            0
+        );
+
+        // Fail-closed paths
+        let sp = make_simple();
+        assert_eq!(monika_render_candlestick_png_f64(core::ptr::null(), 640, 360, buf.as_mut_ptr(), buf.len(), &mut wr), -1);
+        assert_eq!(monika_render_candlestick_png_f64(&sp, 0, 360, buf.as_mut_ptr(), buf.len(), &mut wr), -1);
+        assert_eq!(monika_render_multi_tf_png_f64(panels.as_ptr(), 0, 640, 360, core::ptr::null(), 0, buf.as_mut_ptr(), buf.len(), &mut wr), -1);
+        assert_eq!(monika_render_multi_tf_png_f64(panels.as_ptr(), 5, 640, 360, core::ptr::null(), 0, buf.as_mut_ptr(), buf.len(), &mut wr), -1);
+        assert_eq!(monika_render_multi_tf_png_f64(panels.as_ptr(), 1, 640, 360, core::ptr::null(), 2, buf.as_mut_ptr(), buf.len(), &mut wr), -1);
+        assert_eq!(monika_render_multi_tf_png_f64(panels.as_ptr(), 1, 0, 360, core::ptr::null(), 0, buf.as_mut_ptr(), buf.len(), &mut wr), -1);
+
+        let bad_ptr_panel = CChartCandlePanel { opens_ptr: core::ptr::null(), ..make_simple() };
+        assert_eq!(monika_render_candlestick_png_f64(&bad_ptr_panel, 640, 360, buf.as_mut_ptr(), buf.len(), &mut wr), -1);
+        assert_eq!(monika_render_multi_tf_png_f64(&bad_ptr_panel, 1, 640, 360, core::ptr::null(), 0, buf.as_mut_ptr(), buf.len(), &mut wr), -1);
+
+        let bad_ov = CChartOverlayLine { values_ptr: core::ptr::null(), r: 0, g: 0, b: 0, thickness: 1, dashed: 0, _pad: [0; 3] };
+        let bad_ov_panel = CChartCandlePanel { overlays_ptr: &bad_ov, n_overlays: 1, ..make_simple() };
+        assert_eq!(monika_render_candlestick_png_f64(&bad_ov_panel, 640, 360, buf.as_mut_ptr(), buf.len(), &mut wr), -1);
+
+        let all_nan = [f64::NAN, f64::NAN];
+        let nan_panel = CChartCandlePanel { highs_ptr: all_nan.as_ptr(), lows_ptr: all_nan.as_ptr(), ..make_simple() };
+        assert_eq!(monika_render_candlestick_png_f64(&nan_panel, 640, 360, buf.as_mut_ptr(), buf.len(), &mut wr), -1);
+
+        let bad_title_panel = CChartCandlePanel { title_ptr: core::ptr::null(), title_len: 3, ..make_simple() };
+        assert_eq!(monika_render_candlestick_png_f64(&bad_title_panel, 640, 360, buf.as_mut_ptr(), buf.len(), &mut wr), -1);
     }
 }

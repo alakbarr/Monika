@@ -213,5 +213,42 @@ mod tests {
         assert!((omat[1] - 1.0).abs() < 1e-12);
         assert_eq!(omat[1], omat[3]);
         assert_eq!(monika_ewma_corr_pair_f64(a.as_ptr(), b.as_ptr(), 6, 0, 2, &mut corr), -1);
+
+        // Pearson happy, n<2, zero-variance, NaN, null ptr
+        assert_eq!(monika_pearson_pair_f64(b.as_ptr(), b.as_ptr(), b.len(), &mut corr), 0);
+        assert!((corr - 1.0).abs() < 1e-12);
+        assert_eq!(monika_pearson_pair_f64(b.as_ptr(), b.as_ptr(), 1, &mut corr), 0);
+        assert_eq!(corr, 0.0);
+        let const_v = [5.0, 5.0, 5.0];
+        assert_eq!(monika_pearson_pair_f64(const_v.as_ptr(), const_v.as_ptr(), 3, &mut corr), 0);
+        assert_eq!(corr, 0.0);
+        assert_eq!(monika_pearson_pair_f64(a.as_ptr(), b.as_ptr(), 6, &mut corr), -1);
+        assert_eq!(monika_pearson_pair_f64(std::ptr::null(), b.as_ptr(), 3, &mut corr), -1);
+
+        // EWMA edge/error branches: n=0, leading NaN, insufficient nobs, constant series, null/overflow
+        assert_eq!(monika_ewma_corr_pair_f64(a.as_ptr(), b.as_ptr(), 0, 4, 2, &mut corr), 0);
+        assert!(corr.is_nan());
+        let lead_nan = [f64::NAN, 1.0, 2.0, 3.0];
+        let y_short = [1.0, 2.0, 3.0, 4.0];
+        assert_eq!(monika_ewma_corr_pair_f64(lead_nan.as_ptr(), y_short.as_ptr(), 4, 3, 2, &mut corr), 0);
+        assert!((corr - 1.0).abs() < 1e-12);
+        assert_eq!(monika_ewma_corr_pair_f64(y_short.as_ptr(), y_short.as_ptr(), 1, 3, 2, &mut corr), 0);
+        assert!(corr.is_nan());
+        assert_eq!(monika_ewma_corr_pair_f64(const_v.as_ptr(), const_v.as_ptr(), 3, 3, 2, &mut corr), 0);
+        assert!(corr.is_nan());
+        assert_eq!(monika_ewma_corr_pair_f64(std::ptr::null(), y_short.as_ptr(), 3, 3, 2, &mut corr), -1);
+        let huge = [1e308, -1e308, 1e308];
+        let huge2 = [1e308, -1e308, 1e308];
+        assert_eq!(monika_ewma_corr_pair_f64(huge.as_ptr(), huge2.as_ptr(), 3, 3, 2, &mut corr), 0);
+        assert!(corr.is_nan());
+
+        // EWMA matrix edge/error branches: 0 cols, 0 rows, wrong out_len, overflow, invalid span
+        assert_eq!(monika_ewma_corr_matrix_f64(std::ptr::null(), 0, 0, 3, 2, std::ptr::null_mut(), 0), 0);
+        let mut o1 = [0.0; 1];
+        assert_eq!(monika_ewma_corr_matrix_f64(std::ptr::null(), 0, 1, 3, 2, o1.as_mut_ptr(), 1), 0);
+        assert!(o1[0].is_nan());
+        assert_eq!(monika_ewma_corr_matrix_f64(mat.as_ptr(), 4, 3, 3, 2, omat.as_mut_ptr(), 5), -1);
+        assert_eq!(monika_ewma_corr_matrix_f64(mat.as_ptr(), usize::MAX, 2, 3, 2, omat.as_mut_ptr(), 4), -1);
+        assert_eq!(monika_ewma_corr_matrix_f64(mat.as_ptr(), 1, usize::MAX, 3, 2, omat.as_mut_ptr(), 0), -1);
     }
 }

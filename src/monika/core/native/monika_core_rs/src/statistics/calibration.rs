@@ -219,5 +219,29 @@ mod tests {
         for i in 1..nb {
             assert!(pr[i] >= pr[i - 1]);
         }
+
+        // Platt: null, n<5, NaN, zero variance; Isotonic: null, n=0, NaN
+        assert_eq!(monika_fit_platt_scaling_f64(core::ptr::null(), outs.as_ptr(), 8, 50, &mut a, &mut b), -1);
+        assert_eq!(monika_fit_platt_scaling_f64(probs.as_ptr(), outs.as_ptr(), 4, 50, &mut a, &mut b), 0);
+        assert_eq!(a, 1.0);
+        let nan_p = [0.1, f64::NAN, 0.3, 0.4, 0.5];
+        assert_eq!(monika_fit_platt_scaling_f64(nan_p.as_ptr(), outs.as_ptr(), 5, 50, &mut a, &mut b), -1);
+        let flat_p = [0.5; 6];
+        assert_eq!(monika_fit_platt_scaling_f64(flat_p.as_ptr(), outs.as_ptr(), 6, 50, &mut a, &mut b), 0);
+        assert_eq!(a, 0.0);
+
+        assert_eq!(
+            monika_fit_isotonic_pav_f64(core::ptr::null(), outs.as_ptr(), 8, minx.as_mut_ptr(), maxx.as_mut_ptr(), pr.as_mut_ptr(), 8, &mut nb),
+            -1
+        );
+        assert_eq!(
+            monika_fit_isotonic_pav_f64(core::ptr::null(), core::ptr::null(), 0, core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut(), 0, &mut nb),
+            0
+        );
+        assert_eq!(nb, 0);
+        assert_eq!(
+            monika_fit_isotonic_pav_f64(nan_p.as_ptr(), outs.as_ptr(), 5, minx.as_mut_ptr(), maxx.as_mut_ptr(), pr.as_mut_ptr(), 5, &mut nb),
+            -1
+        );
     }
 }

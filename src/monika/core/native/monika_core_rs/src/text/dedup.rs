@@ -202,10 +202,9 @@ fn tokenize_lesson(s: &str) -> Vec<u64> {
                 e_idx -= 1;
             }
             if e_idx - s_idx >= 3 {
-                if let Ok(tok) = std::str::from_utf8(&bytes[s_idx..e_idx]) {
-                    if !LESSON_STOPWORDS.contains(&tok) {
-                        hashes.push(fnv1a_64(tok.as_bytes()));
-                    }
+                let tok = &lower[s_idx..e_idx];
+                if !LESSON_STOPWORDS.contains(&tok) {
+                    hashes.push(fnv1a_64(tok.as_bytes()));
                 }
             }
         } else {
@@ -266,9 +265,7 @@ pub extern "C" fn monika_cluster_lessons_utf8(
                 for c_toks in cluster.iter() {
                     let inter = sorted_intersection_len(&toks, c_toks);
                     let m = toks.len().min(c_toks.len());
-                    if m > 0 {
-                        sim_sum += (inter as f64) / (m as f64);
-                    }
+                    sim_sum += (inter as f64) / (m as f64);
                 }
                 let avg = sim_sum / (cluster.len() as f64);
                 if avg >= threshold {
@@ -322,5 +319,71 @@ mod tests {
             0
         );
         assert_eq!(cids, [-1, 0, 0]);
+
+        // Cover empty/neutral/polarity branches, hyphen trimming, non-UTF8, bad offsets, n_items=0, overflow
+        let (ebuf, eoffs) = pack(&[
+            "",
+            "Fed pauses rates today",
+            "Oil holds steady price",
+            "Dollar drops --weak-- today",
+            "Dollar drops weak today",
+            "a b",
+        ]);
+        let mut ekeep = [0u8; 6];
+        assert_eq!(
+            monika_dedup_titles_utf8(ebuf.as_ptr(), ebuf.len(), eoffs.as_ptr(), 6, 0.7, ekeep.as_mut_ptr(), 6),
+            0
+        );
+        assert_eq!(monika_dedup_titles_utf8(core::ptr::null(), 0, eoffs.as_ptr(), 0, 0.7, ekeep.as_mut_ptr(), 0), 0);
+        assert_eq!(monika_dedup_titles_utf8(core::ptr::null(), 1, eoffs.as_ptr(), 1, 0.7, ekeep.as_mut_ptr(), 0), -1);
+        assert_eq!(
+            monika_dedup_titles_utf8(ebuf.as_ptr(), ebuf.len(), [1usize, 2].as_ptr(), 1, 0.7, ekeep.as_mut_ptr(), 1),
+            -1
+        );
+        assert_eq!(
+            monika_dedup_titles_utf8(ebuf.as_ptr(), ebuf.len(), [0usize, 5, 2].as_ptr(), 2, 0.7, ekeep.as_mut_ptr(), 2),
+            -1
+        );
+        assert_eq!(
+            monika_dedup_titles_utf8(ebuf.as_ptr(), ebuf.len(), [0usize, ebuf.len() + 1, ebuf.len()].as_ptr(), 2, 0.7, ekeep.as_mut_ptr(), 2),
+            -1
+        );
+        let (pbuf, poffs) = pack(&["Fed cuts and hikes rates", "Neutral quiet market"]);
+        let mut pkeep = [0u8; 2];
+        assert_eq!(
+            monika_dedup_titles_utf8(pbuf.as_ptr(), pbuf.len(), poffs.as_ptr(), 2, 0.7, pkeep.as_mut_ptr(), 2),
+            0
+        );
+        let bad_utf8 = [0xFFu8, 0xFE];
+        assert_eq!(
+            monika_dedup_titles_utf8(bad_utf8.as_ptr(), 2, [0usize, 2].as_ptr(), 1, 0.7, ekeep.as_mut_ptr(), 1),
+            -1
+        );
+        let empty_buf: [u8; 0] = [];
+        assert_eq!(
+            monika_dedup_titles_utf8(empty_buf.as_ptr(), 0, [0usize, 0].as_ptr(), 1, 0.7, ekeep.as_mut_ptr(), 1),
+            0
+        );
+
+        // Lesson cluster error & empty branches
+        assert_eq!(monika_cluster_lessons_utf8(core::ptr::null(), 0, eoffs.as_ptr(), 0, 0.6, cids.as_mut_ptr(), 0), 0);
+        assert_eq!(monika_cluster_lessons_utf8(core::ptr::null(), 1, eoffs.as_ptr(), 1, 0.6, cids.as_mut_ptr(), 0), -1);
+        assert_eq!(
+            monika_cluster_lessons_utf8(empty_buf.as_ptr(), 0, [0usize, 0].as_ptr(), 1, 0.6, cids.as_mut_ptr(), 1),
+            0
+        );
+        assert_eq!(
+            monika_cluster_lessons_utf8(lbuf.as_ptr(), lbuf.len(), [1usize, 2].as_ptr(), 1, 0.6, cids.as_mut_ptr(), 1),
+            -1
+        );
+        assert_eq!(
+            monika_cluster_lessons_utf8(bad_utf8.as_ptr(), 2, [0usize, 2].as_ptr(), 1, 0.6, cids.as_mut_ptr(), 1),
+            -1
+        );
+        let (lbuf2, loffs2) = pack(&["a b the --alpha-- beta gamma", "alpha beta delta", "completely different lesson"]);
+        assert_eq!(
+            monika_cluster_lessons_utf8(lbuf2.as_ptr(), lbuf2.len(), loffs2.as_ptr(), 3, 0.4, cids.as_mut_ptr(), 3),
+            0
+        );
     }
 }

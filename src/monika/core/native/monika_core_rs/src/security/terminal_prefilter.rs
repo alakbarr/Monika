@@ -86,5 +86,9 @@ mod tests {
         let env = b"ls env:";
         assert_eq!(monika_terminal_guard_needs_check_utf8(env.as_ptr(), env.len()), 1);
         assert_eq!(monika_terminal_guard_needs_check_utf8(core::ptr::null(), 0), 0);
+        assert_eq!(monika_terminal_guard_needs_check_utf8(core::ptr::null(), 2), -1);
+        assert_eq!(monika_terminal_guard_needs_check_utf8(b"curl foo".as_ptr(), 8), 1);
+        assert_eq!(monika_terminal_guard_needs_check_utf8(b"rm -f".as_ptr(), 5), 1);
+        assert_eq!(monika_terminal_guard_needs_check_utf8(b"a_b_c_d".as_ptr(), 7), 0);
     }
 }

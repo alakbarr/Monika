@@ -68,5 +68,6 @@ mod tests {
         let dburi = b"postgres://user:pass@localhost/db";
         assert_eq!(monika_log_redact_needs_scan_utf8(dburi.as_ptr(), dburi.len()), 1);
         assert_eq!(monika_log_redact_needs_scan_utf8(core::ptr::null(), 0), 0);
+        assert_eq!(monika_log_redact_needs_scan_utf8(core::ptr::null(), 2), -1);
     }
 }

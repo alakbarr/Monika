@@ -13,14 +13,11 @@ pub fn yang_zhang(
     window: usize,
 ) -> Result<Vec<f64>> {
     let len = opens.len();
-    let Some(min_len) = window.checked_add(1) else {
-        return Err(MonikaError::InvalidWindow);
-    };
-    if len != highs.len() || len != lows.len() || len != closes.len() || len < min_len || window < 2 {
+    if len != highs.len() || len != lows.len() || len != closes.len() {
         return Err(MonikaError::InvalidWindow);
     }
     let mut out = vec![f64::NAN; len];
-    let code = monika_yang_zhang_f64(
+    if monika_yang_zhang_f64(
         opens.as_ptr(),
         highs.as_ptr(),
         lows.as_ptr(),
@@ -28,9 +25,9 @@ pub fn yang_zhang(
         len,
         window,
         out.as_mut_ptr(),
-    );
-    if code != 0 {
-        return Err(MonikaError::MathError("Yang-Zhang calculation failed".into()));
+    ) != 0
+    {
+        return Err(MonikaError::InvalidWindow);
     }
     Ok(out)
 }
@@ -190,5 +187,8 @@ mod tests {
         }
         assert!(yang_zhang(&o, &h, &l, &c, usize::MAX).is_err());
         assert!(yang_zhang(&o[..2], &h, &l, &c, 2).is_err());
+        let flat = [1e6; 5];
+        let yz_flat = yang_zhang(&flat, &flat, &flat, &flat, 2).unwrap();
+        assert_eq!(yz_flat[2], 0.0);
     }
 }

@@ -128,5 +128,39 @@ mod tests {
         );
         assert_eq!(out[0], 7.0); // 2 path + 3 head + 2 body (1.0 + 0.5 * 2)
         assert_eq!(out[1], 2.0); // 2 path only
+
+        // Cover null, n_sections=0, empty path/head/body/term, invalid UTF-8 on all 4 strings
+        let mut o1 = [0.0; 1];
+        let eb: [u8; 0] = [];
+        let zoff = [0usize];
+        let bad = [0xFFu8, 0xFE];
+        assert_eq!(
+            monika_score_sections_utf8(core::ptr::null(), 1, hb.as_ptr(), hb.len(), ho.as_ptr(), bb.as_ptr(), bb.len(), bo.as_ptr(), 2, tb.as_ptr(), tb.len(), to.as_ptr(), 1, out.as_mut_ptr(), 2),
+            -1
+        );
+        assert_eq!(
+            monika_score_sections_utf8(core::ptr::null(), 0, core::ptr::null(), 0, zoff.as_ptr(), core::ptr::null(), 0, zoff.as_ptr(), 0, core::ptr::null(), 0, zoff.as_ptr(), 0, core::ptr::null_mut(), 0),
+            0
+        );
+        assert_eq!(
+            monika_score_sections_utf8(eb.as_ptr(), 0, eb.as_ptr(), 0, [0usize, 0].as_ptr(), eb.as_ptr(), 0, [0usize, 0].as_ptr(), 1, eb.as_ptr(), 0, [0usize, 0].as_ptr(), 1, o1.as_mut_ptr(), 1),
+            0
+        );
+        assert_eq!(
+            monika_score_sections_utf8(bad.as_ptr(), 2, eb.as_ptr(), 0, [0usize, 0].as_ptr(), eb.as_ptr(), 0, [0usize, 0].as_ptr(), 1, eb.as_ptr(), 0, zoff.as_ptr(), 0, o1.as_mut_ptr(), 1),
+            -1
+        );
+        assert_eq!(
+            monika_score_sections_utf8(eb.as_ptr(), 0, eb.as_ptr(), 0, [0usize, 0].as_ptr(), eb.as_ptr(), 0, [0usize, 0].as_ptr(), 1, bad.as_ptr(), 2, [0usize, 2].as_ptr(), 1, o1.as_mut_ptr(), 1),
+            -1
+        );
+        assert_eq!(
+            monika_score_sections_utf8(eb.as_ptr(), 0, bad.as_ptr(), 2, [0usize, 2].as_ptr(), eb.as_ptr(), 0, [0usize, 0].as_ptr(), 1, eb.as_ptr(), 0, zoff.as_ptr(), 0, o1.as_mut_ptr(), 1),
+            -1
+        );
+        assert_eq!(
+            monika_score_sections_utf8(eb.as_ptr(), 0, eb.as_ptr(), 0, [0usize, 0].as_ptr(), bad.as_ptr(), 2, [0usize, 2].as_ptr(), 1, eb.as_ptr(), 0, zoff.as_ptr(), 0, o1.as_mut_ptr(), 1),
+            -1
+        );
     }
 }

@@ -20,8 +20,8 @@ impl RgbCanvas {
         if width == 0 || height == 0 || width > MAX_CANVAS_W || height > MAX_CANVAS_H {
             return None;
         }
-        let n_px = width.checked_mul(height)?;
-        let n_bytes = n_px.checked_mul(3)?;
+        // Bounded by MAX_CANVAS_W * MAX_CANVAS_H * 3 <= 23_040_000 (cannot overflow usize).
+        let n_bytes = width * height * 3;
         let mut pixels = vec![0u8; n_bytes];
         for chunk in pixels.chunks_exact_mut(3) {
             chunk[0] = bg[0];
@@ -186,5 +186,19 @@ impl RgbCanvas {
                 self.fill_rect(cx - 3, cy - 3, cx + 4, cy + 4, c);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_blend_px_bounds_clipping() {
+        let mut c = RgbCanvas::new(4, 4, [0, 0, 0]).unwrap();
+        c.blend_px(-1, 0, [255, 0, 0], 128);
+        c.blend_px(4, 4, [0, 255, 0], 128);
+        c.blend_px(1, 1, [200, 100, 50], 128);
+        assert!(c.pixels[(5) * 3] > 0);
     }
 }

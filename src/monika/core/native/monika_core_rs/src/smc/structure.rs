@@ -111,15 +111,12 @@ pub extern "C" fn monika_find_sr_zones_f64(
         let ts_i = points[i].1;
         used[i] = true;
 
-        let mut cluster_p_min = price_i;
+        let cluster_p_min = price_i;
         let mut cluster_p_max = price_i;
         let mut cluster_touches = 1usize;
         let mut cluster_last_ts = ts_i;
 
         for j in (i + 1)..len {
-            if used[j] {
-                continue;
-            }
             let price_j = points[j].0;
             let ts_j = points[j].1;
 
@@ -127,7 +124,6 @@ pub extern "C" fn monika_find_sr_zones_f64(
             if (price_j - price_i).abs() / denom <= tolerance {
                 used[j] = true;
                 cluster_touches += 1;
-                if price_j < cluster_p_min { cluster_p_min = price_j; }
                 if price_j > cluster_p_max { cluster_p_max = price_j; }
                 if ts_j > cluster_last_ts { cluster_last_ts = ts_j; }
             } else {
@@ -415,5 +411,31 @@ mod tests {
         }
         assert!(detect_structure_breaks(&[], &s_idx, &s_p, &s_t).is_err());
         assert!(detect_structure_breaks(&closes, &[usize::MAX], &[10.0], &[1]).is_err());
+
+        // Cover SR zone clustering (overlapping/used skip + min_touches met) and BOS/CHoCH trend flips
+        let sr_p = [100.0, 100.1, 100.05, 110.0, 110.05];
+        let sr_t = [1.0, 2.0, 3.0, 4.0, 5.0];
+        let zones = find_sr_zones(&sr_p, &sr_t, 0.01, 2).unwrap();
+        assert_eq!(zones.len(), 2);
+
+        let cs = [100.0, 102.0, 99.0, 105.0, 101.0, 94.0, 96.0, 107.0, 100.0, 90.0];
+        let si = [1usize, 2, 3, 5, 7, 9];
+        let sp = [102.0, 99.0, 105.0, 94.0, 107.0, 90.0];
+        let st = [1u8, 2, 1, 2, 1, 2];
+        let sbs = detect_structure_breaks(&cs, &si, &sp, &st).unwrap();
+        assert!(!sbs.is_empty());
+
+        // Equal highs / lows (price == lh, price == ll) and zero-price SR cluster denominator fallback
+        let z_zones = find_sr_zones(&[0.0, 0.0, 100.0, 100.5, 99.5, 100.0], &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 0.02, 1).unwrap();
+        assert!(!z_zones.is_empty());
+        let eq_c = [100.0, 102.0, 98.0, 102.0, 98.0, 100.0, 100.0];
+        let _ = detect_structure_breaks(&eq_c, &[1, 2, 3, 4, 5, 6], &[102.0, 98.0, 102.0, 98.0, 101.0, 99.0], &[1, 2, 1, 2, 1, 2]).unwrap();
+        // High swing strictly below last_high sets trend=2; low swing strictly above last_low sets trend=1
+        let _ = detect_structure_breaks(&[100.0; 5], &[1, 2, 3, 4], &[105.0, 95.0, 102.0, 97.0], &[1, 2, 1, 2]).unwrap();
+        // Used-node skip in SR clustering + lower cluster price_j + isolated zone below min_touches
+        let sr2 = find_sr_zones(&[100.5, 102.0, 100.0, 200.0], &[1.0, 2.0, 3.0, 4.0], 0.01, 2).unwrap();
+        assert_eq!(sr2.len(), 1);
+        // Wick-only higher high and lower low with no close break (break_idx == None)
+        let _ = detect_structure_breaks(&[100.0; 6], &[1, 2, 3, 4, 5], &[102.0, 98.0, 105.0, 95.0, 103.0], &[1, 2, 1, 2, 1]).unwrap();
     }
 }

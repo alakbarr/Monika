@@ -116,5 +116,6 @@ mod tests {
         assert!(ranges_disjoint(a.as_ptr(), 4, b.as_ptr(), 4));
         assert!(!ranges_disjoint(a.as_ptr(), usize::MAX, b.as_ptr(), 1));
         assert!(!ranges_disjoint((usize::MAX - 7) as *const f64, 2, b.as_ptr(), 1));
+        assert!(contains_ascii_ci(b"abc", b""));
     }
 }

@@ -633,5 +633,9 @@ mod tests {
         assert_eq!(s_eq.exit_timestamp, b_eq[0].exit_timestamp);
         let b_all = simulate_batch_trade_outcomes(&[1], &[0], &[1.10], &[1.08], &[1.15], 0.0, 0, &o, &h, &l, &c, &t).unwrap();
         assert_eq!(b_all[0].bars_held, 1);
+
+        // Single-trade C-ABI happy path + Tier-1 dimension mismatch
+        assert_eq!(monika_sim_trade_outcome_f64(1, 1.1, 1.09, 1.12, 0.0, 1, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, &mut out), 0);
+        assert!(simulate_single_trade_outcome(1, 1.1, 1.09, 1.12, 0.0, 1, &o, &h[..1], &l, &c, &t).is_err());
     }
 }

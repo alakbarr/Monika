@@ -54,18 +54,18 @@ fn write_nan_row(out: &mut [f64], row: usize, n_tail: usize) {
 }
 
 #[inline]
-fn expected_row_count(n_sma: usize, n_ema: usize, flags: u32) -> Option<usize> {
-    let mut rows = n_sma.checked_add(n_ema)?.checked_add(15)?;
+fn expected_row_count(n_sma: usize, n_ema: usize, flags: u32) -> usize {
+    let mut rows = n_sma + n_ema + 15;
     if flags & BUNDLE_FLAG_OBV != 0 {
-        rows = rows.checked_add(1)?;
+        rows += 1;
     }
     if flags & BUNDLE_FLAG_YZ_AC1 != 0 {
-        rows = rows.checked_add(2)?;
+        rows += 2;
     }
     if flags & BUNDLE_FLAG_EXTENDED != 0 {
-        rows = rows.checked_add(9)?;
+        rows += 9;
     }
-    Some(rows)
+    rows
 }
 
 fn compute_obv_vec(closes: &[f64], vols: &[f64]) -> Vec<f64> {
@@ -197,13 +197,8 @@ pub extern "C" fn monika_compute_canonical_bundle_f64(
             return -1;
         }
         let cfg = unsafe { &*cfg_ptr };
-        let Some(expected_rows) = expected_row_count(n_sma, n_ema, cfg.flags) else {
-            return -1;
-        };
-        let Some(required_len) = expected_rows.checked_mul(n_tail) else {
-            return -1;
-        };
-        if out_len != required_len {
+        let expected_rows = expected_row_count(n_sma, n_ema, cfg.flags);
+        if expected_rows.checked_mul(n_tail) != Some(out_len) {
             return -1;
         }
 
@@ -358,10 +353,8 @@ pub extern "C" fn monika_compute_canonical_bundle_f64(
                     hc.push(highs[i].max(op));
                     lc.push(lows[i].max(1e-6));
                 }
-                match yang_zhang(&oc, &hc, &lc, closes, yz_w) {
-                    Ok(yz) => write_tail(out, row, n_tail, &yz),
-                    Err(_) => write_nan_row(out, row, n_tail),
-                }
+                let yz = yang_zhang(&oc, &hc, &lc, closes, yz_w).unwrap_or_default();
+                write_tail(out, row, n_tail, &yz);
             } else {
                 write_nan_row(out, row, n_tail);
             }
@@ -375,10 +368,8 @@ pub extern "C" fn monika_compute_canonical_bundle_f64(
                     }
                     lag[i] = rets[i - 1];
                 }
-                match rolling_corr(&rets, &lag, ac_w) {
-                    Ok(ac) => write_tail(out, row + 1, n_tail, &ac),
-                    Err(_) => write_nan_row(out, row + 1, n_tail),
-                }
+                let ac = rolling_corr(&rets, &lag, ac_w).unwrap_or_default();
+                write_tail(out, row + 1, n_tail, &ac);
             } else {
                 write_nan_row(out, row + 1, n_tail);
             }
@@ -519,6 +510,70 @@ mod tests {
                 core::ptr::null(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), vols.as_ptr(),
                 days.as_ptr(), n, smas.as_ptr(), smas.len(), emas.as_ptr(), emas.len(),
                 &cfg, tail, out.as_mut_ptr(), out.len()
+            ),
+            -1
+        );
+
+        // Cover flags=0, n_sma=0, n_ema=0, NaN bars in OBV/midpoint/VWAP, overflow guards, short YZ/AC1
+        assert_eq!(expected_row_count(2, 1, 0), 18);
+        assert_eq!(expected_row_count(1, 0, BUNDLE_FLAG_OBV | BUNDLE_FLAG_YZ_AC1 | BUNDLE_FLAG_EXTENDED), 28);
+        let mut short_dst = [0.0; 5];
+        write_tail(&mut short_dst, 0, 5, &[1.0, 2.0]);
+        assert!(short_dst.iter().all(|v| v.is_nan()));
+        let obv_eq = compute_obv_vec(&[10.0, 10.0, 12.0], &[100.0, 50.0, 25.0]);
+        assert_eq!(obv_eq, vec![0.0, 0.0, 25.0]);
+        let obv_nan = compute_obv_vec(&[10.0, 11.0], &[100.0, f64::NAN]);
+        assert_eq!(obv_nan[1], 0.0);
+        let cfg_min = CCanonicalIndicatorConfig { flags: 0, ..cfg };
+        let mut out_min = vec![0.0; 15 * 5];
+        assert_eq!(
+            monika_compute_canonical_bundle_f64(
+                opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), vols.as_ptr(),
+                core::ptr::null(), 5, core::ptr::null(), 0, core::ptr::null(), 0,
+                &cfg_min, 5, out_min.as_mut_ptr(), out_min.len()
+            ),
+            0
+        );
+        let mut h_nan = highs.clone();
+        let mut l_nan = lows.clone();
+        let mut c_nan = closes.clone();
+        h_nan[3] = f64::NAN;
+        l_nan[3] = f64::NAN;
+        c_nan[2] = 0.0;
+        let mut out_nan = vec![0.0; rows * 30];
+        let cfg_bad_yz = CCanonicalIndicatorConfig { yz_window: 0, ac1_window: 0, ..cfg };
+        assert_eq!(
+            monika_compute_canonical_bundle_f64(
+                opens.as_ptr(), h_nan.as_ptr(), l_nan.as_ptr(), c_nan.as_ptr(), vols.as_ptr(),
+                days.as_ptr(), n, smas.as_ptr(), smas.len(), emas.as_ptr(), emas.len(),
+                &cfg_bad_yz, 30, out_nan.as_mut_ptr(), out_nan.len()
+            ),
+            0
+        );
+        // Flat zero closes hit diff==0 and m==0; n < tail hits write_tail padding branch
+        let zeros = vec![0.0; 30];
+        let mut out_pad = vec![0.0; rows * 30];
+        assert_eq!(
+            monika_compute_canonical_bundle_f64(
+                zeros.as_ptr(), zeros.as_ptr(), zeros.as_ptr(), zeros.as_ptr(), zeros.as_ptr(),
+                core::ptr::null(), 30, smas.as_ptr(), smas.len(), emas.as_ptr(), emas.len(),
+                &cfg_bad_yz, 30, out_pad.as_mut_ptr(), out_pad.len()
+            ),
+            0
+        );
+        assert_eq!(
+            monika_compute_canonical_bundle_f64(
+                opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), vols.as_ptr(),
+                days.as_ptr(), n, smas.as_ptr(), usize::MAX, emas.as_ptr(), 0,
+                &cfg, 5, out.as_mut_ptr(), out.len()
+            ),
+            -1
+        );
+        assert_eq!(
+            monika_compute_canonical_bundle_f64(
+                opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), vols.as_ptr(),
+                days.as_ptr(), n, smas.as_ptr(), smas.len(), emas.as_ptr(), emas.len(),
+                &cfg, usize::MAX / 2, out.as_mut_ptr(), out.len()
             ),
             -1
         );

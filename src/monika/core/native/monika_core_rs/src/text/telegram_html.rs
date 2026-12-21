@@ -82,5 +82,17 @@ mod tests {
         assert_eq!(std::str::from_utf8(&out[..wr]).unwrap(), "Hello  World ");
         assert_eq!(monika_strip_unicode_emojis_utf8(core::ptr::null(), 0, core::ptr::null_mut(), 0, &mut wr), 0);
         assert_eq!(wr, 0);
+
+        // Cover every emoji range, invalid UTF-8, null ptr, and buffer-too-small (-2)
+        let all_ranges = "\u{1F700}\u{1F780}\u{1F800}\u{1F900}\u{1FA00}\u{1FA70}\u{2600}\u{2300}\u{2B50}\u{1F1E6}\u{FE0F}ok";
+        assert_eq!(monika_strip_unicode_emojis_utf8(all_ranges.as_ptr(), all_ranges.len(), out.as_mut_ptr(), 1, &mut wr), -2);
+        assert_eq!(wr, 2);
+        assert_eq!(monika_strip_unicode_emojis_utf8(all_ranges.as_ptr(), all_ranges.len(), out.as_mut_ptr(), 64, &mut wr), 0);
+        assert_eq!(std::str::from_utf8(&out[..wr]).unwrap(), "ok");
+        assert_eq!(monika_strip_unicode_emojis_utf8(core::ptr::null(), 2, out.as_mut_ptr(), 64, &mut wr), -1);
+        let bad = [0xFFu8, 0xFE];
+        assert_eq!(monika_strip_unicode_emojis_utf8(bad.as_ptr(), 2, out.as_mut_ptr(), 64, &mut wr), -1);
+        assert_eq!(monika_strip_unicode_emojis_utf8("🚀".as_ptr(), 4, out.as_mut_ptr(), 64, &mut wr), 0);
+        assert_eq!(wr, 0);
     }
 }

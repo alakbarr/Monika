@@ -7,20 +7,20 @@ use std::slice;
 
 pub fn atr(highs: &[f64], lows: &[f64], closes: &[f64], period: usize) -> Result<Vec<f64>> {
     let len = highs.len();
-    if len != lows.len() || len != closes.len() || len < period || period == 0 {
+    if len != lows.len() || len != closes.len() {
         return Err(MonikaError::InvalidWindow);
     }
     let mut out = vec![f64::NAN; len];
-    let code = monika_atr_f64(
+    if monika_atr_f64(
         highs.as_ptr(),
         lows.as_ptr(),
         closes.as_ptr(),
         len,
         period,
         out.as_mut_ptr(),
-    );
-    if code != 0 {
-        return Err(MonikaError::MathError("ATR calculation failed".into()));
+    ) != 0
+    {
+        return Err(MonikaError::InvalidWindow);
     }
     Ok(out)
 }
@@ -110,14 +110,11 @@ pub fn bollinger_bands(
     num_std: f64,
 ) -> Result<BollingerBandsResult> {
     let len = arr.len();
-    if len < period || period == 0 || !num_std.is_finite() || num_std < 0.0 {
-        return Err(MonikaError::InvalidWindow);
-    }
     let mut out_mid = vec![f64::NAN; len];
     let mut out_upper = vec![f64::NAN; len];
     let mut out_lower = vec![f64::NAN; len];
 
-    let code = monika_bollinger_bands_f64(
+    if monika_bollinger_bands_f64(
         arr.as_ptr(),
         len,
         period,
@@ -125,9 +122,9 @@ pub fn bollinger_bands(
         out_mid.as_mut_ptr(),
         out_upper.as_mut_ptr(),
         out_lower.as_mut_ptr(),
-    );
-    if code != 0 {
-        return Err(MonikaError::MathError("Bollinger Bands calculation failed".into()));
+    ) != 0
+    {
+        return Err(MonikaError::InvalidWindow);
     }
     Ok(BollingerBandsResult {
         middle: out_mid,

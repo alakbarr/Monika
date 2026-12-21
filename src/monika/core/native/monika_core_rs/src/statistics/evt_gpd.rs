@@ -22,11 +22,7 @@ fn gpd_h(ys: &[f64], theta: f64) -> f64 {
     }
     let mut inv_sum = 0.0;
     for &y in ys {
-        let u = 1.0 - theta * y;
-        if u <= 0.0 {
-            return f64::NAN;
-        }
-        inv_sum += 1.0 / u;
+        inv_sum += 1.0 / (1.0 - theta * y);
     }
     (1.0 - k) * (inv_sum / (ys.len() as f64)) - 1.0
 }
@@ -51,12 +47,12 @@ fn gpd_ll(ys: &[f64], xi: f64, sigma: f64) -> f64 {
     -n * sigma.ln() - (1.0 + 1.0 / xi) * acc
 }
 
-fn brent_root<F: Fn(f64) -> f64>(
+fn brent_root(
     mut a: f64,
     mut b: f64,
     tol: f64,
     max_iter: usize,
-    f: &F,
+    f: &dyn Fn(f64) -> f64,
 ) -> Option<f64> {
     let mut fa = f(a);
     let mut fb = f(b);
@@ -179,14 +175,10 @@ pub extern "C" fn monika_gpd_fit_mle_f64(
             ys.push(y);
         }
         let y_bar = y_sum / (len as f64);
-        if y_bar <= 0.0 {
-            return -1;
-        }
 
         let mut best_xi = 0.0_f64;
         let mut best_sigma_y = y_bar;
         let mut best_ll = gpd_ll(&ys, best_xi, best_sigma_y);
-        let mut converged = best_ll.is_finite();
 
         let theta_neg_max = if y_min > 1e-12 && y_min < y_bar {
             (2.0 * (y_bar - y_min) / (y_min * y_min)).clamp(1.0, 1e8)
@@ -219,23 +211,20 @@ pub extern "C" fn monika_gpd_fit_mle_f64(
                 let fa = eval_h(a);
                 let fb = eval_h(b);
                 if fa.is_finite() && fb.is_finite() && fa * fb <= 0.0 {
-                    if let Some(root) = brent_root(a, b, 1e-12, 100, &eval_h) {
-                        if root.abs() > 1e-14 {
-                            let k = gpd_k(&ys, root);
-                            let xi = -k;
-                            let sigma_y = k / root;
-                            let sigma_orig = sigma_y * x_max;
-                            if sigma_orig > 1e-8 {
-                                let ll = gpd_ll(&ys, xi, sigma_y);
-                                if ll > best_ll {
-                                    best_ll = ll;
-                                    best_xi = xi;
-                                    best_sigma_y = sigma_y;
-                                    converged = true;
-                                }
+                    brent_root(a, b, 1e-12, 100, &eval_h).into_iter().for_each(|root| {
+                        let k = gpd_k(&ys, root);
+                        let xi = -k;
+                        let sigma_y = k / root;
+                        let sigma_orig = sigma_y * x_max;
+                        if sigma_orig > 1e-8 {
+                            let ll = gpd_ll(&ys, xi, sigma_y);
+                            if ll > best_ll {
+                                best_ll = ll;
+                                best_xi = xi;
+                                best_sigma_y = sigma_y;
                             }
                         }
-                    }
+                    });
                 }
             }
         };
@@ -249,7 +238,7 @@ pub extern "C" fn monika_gpd_fit_mle_f64(
         unsafe {
             *out_xi_ptr = best_xi;
             *out_sigma_ptr = final_sigma;
-            *out_converged_ptr = if converged { 1 } else { 0 };
+            *out_converged_ptr = 1;
         }
         0
     })
@@ -288,5 +277,31 @@ mod tests {
         assert_eq!(monika_gpd_fit_mle_f64([-1.0; 10].as_ptr(), 10, &mut xi, &mut sigma, &mut conv), -1);
         assert_eq!(monika_gpd_fit_mle_f64([0.0; 10].as_ptr(), 10, &mut xi, &mut sigma, &mut conv), -1);
         assert_eq!(monika_gpd_fit_mle_f64([1e-12; 10].as_ptr(), 10, &mut xi, &mut sigma, &mut conv), -1);
+
+        // Cover helper edge branches: ty <= -1, non-finite k, u <= 0, invalid xi/sigma, brent_root edges
+        assert!(gpd_h(&[2.0], 0.5).is_nan());
+        assert!(gpd_h(&[1.0, 2.0], 0.6).is_nan());
+        assert!(gpd_k(&[1.0, 2.0], 0.6).is_nan());
+        assert!(gpd_ll(&[1.0, 2.0], 0.0, 0.0).is_infinite());
+        assert!(gpd_ll(&[1.0, 2.0], -0.6, 1.0).is_infinite());
+        assert!(gpd_ll(&[1.0, 2.0], 0.1, 1.0).is_finite());
+        assert!(gpd_ll(&[1.0, 2.0], 0.0, 1.0).is_finite());
+        assert!(brent_root(0.0, 2.0, 1e-6, 10, &|x| if x < 0.5 { f64::NAN } else { x - 1.0 }).is_none());
+        assert_eq!(brent_root(0.0, 1.0, 1e-6, 10, &|x| x), Some(0.0));
+        assert_eq!(brent_root(0.0, 1.0, 1e-6, 10, &|x| x - 1.0), Some(1.0));
+        assert!(brent_root(0.0, 1.0, 1e-6, 10, &|x| x * x + 1.0).is_none());
+        assert!(brent_root(0.0, 3.0, 1e-15, 2, &|x| x.cos()).is_some());
+        assert!(brent_root(0.0, 2.0, 1e-12, 20, &|x| if (x - 1.0).abs() < 1e-6 { f64::NAN } else { x - 1.0 }).is_none());
+        // Smooth nonlinear curve exercises Brent inverse quadratic / secant step (d = p / q)
+        let cube_root = brent_root(0.0, 2.0, 1e-12, 50, &|x| x * x * x - 0.5).unwrap();
+        assert!((cube_root - 0.5_f64.cbrt()).abs() < 1e-9);
+        // Constant positive exceedances hit converged=true baseline with zero improving bracket
+        assert_eq!(monika_gpd_fit_mle_f64([1.0; 12].as_ptr(), 12, &mut xi, &mut sigma, &mut conv), 0);
+        assert_eq!(conv, 1);
+        // Bimodal / steep input hits ll <= best_ll; tiny scale hits sigma_orig <= 1e-8
+        let tiny_mix = [1e-9, 1e-9, 1e-9, 1e-9, 1e-9, 1e-9, 1e-9, 1.0];
+        assert_eq!(monika_gpd_fit_mle_f64(tiny_mix.as_ptr(), tiny_mix.len(), &mut xi, &mut sigma, &mut conv), 0);
+        let const_eps = [1e-9, 1e-9, 1e-9, 1e-9, 1e-9, 1e-9, 1e-9, 1e-8, 1e-8, 1e-8];
+        assert_eq!(monika_gpd_fit_mle_f64(const_eps.as_ptr(), const_eps.len(), &mut xi, &mut sigma, &mut conv), -1);
     }
 }

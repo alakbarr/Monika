@@ -93,11 +93,7 @@ pub fn correlation_edge_density(
         }
     }
 
-    if total_pairs == 0 {
-        Ok(0.0)
-    } else {
-        Ok((high_corr_count as f64) / (total_pairs as f64))
-    }
+    Ok((high_corr_count as f64) / (total_pairs as f64))
 }
 
 /// Correlation Edge Density Kernel (C-ABI)
@@ -198,5 +194,7 @@ mod tests {
         assert_eq!(monika_correlation_edge_density_f64(frozen.as_ptr(), 3, 2, 0.5, &mut out), -1);
         assert!(correlation_edge_density(&[1.0, 2.0], 3, 2, 0.5).is_err());
         assert!(correlation_edge_density(&frozen, usize::MAX, 2, 0.5).is_err());
+        assert_eq!(monika_correlation_edge_density_f64(hedge_matrix.as_ptr(), 3, 2, 0.65, &mut out), 0);
+        assert!((out - 0.0).abs() < 1e-6);
     }
 }

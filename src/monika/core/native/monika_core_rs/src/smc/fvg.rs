@@ -405,5 +405,17 @@ mod tests {
         assert_eq!(monika_find_fvg_f64(h.as_ptr(), l.as_ptr(), [1.0, -1.0, 1.0, 1.0, 1.0].as_ptr(), 5, 0.3, idx.as_mut_ptr(), typ.as_mut_ptr(), gh.as_mut_ptr(), gl.as_mut_ptr(), fi.as_mut_ptr()), -1);
         assert!(find_fvg(&h[..2], &l[..2], &a[..2], 0.3).is_err());
         assert!(find_wick_fvg(&h[..2], &l[..2], 0.1, 1).is_err());
+
+        // Cover bullish & bearish FVG detection + fill + wick FVG bullish/bearish
+        let h_gap = [10.0, 13.0, 15.0, 14.0, 12.0, 11.0, 9.0, 8.0, 10.0];
+        let l_gap = [9.0, 11.0, 13.0, 12.0, 10.0, 9.0, 7.0, 6.0, 7.5];
+        let a_gap = [0.5; 9];
+        let fvgs = find_fvg(&h_gap, &l_gap, &a_gap, 0.1).unwrap();
+        assert!(!fvgs.is_empty());
+        let wfvgs = find_wick_fvg(&h_gap, &l_gap, 0.1, 10).unwrap();
+        assert!(!wfvgs.is_empty());
+        // Sub-threshold bullish & bearish gaps skipped in both FVG and wick-FVG kernels
+        assert!(find_fvg(&h_gap, &l_gap, &a_gap, 100.0).unwrap().is_empty());
+        assert!(find_wick_fvg(&h_gap, &l_gap, 100.0, 10).unwrap().is_empty());
     }
 }

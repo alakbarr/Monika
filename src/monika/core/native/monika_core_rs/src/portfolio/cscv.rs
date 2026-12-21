@@ -263,5 +263,33 @@ mod tests {
         assert!(cscv_pbo_from_chunks(&sums, &sq, &counts, 4, 2, &combos, usize::MAX, 2).is_err());
         assert!(cscv_pbo_from_chunks(&sums[..2], &sq, &counts, 4, 2, &combos, 2, 2).is_err());
         assert!(cscv_pbo_from_chunks(&sums, &sq, &[0, 10, 10, 10], 4, 2, &combos, 2, 2).is_err());
+
+        // Equal / zero-std strategy rows cover tie (0.5) & local_under branches
+        let flat_s = [0.0; 8];
+        let flat_q = [0.0; 8];
+        let flat_c = [10usize; 4];
+        let mut pbo_out = [0.0; 2];
+        assert!(
+            monika_cscv_pbo_from_chunks_f64(
+                flat_s.as_ptr(), flat_q.as_ptr(), flat_c.as_ptr(), 4, 2, combos.as_ptr(), 2, 2, pbo_out.as_mut_ptr()
+            ) >= 0
+        );
+        // Divergent IS vs OOS where best IS underperforms OOS median
+        let div_s = [1.0, 10.0, 1.0, 10.0, 10.0, 1.0, 10.0, 1.0];
+        let div_q = [1.0, 11.0, 1.0, 11.0, 11.0, 1.0, 11.0, 1.0];
+        assert!(
+            monika_cscv_pbo_from_chunks_f64(
+                div_s.as_ptr(), div_q.as_ptr(), flat_c.as_ptr(), 4, 2, combos.as_ptr(), 2, 2, pbo_out.as_mut_ptr()
+            ) >= 0
+        );
+        // Consistent winner (IS best == OOS best) hits rank > 0.50 branch
+        let win_s = [10.0, 1.0, 10.0, 1.0, 10.0, 1.0, 10.0, 1.0];
+        let win_q = [11.0, 2.0, 11.0, 2.0, 11.0, 2.0, 11.0, 2.0];
+        assert_eq!(
+            monika_cscv_pbo_from_chunks_f64(
+                win_s.as_ptr(), win_q.as_ptr(), flat_c.as_ptr(), 4, 2, combos.as_ptr(), 2, 2, pbo_out.as_mut_ptr()
+            ),
+            0
+        );
     }
 }

@@ -458,4 +458,149 @@ mod tests {
         assert_eq!(bull[8], 1.0);
         assert_eq!(bull[9], 0.0);
     }
+
+    #[test]
+    fn test_smc_advanced_edge_and_fail_closed_branches() {
+        // Equal levels: invalid ptr/min_touches, n=0
+        let mut gids = [0i32; 2];
+        let mut avgs = [0.0; 2];
+        let mut ltols = [0.0; 2];
+        let mut cnts = [0u32; 2];
+        let mut ng = 0usize;
+        assert_eq!(
+            monika_detect_equal_levels_f64(core::ptr::null(), core::ptr::null(), 1, 2, gids.as_mut_ptr(), avgs.as_mut_ptr(), ltols.as_mut_ptr(), cnts.as_mut_ptr(), 2, &mut ng),
+            -1
+        );
+        assert_eq!(
+            monika_detect_equal_levels_f64(core::ptr::null(), core::ptr::null(), 0, 2, core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut(), 0, &mut ng),
+            0
+        );
+        assert_eq!(ng, 0);
+
+        // Equal levels: single-item group skipped when min_touches=2, plus trailing valid group flush
+        let prices = [100.0, 200.0, 200.01];
+        let tols = [0.05, 0.05, 0.05];
+        assert_eq!(
+            monika_detect_equal_levels_f64(prices.as_ptr(), tols.as_ptr(), 3, 2, gids.as_mut_ptr(), avgs.as_mut_ptr(), ltols.as_mut_ptr(), cnts.as_mut_ptr(), 2, &mut ng),
+            0
+        );
+        assert_eq!(ng, 1);
+        assert_eq!(
+            monika_detect_equal_levels_f64(prices.as_ptr(), tols.as_ptr(), 3, 10, gids.as_mut_ptr(), avgs.as_mut_ptr(), ltols.as_mut_ptr(), cnts.as_mut_ptr(), 2, &mut ng),
+            0
+        );
+        assert_eq!(ng, 0);
+
+        // Breaker block: fail-closed + n_bars=0 + n_obs=0 + bearish OB + invalid OBs + capacity -2
+        let (mut oi, mut bb, mut nd, mut rt, mut sw, mut cnt) = ([0; 2], [0; 2], [0; 2], [0; 2], [0; 2], 0);
+        assert_eq!(
+            monika_detect_breaker_blocks_f64(
+                core::ptr::null(), core::ptr::null(), core::ptr::null(), core::ptr::null(), 0,
+                core::ptr::null(), core::ptr::null(), 0, core::ptr::null(), core::ptr::null(), 0,
+                core::ptr::null(), core::ptr::null(), core::ptr::null(), core::ptr::null(), 0,
+                oi.as_mut_ptr(), bb.as_mut_ptr(), nd.as_mut_ptr(), rt.as_mut_ptr(), sw.as_mut_ptr(), 2, &mut cnt
+            ),
+            0
+        );
+        assert_eq!(cnt, 0);
+        assert_eq!(
+            monika_detect_breaker_blocks_f64(
+                core::ptr::null(), core::ptr::null(), core::ptr::null(), core::ptr::null(), 2,
+                core::ptr::null(), core::ptr::null(), 0, core::ptr::null(), core::ptr::null(), 0,
+                core::ptr::null(), core::ptr::null(), core::ptr::null(), core::ptr::null(), 1,
+                oi.as_mut_ptr(), bb.as_mut_ptr(), nd.as_mut_ptr(), rt.as_mut_ptr(), sw.as_mut_ptr(), 2, &mut cnt
+            ),
+            -1
+        );
+
+        let highs = [100.0, 101.0, 102.0, 104.0, 103.5, 101.5];
+        let lows = [98.0, 99.0, 100.0, 101.0, 100.5, 100.0];
+        let closes = [99.0, 100.0, 101.0, 103.5, 102.0, 101.2];
+        let bts = [10i64, 20, 30, 40, 50, 60];
+        let hs_ts = [15i64, 25];
+        let hs_pr = [101.0, 103.0];
+        // Include: zero-price OB, out-of-range OB start, bad dir=9, unbroken bull OB, valid bearish OB broken upward
+        let ob_start = [1usize, 99, 1, 0, 1];
+        let ob_dir = [1u8, 1, 9, 1, 2];
+        let ob_hi = [0.0, 101.0, 101.0, 200.0, 102.0];
+        let ob_lo = [0.0, 99.0, 99.0, 190.0, 100.0];
+        // Note: OB[3] (bull, low=190) is also broken because closes[0..6] <= 103.5 < 190, so cnt == 2.
+        assert_eq!(
+            monika_detect_breaker_blocks_f64(
+                highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), bts.as_ptr(), 6,
+                core::ptr::null(), core::ptr::null(), 0,
+                hs_ts.as_ptr(), hs_pr.as_ptr(), 2,
+                ob_start.as_ptr(), ob_dir.as_ptr(), ob_hi.as_ptr(), ob_lo.as_ptr(), 5,
+                oi.as_mut_ptr(), bb.as_mut_ptr(), nd.as_mut_ptr(), rt.as_mut_ptr(), sw.as_mut_ptr(), 0, &mut cnt
+            ),
+            -2
+        );
+        assert_eq!(cnt, 2);
+        assert_eq!(
+            monika_detect_breaker_blocks_f64(
+                highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), bts.as_ptr(), 6,
+                core::ptr::null(), core::ptr::null(), 0,
+                hs_ts.as_ptr(), hs_pr.as_ptr(), 2,
+                ob_start.as_ptr(), ob_dir.as_ptr(), ob_hi.as_ptr(), ob_lo.as_ptr(), 5,
+                oi.as_mut_ptr(), bb.as_mut_ptr(), nd.as_mut_ptr(), rt.as_mut_ptr(), sw.as_mut_ptr(), 2, &mut cnt
+            ),
+            0
+        );
+        assert_eq!(nd[1], 1);
+        assert_eq!(sw[1], 1);
+        // Unbroken OB + swing after broken_ts + zero-count breaker output
+        assert_eq!(
+            monika_detect_breaker_blocks_f64(
+                highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), bts.as_ptr(), 6,
+                core::ptr::null(), core::ptr::null(), 0,
+                [15i64, 999].as_ptr(), hs_pr.as_ptr(), 2,
+                [0usize].as_ptr(), [1u8].as_ptr(), [105.0].as_ptr(), [1.0].as_ptr(), 1,
+                oi.as_mut_ptr(), bb.as_mut_ptr(), nd.as_mut_ptr(), rt.as_mut_ptr(), sw.as_mut_ptr(), 2, &mut cnt
+            ),
+            0
+        );
+        assert_eq!(cnt, 0);
+        assert_eq!(
+            monika_detect_breaker_blocks_f64(
+                highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), bts.as_ptr(), 6,
+                core::ptr::null(), core::ptr::null(), 0,
+                [15i64, 999].as_ptr(), hs_pr.as_ptr(), 2,
+                [1usize].as_ptr(), [2u8].as_ptr(), [102.0].as_ptr(), [100.0].as_ptr(), 1,
+                oi.as_mut_ptr(), bb.as_mut_ptr(), nd.as_mut_ptr(), rt.as_mut_ptr(), sw.as_mut_ptr(), 2, &mut cnt
+            ),
+            0
+        );
+        assert_eq!(cnt, 1);
+
+        // Rasterizer: invalid ptr, n_bars=0, n_zones=0, base_idx>=n_bars, s>=n_bars, empty interval
+        let mut bull = [0.0; 4];
+        let mut bear = [0.0; 4];
+        let ts = [10i64, 20, 30, 40];
+        assert_eq!(
+            monika_smc_rasterize_active_masks_i64(core::ptr::null(), 4, ts.as_ptr(), core::ptr::null(), [1u8].as_ptr(), 1, 0, 0, bull.as_mut_ptr(), bear.as_mut_ptr(), 4),
+            -1
+        );
+        assert_eq!(
+            monika_smc_rasterize_active_masks_i64(core::ptr::null(), 0, core::ptr::null(), core::ptr::null(), core::ptr::null(), 0, 0, 0, core::ptr::null_mut(), core::ptr::null_mut(), 0),
+            0
+        );
+        assert_eq!(
+            monika_smc_rasterize_active_masks_i64(ts.as_ptr(), 4, core::ptr::null(), core::ptr::null(), core::ptr::null(), 0, 0, 0, bull.as_mut_ptr(), bear.as_mut_ptr(), 4),
+            0
+        );
+        assert_eq!(
+            monika_smc_rasterize_active_masks_i64(ts.as_ptr(), 4, [999i64, 50, 20, 10].as_ptr(), [1000i64, 60, 20, 30].as_ptr(), [1u8, 2, 1, 3].as_ptr(), 4, 0, 0, bull.as_mut_ptr(), bear.as_mut_ptr(), 4),
+            0
+        );
+        // Active bearish zone interval [10, 30) hits diff_bear[i_end] -= 1
+        assert_eq!(
+            monika_smc_rasterize_active_masks_i64(ts.as_ptr(), 4, [10i64].as_ptr(), [30i64].as_ptr(), [2u8].as_ptr(), 1, 0, 0, bull.as_mut_ptr(), bear.as_mut_ptr(), 4),
+            0
+        );
+        assert_eq!(bear, [1.0, 1.0, 0.0, 0.0]);
+        assert_eq!(
+            monika_smc_rasterize_active_masks_i64(ts.as_ptr(), 4, [999i64].as_ptr(), core::ptr::null(), [1u8].as_ptr(), 1, 1, 2, bull.as_mut_ptr(), bear.as_mut_ptr(), 4),
+            0
+        );
+    }
 }

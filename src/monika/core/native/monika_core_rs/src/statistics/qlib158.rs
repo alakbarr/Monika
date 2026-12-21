@@ -154,10 +154,9 @@ fn rolling_extrema_and_arg(arr: &[f64], w: usize, is_max: bool) -> (Vec<f64>, Ve
         }
         dq.push_back(i);
         if i + 1 >= w && (i as isize - w_i) >= last_bad {
-            if let Some(&best) = dq.front() {
-                vals[i] = arr[best];
-                idxs[i] = (best - (i + 1 - w)) as f64;
-            }
+            let best = dq.front().copied().unwrap_or(i);
+            vals[i] = arr[best];
+            idxs[i] = (best - (i + 1 - w)) as f64;
         }
     }
     (vals, idxs)
@@ -445,12 +444,7 @@ fn eval_qlib158_into(
             .iter()
             .map(|&v| {
                 if v.is_finite() && v > -1.0 {
-                    let lv = v.ln_1p();
-                    if lv.is_finite() {
-                        lv
-                    } else {
-                        f64::NAN
-                    }
+                    v.ln_1p()
                 } else {
                     f64::NAN
                 }
@@ -468,10 +462,7 @@ fn eval_qlib158_into(
             if volume[i].is_finite() && volume[i - 1].is_finite() {
                 let vr = safe_div(volume[i] + 1.0, volume[i - 1] + 1.0);
                 if vr.is_finite() && vr > 0.0 {
-                    let lv = vr.ln();
-                    if lv.is_finite() {
-                        lvr[i] = lv;
-                    }
+                    lvr[i] = vr.ln();
                 }
             }
         }
@@ -948,5 +939,53 @@ mod tests {
         // rank5 (slot 59 -> row 0) is valid at bars 4 & 5, NaN at bar 6; rsv5 (slot 64 -> row 1) is NaN across all 7 bars
         assert!(rsv_res[4].is_finite() && rsv_res[5].is_finite() && rsv_res[6].is_nan());
         assert!(rsv_res[7..14].iter().all(|v| v.is_nan()));
+
+        // Cover overflow check, only-lo quantile, only-dn cnt, zero-close/vol branches
+        let mut q_lo_only = [0u8; QLIB158_FACTOR_COUNT];
+        q_lo_only[9 + 13 * 5] = 1; // qtld5
+        q_lo_only[9 + 18 * 5] = 1; // cntd5
+        q_lo_only[9 + 16 * 5] = 1; // cntp5
+        q_lo_only[9 + 25 * 5] = 1; // vsump5
+        q_lo_only[9 + 26 * 5] = 1; // vsumn5
+        let out_q = qlib158_batch(&arr_o, &arr_h, &arr_l, &arr_c, &arr_v, &q_lo_only).unwrap();
+        assert_eq!(out_q.len(), 5 * 7);
+        assert!(out_q[6].is_finite());
+
+        let mut all_mask = [1u8; QLIB158_FACTOR_COUNT];
+        all_mask[0] = 1;
+        let zero_c = [0.0, 10.0, 0.0, 5.0, 5.0, 0.0, 10.0];
+        let zero_v = [0.0, 0.0, 100.0, 0.0, 50.0, 0.0, 10.0];
+        let out_z = qlib158_batch(&arr_o, &arr_h, &arr_l, &zero_c, &zero_v, &all_mask).unwrap();
+        assert_eq!(out_z.len(), QLIB158_FACTOR_COUNT * 7);
+
+        let huge_out = (isize::MAX as usize) / std::mem::size_of::<f64>();
+        assert_eq!(monika_qlib158_batch_f64(p, p, p, p, p, huge_out, all_mask.as_ptr(), op, QLIB158_FACTOR_COUNT), -1);
+        // Overflow in arv product (ret.abs() * vol -> Inf)
+        let mut arv_mask = [0u8; QLIB158_FACTOR_COUNT];
+        arv_mask[9 + 25 * 5] = 1;
+        let _ = qlib158_batch(&[1.0, 10.0], &[1.0, 10.0], &[1.0, 10.0], &[1.0, 10.0], &[1e308, 1e308], &arv_mask).unwrap();
+
+        // Cover n >= 512 parallel chunking branch + qtld-only/cntd-only masks
+        let n_big = 520usize;
+        let ob: Vec<f64> = (0..n_big).map(|i| 100.0 + (i as f64 * 0.1).sin()).collect();
+        let hb: Vec<f64> = ob.iter().map(|v| v + 1.0).collect();
+        let lb: Vec<f64> = ob.iter().map(|v| v - 1.0).collect();
+        let cb: Vec<f64> = (0..n_big).map(|i| ob[i] + if i % 3 == 0 { -0.5 } else { 0.5 }).collect();
+        let vb: Vec<f64> = (0..n_big).map(|i| 100.0 + (i % 7) as f64 * 10.0).collect();
+        let out_big = qlib158_batch(&ob, &hb, &lb, &cb, &vb, &all_mask).unwrap();
+        assert_eq!(out_big.len(), QLIB158_FACTOR_COUNT * n_big);
+        let mut dn_only = [0u8; QLIB158_FACTOR_COUNT];
+        dn_only[9 + 18 * 5] = 1; // cntd5 only
+        dn_only[9 + 9 * 5] = 1; // qtld5 only (fam 9)
+        dn_only[9 + 1 * 5] = 1; // ma5 only (hits std/beta false branches)
+        let out_dn = qlib158_batch(&ob, &hb, &lb, &cb, &vb, &dn_only).unwrap();
+        assert_eq!(out_dn.len(), 3 * n_big);
+        let mut up_only = [0u8; QLIB158_FACTOR_COUNT];
+        up_only[9 + 17 * 5] = 1; // cntp5 only (hits need_dn false)
+        up_only[9 + 8 * 5] = 1; // qtlu5 only (hits need_lo false)
+        up_only[9 + 2 * 5] = 1; // std5 only (hits ma/beta false)
+        up_only[9 + 25 * 5] = 1; // wvma5
+        let out_up = qlib158_batch(&ob, &hb, &lb, &cb, &vb, &up_only).unwrap();
+        assert_eq!(out_up.len(), 4 * n_big);
     }
 }

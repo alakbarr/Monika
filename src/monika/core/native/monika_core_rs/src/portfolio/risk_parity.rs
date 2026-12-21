@@ -66,14 +66,9 @@ pub fn solve_risk_parity(cov: &[f64], n: usize, max_iter: usize) -> Result<Vec<f
     }
 
     let mut out_weights = vec![0.0; n];
-    if sum_w.is_finite() && sum_w > 1e-12 {
-        for i in 0..n {
-            out_weights[i] = w[i] / sum_w;
-        }
-    } else {
-        out_weights.fill(1.0 / (n as f64));
+    for i in 0..n {
+        out_weights[i] = w[i] / sum_w;
     }
-
     Ok(out_weights)
 }
 
@@ -159,5 +154,13 @@ mod tests {
         assert!(solve_risk_parity(&cov, 0, 10).is_err());
         assert!(solve_risk_parity(&cov, usize::MAX, 10).is_err());
         assert!(solve_risk_parity(&[0.04], 2, 10).is_err());
+        assert!(solve_risk_parity(&[0.0001, 1e308, 0.0, 0.0001], 2, 10).is_err());
+        let zero_cov = [0.0; 4];
+        let wz = solve_risk_parity(&zero_cov, 2, 10).unwrap();
+        assert!((wz[0] - 0.5).abs() < 1e-12);
+        // Huge variance disparity drives w[1] below 1e-6 floor
+        let disp_cov = [1e-4, 0.0, 0.0, 1e14];
+        let wd = solve_risk_parity(&disp_cov, 2, 100).unwrap();
+        assert!(wd[0] > 0.9999 && wd[1] > 0.0);
     }
 }

@@ -561,8 +561,7 @@ fn compute_one_factor(
                         f64::NAN
                     } else {
                         let ec = exp[i].clamp(-50.0, 50.0);
-                        let res = sign_np(base[i]) * base[i].abs().powf(ec);
-                        if res.is_finite() { res } else { f64::NAN }
+                        sign_np(base[i]) * base[i].abs().powf(ec)
                     }
                 })
                 .collect()
@@ -721,12 +720,10 @@ pub extern "C" fn monika_alpha_1d_batch_f64(
                                 vals[i] = f64::NAN;
                             }
                         }
-                        if warmup > 0 {
-                            if len < warmup {
-                                vals.fill(f64::NAN);
-                            } else if warmup > 1 {
-                                vals[..(warmup - 1)].fill(f64::NAN);
-                            }
+                        if len < warmup {
+                            vals.fill(f64::NAN);
+                        } else if warmup > 1 {
+                            vals[..(warmup - 1)].fill(f64::NAN);
                         }
                         out_chunk[local_i * len..(local_i + 1) * len].copy_from_slice(&vals);
                     }
@@ -769,6 +766,89 @@ mod tests {
                 n, [27u32].as_ptr(), 1, out.as_mut_ptr(), n
             ),
             -1
+        );
+
+        // Cover helper edge branches: short series, NaN/Inf, zero denom, negative vol, overflow, null, empty, fid=99
+        let tiny = [1.0, 2.0];
+        assert!(delay(&tiny, 5).iter().all(|v| v.is_nan()));
+        assert!(delta(&tiny, 5).iter().all(|v| v.is_nan()));
+        assert!(ts_sum(&tiny, 0).iter().all(|v| v.is_nan()));
+        assert!(ts_std(&tiny, 1).iter().all(|v| v.is_nan()));
+        assert!(ts_std(&[1.0, f64::NAN, 2.0, 3.0], 2)[1].is_nan());
+        assert!(ts_min(&tiny, 0).iter().all(|v| v.is_nan()));
+        assert!(ts_max(&tiny, 0).iter().all(|v| v.is_nan()));
+        assert!(decay_linear(&tiny, 0).iter().all(|v| v.is_nan()));
+        assert!(ts_rank(&tiny, 0).iter().all(|v| v.is_nan()));
+        assert!(ts_corr(&tiny, &tiny, 1).iter().all(|v| v.is_nan()));
+        assert!(ts_corr(&[1.0, 2.0, 3.0], &[2.0, 4.0, 6.0], 2)[2].is_finite());
+        assert!(ts_corr(&[1.0, 1.0, 1.0], &[2.0, 2.0, 2.0], 2)[2].is_nan());
+        // Factor 2 NaN close where adv20 >= vol, factor 7 x > 0.05 ramp (needs >= 200 bars for delta(m100,100)), factor 16/18
+        let jmp_c: Vec<f64> = (0..220).map(|i| 100.0 + (i as f64) * 10.0).collect();
+        let jmp_v = vec![10.0; 220];
+        let mut c2 = jmp_c.clone();
+        c2[30] = f64::NAN;
+        let _ = compute_one_factor(2, &jmp_c, &jmp_c, &jmp_c, &c2, &jmp_v, &jmp_c);
+        let _ = compute_one_factor(7, &jmp_c, &jmp_c, &jmp_c, &jmp_c, &jmp_v, &jmp_c);
+        let big_c = vec![1e200; 120];
+        let _ = compute_one_factor(16, &big_c, &big_c, &big_c, &big_c, &jmp_v, &big_c);
+        let _ = compute_one_factor(18, &big_c, &big_c, &big_c, &big_c, &jmp_v, &big_c);
+        assert!(safe_div(f64::MAX, 1e-300).is_nan());
+        assert_eq!(sign_np(0.0), 0.0);
+        assert!(max_nan(f64::NAN, 1.0).is_nan());
+        assert!(min_nan(f64::NAN, 1.0).is_nan());
+        assert!(safe_div(1.0, 0.0).is_nan());
+        assert!(compute_one_factor(99, &open, &high, &low, &close, &vol, &vwap).iter().all(|v| v.is_nan()));
+
+        // Short length (< warmup) + NaN + zero close + negative vol across all 27 factors
+        let mut o_edge = open[..20].to_vec();
+        let mut h_edge = high[..20].to_vec();
+        let mut l_edge = low[..20].to_vec();
+        let mut c_edge = close[..20].to_vec();
+        let mut v_edge = vol[..20].to_vec();
+        let mut w_edge = vwap[..20].to_vec();
+        c_edge[2] = 0.0;
+        v_edge[3] = -1.0;
+        w_edge[4] = f64::NAN;
+        let mut out_short = vec![0.0; 27 * 20];
+        assert_eq!(
+            monika_alpha_1d_batch_f64(
+                o_edge.as_ptr(), h_edge.as_ptr(), l_edge.as_ptr(), c_edge.as_ptr(), v_edge.as_ptr(), w_edge.as_ptr(),
+                20, fids.as_ptr(), 27, out_short.as_mut_ptr(), out_short.len()
+            ),
+            0
+        );
+        // Also cover fid 0..27 overflow, null, empty
+        o_edge[0] = f64::NAN;
+        h_edge[0] = f64::NAN;
+        l_edge[0] = f64::NAN;
+        c_edge[1] = f64::NAN; // fid=10 ignores close, hits col_mask NaN propagation guard
+        assert_eq!(
+            monika_alpha_1d_batch_f64(
+                o_edge.as_ptr(), h_edge.as_ptr(), l_edge.as_ptr(), c_edge.as_ptr(), v_edge.as_ptr(), w_edge.as_ptr(),
+                20, fids.as_ptr(), 27, out_short.as_mut_ptr(), out_short.len()
+            ),
+            0
+        );
+        assert_eq!(
+            monika_alpha_1d_batch_f64(
+                open.as_ptr(), high.as_ptr(), low.as_ptr(), close.as_ptr(), vol.as_ptr(), vwap.as_ptr(),
+                usize::MAX, fids.as_ptr(), 2, out.as_mut_ptr(), 2
+            ),
+            -1
+        );
+        assert_eq!(
+            monika_alpha_1d_batch_f64(
+                core::ptr::null(), high.as_ptr(), low.as_ptr(), close.as_ptr(), vol.as_ptr(), vwap.as_ptr(),
+                10, fids.as_ptr(), 1, out.as_mut_ptr(), 10
+            ),
+            -1
+        );
+        assert_eq!(
+            monika_alpha_1d_batch_f64(
+                core::ptr::null(), core::ptr::null(), core::ptr::null(), core::ptr::null(), core::ptr::null(), core::ptr::null(),
+                0, core::ptr::null(), 0, core::ptr::null_mut(), 0
+            ),
+            0
         );
     }
 }

@@ -7,13 +7,9 @@ use std::slice;
 
 pub fn ts_rank(arr: &[f64], window: usize) -> Result<Vec<f64>> {
     let len = arr.len();
-    if len < window || window == 0 {
-        return Err(MonikaError::InvalidWindow);
-    }
     let mut out = vec![f64::NAN; len];
-    let code = monika_ts_rank_f64(arr.as_ptr(), len, window, out.as_mut_ptr());
-    if code != 0 {
-        return Err(MonikaError::MathError("TS rank calculation failed".into()));
+    if monika_ts_rank_f64(arr.as_ptr(), len, window, out.as_mut_ptr()) != 0 {
+        return Err(MonikaError::InvalidWindow);
     }
     Ok(out)
 }
@@ -78,13 +74,9 @@ pub extern "C" fn monika_ts_rank_f64(
 
 pub fn decay_linear(arr: &[f64], window: usize) -> Result<Vec<f64>> {
     let len = arr.len();
-    if len < window || window == 0 {
-        return Err(MonikaError::InvalidWindow);
-    }
     let mut out = vec![f64::NAN; len];
-    let code = monika_decay_linear_f64(arr.as_ptr(), len, window, out.as_mut_ptr());
-    if code != 0 {
-        return Err(MonikaError::MathError("Decay linear calculation failed".into()));
+    if monika_decay_linear_f64(arr.as_ptr(), len, window, out.as_mut_ptr()) != 0 {
+        return Err(MonikaError::InvalidWindow);
     }
     Ok(out)
 }
@@ -141,13 +133,12 @@ pub extern "C" fn monika_decay_linear_f64(
 
 pub fn rolling_corr(x: &[f64], y: &[f64], window: usize) -> Result<Vec<f64>> {
     let len = x.len();
-    if len != y.len() || len < window || window < 2 {
+    if len != y.len() {
         return Err(MonikaError::InvalidWindow);
     }
     let mut out = vec![f64::NAN; len];
-    let code = monika_rolling_corr_f64(x.as_ptr(), y.as_ptr(), len, window, out.as_mut_ptr());
-    if code != 0 {
-        return Err(MonikaError::MathError("Rolling corr calculation failed".into()));
+    if monika_rolling_corr_f64(x.as_ptr(), y.as_ptr(), len, window, out.as_mut_ptr()) != 0 {
+        return Err(MonikaError::InvalidWindow);
     }
     Ok(out)
 }
@@ -234,13 +225,9 @@ pub extern "C" fn monika_rolling_corr_f64(
 
 pub fn ts_argmax(arr: &[f64], window: usize) -> Result<Vec<f64>> {
     let len = arr.len();
-    if len < window || window < 1 {
-        return Err(MonikaError::InvalidWindow);
-    }
     let mut out = vec![f64::NAN; len];
-    let code = monika_ts_argmax_f64(arr.as_ptr(), len, window, out.as_mut_ptr());
-    if code != 0 {
-        return Err(MonikaError::MathError("TS argmax calculation failed".into()));
+    if monika_ts_argmax_f64(arr.as_ptr(), len, window, out.as_mut_ptr()) != 0 {
+        return Err(MonikaError::InvalidWindow);
     }
     Ok(out)
 }
@@ -288,13 +275,9 @@ pub extern "C" fn monika_ts_argmax_f64(
 
 pub fn ts_argmin(arr: &[f64], window: usize) -> Result<Vec<f64>> {
     let len = arr.len();
-    if len < window || window < 1 {
-        return Err(MonikaError::InvalidWindow);
-    }
     let mut out = vec![f64::NAN; len];
-    let code = monika_ts_argmin_f64(arr.as_ptr(), len, window, out.as_mut_ptr());
-    if code != 0 {
-        return Err(MonikaError::MathError("TS argmin calculation failed".into()));
+    if monika_ts_argmin_f64(arr.as_ptr(), len, window, out.as_mut_ptr()) != 0 {
+        return Err(MonikaError::InvalidWindow);
     }
     Ok(out)
 }
@@ -346,13 +329,9 @@ pub extern "C" fn monika_ts_argmin_f64(
 
 pub fn ts_mean(arr: &[f64], window: usize) -> Result<Vec<f64>> {
     let len = arr.len();
-    if len < window || window == 0 {
-        return Err(MonikaError::InvalidWindow);
-    }
     let mut out = vec![f64::NAN; len];
-    let code = monika_ts_mean_f64(arr.as_ptr(), len, window, out.as_mut_ptr());
-    if code != 0 {
-        return Err(MonikaError::MathError("TS mean failed".into()));
+    if monika_ts_mean_f64(arr.as_ptr(), len, window, out.as_mut_ptr()) != 0 {
+        return Err(MonikaError::InvalidWindow);
     }
     Ok(out)
 }
@@ -396,13 +375,9 @@ pub extern "C" fn monika_ts_mean_f64(
 
 pub fn ts_sum(arr: &[f64], window: usize) -> Result<Vec<f64>> {
     let len = arr.len();
-    if len < window || window == 0 {
-        return Err(MonikaError::InvalidWindow);
-    }
     let mut out = vec![f64::NAN; len];
-    let code = monika_ts_sum_f64(arr.as_ptr(), len, window, out.as_mut_ptr());
-    if code != 0 {
-        return Err(MonikaError::MathError("TS sum failed".into()));
+    if monika_ts_sum_f64(arr.as_ptr(), len, window, out.as_mut_ptr()) != 0 {
+        return Err(MonikaError::InvalidWindow);
     }
     Ok(out)
 }
@@ -449,13 +424,9 @@ pub extern "C" fn monika_ts_sum_f64(
 
 pub fn ts_std(arr: &[f64], window: usize) -> Result<Vec<f64>> {
     let len = arr.len();
-    if len < window || window < 2 {
-        return Err(MonikaError::InvalidWindow);
-    }
     let mut out = vec![f64::NAN; len];
-    let code = monika_ts_std_f64(arr.as_ptr(), len, window, out.as_mut_ptr());
-    if code != 0 {
-        return Err(MonikaError::MathError("TS std failed".into()));
+    if monika_ts_std_f64(arr.as_ptr(), len, window, out.as_mut_ptr()) != 0 {
+        return Err(MonikaError::InvalidWindow);
     }
     Ok(out)
 }
@@ -513,13 +484,9 @@ pub extern "C" fn monika_ts_std_f64(
 
 pub fn ts_max(arr: &[f64], window: usize) -> Result<Vec<f64>> {
     let len = arr.len();
-    if len < window || window == 0 {
-        return Err(MonikaError::InvalidWindow);
-    }
     let mut out = vec![f64::NAN; len];
-    let code = monika_ts_max_f64(arr.as_ptr(), len, window, out.as_mut_ptr());
-    if code != 0 {
-        return Err(MonikaError::MathError("TS max failed".into()));
+    if monika_ts_max_f64(arr.as_ptr(), len, window, out.as_mut_ptr()) != 0 {
+        return Err(MonikaError::InvalidWindow);
     }
     Ok(out)
 }
@@ -564,13 +531,9 @@ pub extern "C" fn monika_ts_max_f64(
 
 pub fn ts_min(arr: &[f64], window: usize) -> Result<Vec<f64>> {
     let len = arr.len();
-    if len < window || window == 0 {
-        return Err(MonikaError::InvalidWindow);
-    }
     let mut out = vec![f64::NAN; len];
-    let code = monika_ts_min_f64(arr.as_ptr(), len, window, out.as_mut_ptr());
-    if code != 0 {
-        return Err(MonikaError::MathError("TS min failed".into()));
+    if monika_ts_min_f64(arr.as_ptr(), len, window, out.as_mut_ptr()) != 0 {
+        return Err(MonikaError::InvalidWindow);
     }
     Ok(out)
 }
@@ -736,6 +699,10 @@ mod tests {
     fn test_monika_ts_max_c_abi_fail_closed() {
         assert_rolling_kernel_c_abi("ts_max", monika_ts_max_f64, 1);
         assert!(ts_max(&[1.0, 2.0], 0).is_err());
+        let inc = [1.0, 2.0, 3.0, 4.0];
+        assert_eq!(ts_max(&inc, 3).unwrap()[3], 4.0);
+        let dec = [4.0, 3.0, 2.0, 1.0];
+        assert_eq!(ts_max(&dec, 3).unwrap()[3], 3.0);
     }
 
     #[test]
@@ -753,6 +720,7 @@ mod tests {
         assert!(rolling_corr(&arr, &y, 2).unwrap()[1].is_finite());
         assert!(rolling_corr(&[1.0, 1.0, 1.0], &y[..3], 2).unwrap()[1].is_nan());
         assert!(rolling_corr(&arr, &y[..2], 2).is_err());
+        assert!(rolling_corr(&arr, &y, 1).is_err());
 
         assert_eq!(monika_rolling_corr_f64(std::ptr::null(), y.as_ptr(), 4, 2, out.as_mut_ptr()), -1);
         assert_eq!(monika_rolling_corr_f64(arr.as_ptr(), std::ptr::null(), 4, 2, out.as_mut_ptr()), -1);

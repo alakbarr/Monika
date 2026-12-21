@@ -69,11 +69,7 @@ pub fn compute_equity_and_drawdown(
         if equity > peak {
             peak = equity;
         }
-        let dd = if peak > 0.0 {
-            ((peak - equity) / peak) * 100.0
-        } else {
-            0.0
-        };
+        let dd = ((peak - equity) / peak) * 100.0;
         if dd > max_dd {
             max_dd = dd;
         }
@@ -91,9 +87,6 @@ pub fn compute_performance_summary(
     let n = returns.len();
     if n == 0 {
         return Ok(PerformanceSummaryMetrics::default());
-    }
-    if n > i32::MAX as usize {
-        return Err(MonikaError::InvalidLength);
     }
 
     let mut winning_trades = 0i32;
@@ -129,11 +122,7 @@ pub fn compute_performance_summary(
         if equity > peak {
             peak = equity;
         }
-        let dd = if peak > 0.0 {
-            ((peak - equity) / peak) * 100.0
-        } else {
-            0.0
-        };
+        let dd = ((peak - equity) / peak) * 100.0;
         if dd > max_dd {
             max_dd = dd;
         }
@@ -300,7 +289,7 @@ mod tests {
         assert_eq!(monika_sim_performance_summary_f64(rets.as_ptr(), (i32::MAX as usize) + 1, &mut metrics), -1);
         assert_eq!(monika_sim_performance_summary_f64(rets.as_ptr(), 3, &mut metrics), 0);
         assert_eq!(metrics.total_trades, 3);
-        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MAX] {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MAX, 1e200] {
             let bad_arr = [bad, bad];
             assert_eq!(monika_sim_performance_summary_f64(bad_arr.as_ptr(), 2, &mut metrics), -1);
         }
@@ -335,5 +324,10 @@ mod tests {
         }
         assert!(compute_equity_and_drawdown(&[], &mut [], &mut []).is_err());
         assert!(compute_equity_and_drawdown(&rets, &mut [0.0; 2], &mut dd).is_err());
+        assert!(compute_equity_and_drawdown(&[f64::MAX, f64::MAX], &mut [0.0; 2], &mut [0.0; 2]).is_err());
+        let mut eq0 = [0.0; 2];
+        let mut dd0 = [0.0; 2];
+        assert!(compute_equity_and_drawdown(&[-1.0, 0.0], &mut eq0, &mut dd0).is_ok());
+        assert_eq!(dd0[1], 100.0);
     }
 }

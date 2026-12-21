@@ -173,5 +173,6 @@ mod tests {
         let two_p = [100.0, 101.0];
         let two_v = [1e30, 1e30];
         assert!(monika_vpin_fractional_f64(two_p.as_ptr(), two_v.as_ptr(), 2, 1.0, 2).is_nan());
+        assert!(monika_vpin_fractional_f64(two_p.as_ptr(), [1e-13, 1e-13].as_ptr(), 2, 1e-13, 1).is_nan());
     }
 }

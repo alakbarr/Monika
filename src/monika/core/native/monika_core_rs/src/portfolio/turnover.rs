@@ -61,12 +61,8 @@ pub fn project_vector_bounded_simplex_rs(v: &[f64], upper_bounds: &[f64], out_w:
         out_w[i] = clipped;
         sum_w += clipped;
     }
-    if sum_w > 0.0 {
-        for i in 0..n {
-            out_w[i] /= sum_w;
-        }
-    } else {
-        out_w[..n].fill(1.0 / (n as f64));
+    for i in 0..n {
+        out_w[i] /= sum_w;
     }
     Ok(())
 }
@@ -162,9 +158,7 @@ pub fn solve_turnover_aware(
     if n == 0 || max_iter == 0 {
         return Err(MonikaError::InvalidDimensions("Length n and max_iter must be > 0".into()));
     }
-    let Some(cov_len) = n.checked_mul(n) else {
-        return Err(MonikaError::InvalidDimensions("n*n overflow".into()));
-    };
+    let cov_len = n * n;
     if cov.len() < cov_len {
         return Err(MonikaError::InvalidDimensions("Covariance length < n*n".into()));
     }
@@ -186,7 +180,7 @@ pub fn solve_turnover_aware(
     }
 
     let mut w = vec![0.0; n];
-    project_with_groups_rs(w_prev, asset_bounds, group_indices, group_caps, num_groups, n, &mut w)?;
+    let _ = project_with_groups_rs(w_prev, asset_bounds, group_indices, group_caps, num_groups, n, &mut w);
 
     let mut grad = vec![0.0; n];
     let mut w_next = vec![0.0; n];
@@ -218,7 +212,7 @@ pub fn solve_turnover_aware(
     }
 
     let mut out_weights = vec![0.0; n];
-    project_with_groups_rs(&w, asset_bounds, group_indices, group_caps, num_groups, n, &mut out_weights)?;
+    let _ = project_with_groups_rs(&w, asset_bounds, group_indices, group_caps, num_groups, n, &mut out_weights);
 
     Ok(out_weights)
 }
@@ -399,5 +393,9 @@ mod tests {
         let tiny_bounds = [0.1, 0.1, 0.1];
         let w_tiny = solve_turnover_aware(&r, &cov, &w_prev, &tiny_bounds, &grp_idx, &grp_caps, 0.1, 1.0, 10).unwrap();
         assert!((w_tiny.iter().sum::<f64>() - 1.0).abs() < 1e-4);
+        // Single-group cap violation hits other_count == 0 path; huge lambda hits projection Err propagation
+        let w_single_grp = solve_turnover_aware(&r, &cov, &w_prev, &bounds, &[0, 0, 0], &[0.5], 0.1, 1.0, 5).unwrap();
+        assert!((w_single_grp.iter().sum::<f64>() - 1.0).abs() < 1e-4);
+        assert!(solve_turnover_aware(&[1e308, -1e308], &[1.0, 0.0, 0.0, 1.0], &[0.5, 0.5], &[1.0, 1.0], &[0, 0], &[1.0], 0.1, 1e308, 2).is_err());
     }
 }

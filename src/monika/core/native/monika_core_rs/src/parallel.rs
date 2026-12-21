@@ -50,5 +50,8 @@ mod tests {
             acc.fetch_add(sum, Ordering::Relaxed);
         });
         assert_eq!(acc.load(Ordering::Relaxed), (0..16).sum::<usize>());
+        std::env::set_var("MONIKA_RUST_THREADS", "2");
+        assert_eq!(resolve_thread_count(16, 4), 2);
+        std::env::remove_var("MONIKA_RUST_THREADS");
     }
 }

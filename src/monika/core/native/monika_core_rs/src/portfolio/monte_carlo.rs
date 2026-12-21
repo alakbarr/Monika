@@ -109,11 +109,9 @@ pub extern "C" fn monika_eval_equity_paths_f64(
             if eq < min_eq {
                 min_eq = eq;
             }
-            if running_max > 0.0 {
-                let dd = (running_max - eq) / running_max;
-                if dd > max_dd {
-                    max_dd = dd;
-                }
+            let dd = (running_max - eq) / running_max;
+            if dd > max_dd {
+                max_dd = dd;
             }
         }
 
@@ -219,11 +217,9 @@ impl McPathTracker {
                 if self.eq < self.min_eq {
                     self.min_eq = self.eq;
                 }
-                if self.running_max > 0.0 {
-                    let dd = (self.running_max - self.eq) / self.running_max;
-                    if dd > self.max_dd {
-                        self.max_dd = dd;
-                    }
+                let dd = (self.running_max - self.eq) / self.running_max;
+                if dd > self.max_dd {
+                    self.max_dd = dd;
                 }
                 return;
             }
@@ -469,6 +465,14 @@ mod tests {
 
         assert!(eval_equity_paths(&returns, usize::MAX, 2, 100.0, 0.5).is_err());
         assert!(eval_equity_paths(&returns, 0, 0, 100.0, 0.5).is_err());
+        assert!(eval_equity_paths(&returns, 1, 3, -1.0, 0.5).is_err());
+        // Cover drawdown & ruin inside eval_equity_paths (lines 111, 116-117, 124) plus non-ruin recovery path
+        let dd_res = eval_equity_paths(&[-0.6, -0.5], 1, 2, 100.0, 0.5).unwrap();
+        assert_eq!(dd_res.ruin_count, 1);
+        assert!(dd_res.max_drawdowns[0] >= 50.0);
+        let ok_res = eval_equity_paths(&[0.5, -0.1, 0.2], 1, 3, 100.0, 0.5).unwrap();
+        assert_eq!(ok_res.ruin_count, 0);
+        assert!(ok_res.final_equities[0] > 100.0);
         assert!(monte_carlo_simulate(&[], 2, 100.0, 0.5, 0, 2, 42).is_err());
         assert!(monte_carlo_simulate(&returns, 2, -1.0, 0.5, 0, 2, 42).is_err());
     }

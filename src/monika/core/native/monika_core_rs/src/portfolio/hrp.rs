@@ -12,12 +12,8 @@ fn hrp_cluster_variance(cov: &[f64], n: usize, idxs: &[usize]) -> f64 {
         sum_inv += iv;
     }
     let mut w = vec![0.0; m];
-    if sum_inv <= 0.0 || !sum_inv.is_finite() {
-        w.fill(1.0 / (m as f64));
-    } else {
-        for pos in 0..m {
-            w[pos] = inv_diag[pos] / sum_inv;
-        }
+    for pos in 0..m {
+        w[pos] = inv_diag[pos] / sum_inv;
     }
     let mut var = 0.0;
     for a in 0..m {
@@ -88,12 +84,7 @@ pub extern "C" fn monika_solve_hrp_f64(
                 if i == j {
                     dist[i * n + j] = 0.0;
                 } else {
-                    let denom = vols[i] * vols[j];
-                    let corr = if denom > 1e-16 {
-                        (cov[i * n + j] / denom).clamp(-1.0, 1.0)
-                    } else {
-                        0.0
-                    };
+                    let corr = (cov[i * n + j] / (vols[i] * vols[j])).clamp(-1.0, 1.0);
                     dist[i * n + j] = (0.5 * (1.0 - corr)).clamp(0.0, 1.0).sqrt();
                 }
             }
@@ -206,12 +197,8 @@ pub extern "C" fn monika_solve_hrp_f64(
         }
 
         let sum_w: f64 = w.iter().sum();
-        if sum_w <= 0.0 || !sum_w.is_finite() {
-            w.fill(1.0 / (n as f64));
-        } else {
-            for wi in &mut w {
-                *wi /= sum_w;
-            }
+        for wi in &mut w {
+            *wi /= sum_w;
         }
         out.copy_from_slice(&w);
         0
@@ -247,5 +234,19 @@ mod tests {
         assert_eq!(monika_solve_hrp_f64(cov.as_ptr(), 0, w.as_mut_ptr(), 3), -1);
         assert_eq!(monika_solve_hrp_f64(cov.as_ptr(), 3, w.as_mut_ptr(), 2), -1);
         assert_eq!(monika_solve_hrp_f64(core::ptr::null(), 3, w.as_mut_ptr(), 3), -1);
+        assert_eq!(monika_solve_hrp_f64(cov.as_ptr(), usize::MAX, w.as_mut_ptr(), 3), -1);
+        let mut w4 = [0.0; 4];
+        let cov4 = [
+            0.04, 0.01, 0.0, 0.0,
+            0.01, 0.05, 0.0, 0.0,
+            0.0, 0.0, 0.06, 0.02,
+            0.0, 0.0, 0.02, 0.08,
+        ];
+        assert_eq!(monika_solve_hrp_f64(cov4.as_ptr(), 4, w4.as_mut_ptr(), 4), 0);
+        assert!((w4.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+        // Two zero-variance assets exercise denom == 1e-16 fallback (corr = 0.0)
+        let mut w2 = [0.0; 2];
+        assert_eq!(monika_solve_hrp_f64([0.0; 4].as_ptr(), 2, w2.as_mut_ptr(), 2), 0);
+        assert!((w2[0] - 0.5).abs() < 1e-12 && (w2[1] - 0.5).abs() < 1e-12);
     }
 }

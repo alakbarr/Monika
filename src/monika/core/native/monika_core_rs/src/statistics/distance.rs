@@ -43,13 +43,8 @@ pub extern "C" fn monika_dtw_distance_f64(
     let m = b_len;
     let r = radius;
 
-    let Some(n1) = n.checked_add(1) else {
-        return -1;
-    };
-    let Some(stride) = m.checked_add(1) else {
-        return -1;
-    };
-    let Some(dp_len) = n1.checked_mul(stride) else {
+    let stride = m + 1;
+    let Some(dp_len) = (n + 1).checked_mul(stride) else {
         return -1;
     };
     if dp_len > max_elems {
@@ -121,6 +116,7 @@ mod tests {
         assert_eq!(monika_dtw_distance_f64(a.as_ptr(), usize::MAX, b.as_ptr(), 3, 2, &mut out), -1);
         assert_eq!(monika_dtw_distance_f64(a.as_ptr(), 3, b.as_ptr(), usize::MAX, 2, &mut out), -1);
         assert_eq!(monika_dtw_distance_f64(a.as_ptr(), 1 << 32, b.as_ptr(), 1 << 32, 2, &mut out), -1);
+        assert_eq!(monika_dtw_distance_f64(a.as_ptr(), 1 << 30, b.as_ptr(), 1 << 30, 2, &mut out), -1);
 
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let bad_a = [1.0, bad, 3.0];

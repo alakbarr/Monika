@@ -7,13 +7,12 @@ use std::slice;
 
 pub fn kyle_lambda_ols(y: &[f64], x: &[f64], window: usize) -> Result<Vec<f64>> {
     let len = y.len();
-    if len != x.len() || len < window || window < 3 {
+    if len != x.len() {
         return Err(MonikaError::InvalidWindow);
     }
     let mut out = vec![0.0_f64; len];
-    let code = monika_kyle_lambda_ols_f64(y.as_ptr(), x.as_ptr(), len, window, out.as_mut_ptr());
-    if code != 0 {
-        return Err(MonikaError::MathError("Kyle's Lambda calculation failed".into()));
+    if monika_kyle_lambda_ols_f64(y.as_ptr(), x.as_ptr(), len, window, out.as_mut_ptr()) != 0 {
+        return Err(MonikaError::InvalidWindow);
     }
     Ok(out)
 }

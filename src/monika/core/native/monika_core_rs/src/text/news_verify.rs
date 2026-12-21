@@ -360,5 +360,83 @@ mod tests {
         );
         assert_eq!(imp, [2, 1, 0]);
         assert_eq!(ccy[0], 0);
+
+        // Cover all 8 currency bits + duplicate hit + non-word boundary + empty pattern + invalid UTF-8 + empty batch
+        let all_msg = b"usd eur gbp jpy aud xau wti btc eth oil gold fed";
+        assert_eq!(monika_currency_tags_utf8(all_msg.as_ptr(), all_msg.len(), &mut mask), 0);
+        assert_eq!(mask, 0xFF);
+        assert_eq!(monika_currency_tags_utf8(core::ptr::null(), 0, &mut mask), 0);
+        assert_eq!(mask, 0);
+        assert_eq!(monika_currency_tags_utf8(core::ptr::null(), 2, &mut mask), -1);
+        let bad_utf8 = [0xFFu8, 0xFE];
+        assert_eq!(monika_currency_tags_utf8(bad_utf8.as_ptr(), 2, &mut mask), -1);
+
+        // Empty batch, null ptr, empty buffers, empty pattern, prefix overlap (fail link match), bad UTF-8
+        assert_eq!(
+            monika_keyword_classify_batch_utf8(
+                core::ptr::null(), 0, core::ptr::null(), 0,
+                core::ptr::null(), 0, core::ptr::null(), 0,
+                core::ptr::null(), 0, core::ptr::null(), 0,
+                core::ptr::null_mut(), core::ptr::null_mut(), 0
+            ),
+            -1
+        );
+        let zoff = [0usize];
+        assert_eq!(
+            monika_keyword_classify_batch_utf8(
+                core::ptr::null(), 0, zoff.as_ptr(), 0,
+                core::ptr::null(), 0, zoff.as_ptr(), 0,
+                core::ptr::null(), 0, zoff.as_ptr(), 0,
+                core::ptr::null_mut(), core::ptr::null_mut(), 0
+            ),
+            0
+        );
+        assert_eq!(
+            monika_keyword_classify_batch_utf8(
+                core::ptr::null(), 1, ioff.as_ptr(), 1,
+                sbuf.as_ptr(), sbuf.len(), soff.as_ptr(), 1,
+                hbuf.as_ptr(), hbuf.len(), hoff.as_ptr(), 2,
+                imp.as_mut_ptr(), ccy.as_mut_ptr(), 1
+            ),
+            -1
+        );
+        let (ibuf2, ioff2) = pack(&["cpi fomc", "fomc fomc", ""]);
+        let (sbuf2, soff2) = pack(&[""]);
+        let (hbuf2, hoff2) = pack(&["", "cp", "pi", "cpi", "fomc"]);
+        let mut imp2 = [0u8; 3];
+        let mut ccy2 = [0u32; 3];
+        assert_eq!(
+            monika_keyword_classify_batch_utf8(
+                ibuf2.as_ptr(), ibuf2.len(), ioff2.as_ptr(), 3,
+                sbuf2.as_ptr(), sbuf2.len(), soff2.as_ptr(), 1,
+                hbuf2.as_ptr(), hbuf2.len(), hoff2.as_ptr(), 5,
+                imp2.as_mut_ptr(), ccy2.as_mut_ptr(), 3
+            ),
+            0
+        );
+        assert_eq!(imp2[0], 2);
+        assert_eq!(imp2[1], 1);
+        // Overlapping patterns where one bit is already set on a shared fail-link node + partial-word boundary
+        let dup_ac = AhoCorasick::build(&[(b"", 0), (b"x", 65), (b"usd", 0), (b"sd", 1), (b"gold", 5)]);
+        assert_eq!(dup_ac.scan_word_bounded_mask("sd usd xusd goldx gold"), (1 << 0) | (1 << 1) | (1 << 5));
+        let empty_b: [u8; 0] = [];
+        assert_eq!(
+            monika_keyword_classify_batch_utf8(
+                empty_b.as_ptr(), 0, [0usize, 0].as_ptr(), 1,
+                empty_b.as_ptr(), 0, [0usize].as_ptr(), 0,
+                empty_b.as_ptr(), 0, [0usize].as_ptr(), 0,
+                imp2.as_mut_ptr(), ccy2.as_mut_ptr(), 1
+            ),
+            0
+        );
+        assert_eq!(
+            monika_keyword_classify_batch_utf8(
+                bad_utf8.as_ptr(), 2, [0usize, 2].as_ptr(), 1,
+                empty_b.as_ptr(), 0, [0usize].as_ptr(), 0,
+                empty_b.as_ptr(), 0, [0usize].as_ptr(), 0,
+                imp2.as_mut_ptr(), ccy2.as_mut_ptr(), 1
+            ),
+            -1
+        );
     }
 }

@@ -179,5 +179,35 @@ mod tests {
             ),
             -1
         );
+        // Cover quantile n=0/n=1/tie, mean n=0, NaN guard, negative-only weekly returns (pf=0), ruin hit
+        assert_eq!(percentile_linear(&[], 50.0), 0.0);
+        assert_eq!(percentile_linear(&[3.0], 50.0), 3.0);
+        assert_eq!(percentile_linear(&[2.0, 2.0, 2.0], 50.0), 2.0);
+        assert_eq!(percentile_lower(&[], 50.0), 0.0);
+        let nan_w = [0.01, f64::NAN];
+        assert_eq!(
+            monika_weekly_bootstrap_and_mc_f64(
+                nan_w.as_ptr(), 2, trades.as_ptr(), trades.len(), 10, 10, 10.0, 7, &mut out
+            ),
+            -1
+        );
+        let all_neg = [-0.2, -0.3, -0.1];
+        assert_eq!(
+            monika_weekly_bootstrap_and_mc_f64(
+                all_neg.as_ptr(), 3, all_neg.as_ptr(), 3, 50, 50, 10.0, 7, &mut out
+            ),
+            0
+        );
+        assert_eq!(out.pf_lcb_95, 0.0);
+        assert!(out.risk_of_ruin_prob > 0.0);
+        // Zero weekly returns hit r==0 branch and pos==0&&neg==0 PF=0 branch
+        let zeros = [0.0, 0.0, 0.0];
+        assert_eq!(
+            monika_weekly_bootstrap_and_mc_f64(
+                zeros.as_ptr(), 3, trades.as_ptr(), trades.len(), 10, 10, 10.0, 7, &mut out
+            ),
+            0
+        );
+        assert_eq!(out.pf_lcb_95, 0.0);
     }
 }

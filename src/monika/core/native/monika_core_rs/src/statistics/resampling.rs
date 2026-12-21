@@ -263,5 +263,8 @@ mod tests {
         }
         assert!(resample_candles(&ts[..2], &o, &h, &l, &c, &v, 2).is_err());
         assert!(resample_candles(&[], &[], &[], &[], &[], &[], 2).is_err());
+        let drop_l = [10.0, 8.0, 12.0, 9.0];
+        let drop_res = resample_candles(&ts, &o, &h, &drop_l, &c, &v, 2).unwrap();
+        assert_eq!(drop_res.lows, vec![8.0, 9.0]);
     }
 }

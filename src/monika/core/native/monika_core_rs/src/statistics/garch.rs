@@ -498,5 +498,37 @@ mod tests {
         assert!(digamma(1.0) < 0.0 && digamma(10.0) > 2.0);
         assert!(sigmoid(-10.0) > 0.0 && sigmoid(10.0) < 1.0);
         assert_eq!(ewma_backcast_and_dmu(&[0.0; 10], 0.0).0, 1e-12);
+
+        // Cover non-finite / floor branches in nll_and_grad
+        let mut g4 = [0.0; 4];
+        let mut g5 = [0.0; 5];
+        let extreme = [1e150, -1e150, 1e150, -1e150];
+        let _ = nll_and_grad(&extreme, &[0.0, -30.0, 0.0, 0.0], false, 1.0, &mut g4);
+        let _ = nll_and_grad(&[f64::NAN, 1.0], &[0.0, -2.0, 0.0, 0.0], false, 0.1, &mut g4);
+        let _ = nll_and_grad(&extreme, &[0.0, -30.0, 0.0, 0.0, 0.0], true, 1.0, &mut g5);
+        let _ = nll_and_grad(&[f64::NAN, 1.0], &[0.0, -2.0, 0.0, 0.0, 0.0], true, 0.1, &mut g5);
+        // Exercise bfgs_minimize non-finite gnorm, non-descent reset, and rejected line-search break
+        let _ = bfgs_minimize(&extreme, &[0.0, 0.0, 0.0, 0.0], false, 1.0, 5);
+        let _ = bfgs_minimize(&[f64::NAN, 1.0, 2.0, 3.0], &[0.0, 0.0, 0.0, 0.0], false, 1.0, 5);
+        let _ = bfgs_minimize(&[0.01, -0.02, 0.015, -0.01, 0.02, -0.015], &[0.0, 0.0, 0.0, 0.0], false, 1e-4, 2);
+        let _ = bfgs_minimize(&[0.01, -0.02, 0.015, -0.01, 0.02, -0.015], &[0.0, -50.0, 50.0, -50.0], false, 1e-4, 3);
+        let _ = bfgs_minimize(&[1.0, -1.0, 2.0, -2.0, 1.5, -1.5], &[0.0, -12.0, -12.0, 12.0], false, 1.0, 80);
+        let _ = bfgs_minimize(&[1e200, -1e200, 1e200, -1e200], &[0.0, 0.0, 0.0, 0.0, 0.0], true, 1e300, 5);
+        // k=13 spike with exp(-22) omega drives grad[2] ~ -5.38e158 while nll stays finite -> gnorm = Inf (line 254)
+        let mut gnorm_inf_r = vec![0.0; 14];
+        gnorm_inf_r[13] = 1e100;
+        let _ = bfgs_minimize(&gnorm_inf_r, &[0.0, -22.0, -30.0, -30.0], false, 1.0, 5);
+        // Non-descent reset path (g_dot_d >= 0 / !is_finite) on lines 269-274
+        let _ = bfgs_minimize(&[0.0, 1e100, 0.0, -1e100], &[0.0, -22.0, -30.0, -30.0], false, 1.0, 5);
+        // Alternating massive spikes with Student-t & Normal prevent convergence (any_conv == 0 / !accepted)
+        let mut spike_r = vec![0.0; 40];
+        for i in (1..40).step_by(4) {
+            spike_r[i] = if i % 8 == 1 { 1e100 } else { -1e100 };
+        }
+        assert_eq!(monika_garch11_fit_f64(spike_r.as_ptr(), spike_r.len(), 0, &mut out), 0);
+        // Tiny returns near machine precision also hit !accepted line-search termination
+        let tiny_osc: Vec<f64> = (0..40).map(|i| if i % 2 == 0 { 1e-4 } else { -1e-4 }).collect();
+        let _ = bfgs_minimize(&tiny_osc, &[0.0, -22.0, 2.0, 2.0], false, 1e-8, 200);
+        let _ = monika_garch11_fit_f64(tiny_osc.as_ptr(), tiny_osc.len(), 1, &mut out);
     }
 }

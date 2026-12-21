@@ -55,16 +55,9 @@ fn sma_seeded_ema_slice(arr: &[f64], period: usize) -> Vec<f64> {
 // ============================================================================
 
 pub fn rsi(arr: &[f64], period: usize) -> Result<Vec<f64>> {
-    let Some(min_len) = period.checked_add(1) else {
-        return Err(MonikaError::InvalidWindow);
-    };
-    if period == 0 || arr.len() < min_len {
-        return Err(MonikaError::InvalidWindow);
-    }
     let mut out = vec![f64::NAN; arr.len()];
-    let code = monika_rsi_f64(arr.as_ptr(), arr.len(), period, out.as_mut_ptr());
-    if code != 0 {
-        return Err(MonikaError::MathError("RSI calculation failed".into()));
+    if monika_rsi_f64(arr.as_ptr(), arr.len(), period, out.as_mut_ptr()) != 0 {
+        return Err(MonikaError::InvalidWindow);
     }
     Ok(out)
 }
@@ -148,12 +141,12 @@ pub fn stochastic(
     d_period: usize,
 ) -> Result<StochasticResult> {
     let len = highs.len();
-    if len != lows.len() || len != closes.len() || len < k_period || k_period == 0 || d_period == 0 {
+    if len != lows.len() || len != closes.len() {
         return Err(MonikaError::InvalidWindow);
     }
     let mut out_k = vec![f64::NAN; len];
     let mut out_d = vec![f64::NAN; len];
-    let code = monika_stochastic_f64(
+    if monika_stochastic_f64(
         highs.as_ptr(),
         lows.as_ptr(),
         closes.as_ptr(),
@@ -162,9 +155,9 @@ pub fn stochastic(
         d_period,
         out_k.as_mut_ptr(),
         out_d.as_mut_ptr(),
-    );
-    if code != 0 {
-        return Err(MonikaError::MathError("Stochastic calculation failed".into()));
+    ) != 0
+    {
+        return Err(MonikaError::InvalidWindow);
     }
     Ok(StochasticResult { k: out_k, d: out_d })
 }
@@ -269,14 +262,11 @@ pub fn macd(
     signal_period: usize,
 ) -> Result<MacdResult> {
     let len = closes.len();
-    if len < slow_period || fast_period == 0 || slow_period <= fast_period || signal_period == 0 {
-        return Err(MonikaError::InvalidWindow);
-    }
     let mut out_macd = vec![f64::NAN; len];
     let mut out_signal = vec![f64::NAN; len];
     let mut out_hist = vec![f64::NAN; len];
 
-    let code = monika_macd_f64(
+    if monika_macd_f64(
         closes.as_ptr(),
         len,
         fast_period,
@@ -285,9 +275,9 @@ pub fn macd(
         out_macd.as_mut_ptr(),
         out_signal.as_mut_ptr(),
         out_hist.as_mut_ptr(),
-    );
-    if code != 0 {
-        return Err(MonikaError::MathError("MACD calculation failed".into()));
+    ) != 0
+    {
+        return Err(MonikaError::InvalidWindow);
     }
     Ok(MacdResult {
         macd: out_macd,
@@ -445,6 +435,8 @@ mod tests {
         assert_eq!(monika_stochastic_f64(h.as_ptr(), l.as_ptr(), c.as_ptr(), 5, 0, 2, out1.as_mut_ptr(), out2.as_mut_ptr()), -1);
         assert_eq!(monika_stochastic_f64(h.as_ptr(), l.as_ptr(), c.as_ptr(), 5, 2, 0, out1.as_mut_ptr(), out2.as_mut_ptr()), -1);
         assert!(stochastic(&h, &[1.0], &c, 2, 2).is_err());
+        let short_st = stochastic(&h[..2], &l[..2], &c[..2], 2, 3).unwrap();
+        assert!(short_st.d.iter().all(|v| v.is_nan()));
     }
 
     #[test]
@@ -462,5 +454,9 @@ mod tests {
         assert_eq!(monika_macd_f64(c.as_ptr(), 5, 4, 4, 2, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
         assert_eq!(monika_macd_f64(c.as_ptr(), 5, 2, 4, 0, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
         assert!(macd(&c, 4, 3, 2).is_err());
+        // Cover NaN seed and NaN continuation in ema_vec + MACD fast/slow NaN
+        let nan_c = [f64::NAN, 10.0, 11.0, 12.0, 13.0, 14.0];
+        let m_nan = macd(&nan_c, 2, 3, 2).unwrap();
+        assert!(m_nan.macd.iter().all(|v| v.is_nan()));
     }
 }

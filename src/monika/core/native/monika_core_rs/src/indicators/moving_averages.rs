@@ -7,13 +7,9 @@ use std::slice;
 
 /// Safe idiomatic Rust API for Simple Moving Average.
 pub fn sma(arr: &[f64], period: usize) -> Result<Vec<f64>> {
-    if period == 0 || arr.len() < period {
-        return Err(MonikaError::InvalidWindow);
-    }
     let mut out = vec![f64::NAN; arr.len()];
-    let code = monika_sma_f64(arr.as_ptr(), arr.len(), period, out.as_mut_ptr());
-    if code != 0 {
-        return Err(MonikaError::MathError("SMA calculation failed".into()));
+    if monika_sma_f64(arr.as_ptr(), arr.len(), period, out.as_mut_ptr()) != 0 {
+        return Err(MonikaError::InvalidWindow);
     }
     Ok(out)
 }
@@ -75,13 +71,9 @@ pub extern "C" fn monika_sma_f64(
 
 /// Safe idiomatic Rust API for canonical SMA-seeded Exponential Moving Average.
 pub fn ema(arr: &[f64], period: usize) -> Result<Vec<f64>> {
-    if period == 0 || arr.len() < period {
-        return Err(MonikaError::InvalidWindow);
-    }
     let mut out = vec![f64::NAN; arr.len()];
-    let code = monika_ema_f64(arr.as_ptr(), arr.len(), period, out.as_mut_ptr());
-    if code != 0 {
-        return Err(MonikaError::MathError("EMA calculation failed".into()));
+    if monika_ema_f64(arr.as_ptr(), arr.len(), period, out.as_mut_ptr()) != 0 {
+        return Err(MonikaError::InvalidWindow);
     }
     Ok(out)
 }
@@ -551,5 +543,18 @@ mod tests {
             assert_eq!(monika_supertrend_f64(arr.as_ptr(), arr.as_ptr(), bad_arr.as_ptr(), 4, 2, 3.0, out.as_mut_ptr(), out_dir.as_mut_ptr()), -1);
             assert!(supertrend(&bad_arr, &arr, &arr, 2, 3.0).is_err());
         }
+        // Donchian mid overflow + bearish start in supertrend
+        let huge = [1e308, 1e308, 1e308, 1e308];
+        assert!(donchian_channels(&huge, &huge, 2).is_err());
+        let dn_h = [10.0, 9.0, 8.0, 7.0, 6.0];
+        let dn_l = [9.0, 8.0, 7.0, 6.0, 5.0];
+        let dn_c = [9.2, 8.1, 7.1, 6.1, 5.1];
+        assert!(supertrend(&dn_h, &dn_l, &dn_c, 2, 0.5).is_ok());
+        // Bullish start where close > final_upper
+        let up_h = [10.0, 11.0, 12.0, 13.0, 14.0];
+        let up_l = [9.0, 10.0, 11.0, 12.0, 13.0];
+        let up_c = [9.5, 13.0, 12.0, 13.0, 14.0];
+        let st = supertrend(&up_h, &up_l, &up_c, 2, 0.5).unwrap();
+        assert_eq!(st.direction[1], 1);
     }
 }

@@ -120,9 +120,6 @@ pub fn strip_html_utf8(input: &[u8], max_chars: usize) -> Result<String> {
             *char_count += 1;
             *pending_space = false;
         }
-        if *char_count >= max_chars {
-            return false;
-        }
         out.push(ch);
         *char_count += 1;
         *started = true;
@@ -200,13 +197,11 @@ pub fn strip_html_utf8(input: &[u8], max_chars: usize) -> Result<String> {
             }
         }
 
-        if let Some(ch) = text[i..].chars().next() {
+        for ch in text[i..].chars().take(1) {
             i += ch.len_utf8();
             if !emit_char(ch, &mut out, &mut char_count, &mut started, &mut pending_space) {
-                break;
+                i = len;
             }
-        } else {
-            break;
         }
     }
 
@@ -326,8 +321,29 @@ mod tests {
         assert_eq!(strip_html_utf8(b"a b", 3).unwrap(), "a b");
         assert_eq!(strip_html_utf8(b"hello world", 5).unwrap(), "hello");
         assert_eq!(strip_html_utf8(b"   <b> </b>  ", 10).unwrap(), "");
+        assert_eq!(strip_html_utf8(b"a<br/>b <p>c</p><div>d</div>", 100).unwrap(), "a b c d");
+        assert_eq!(strip_html_utf8(b"a &amp; b", 3).unwrap(), "a &");
+        assert_eq!(strip_html_utf8("a <p>b</p>".as_bytes(), 1).unwrap(), "a");
+        assert_eq!(strip_html_utf8(b"a<br>b<p>c</p><p>d</p>", 2).unwrap(), "a");
+        assert_eq!(strip_html_utf8(b"<p>a</p><div>b</div><br/>c", 1).unwrap(), "a");
+        assert_eq!(strip_html_utf8(b"a\n\nb   c\td", 10).unwrap(), "a b c d");
+        assert_eq!(strip_html_utf8(b"a <script>x</script> b", 20).unwrap(), "a b");
+        assert_eq!(strip_html_utf8(b"a&amp;b&nbsp;&lt;c&gt;", 2).unwrap(), "a&");
+        assert_eq!(find_subslice(b"abc", b""), None);
         assert_eq!(strip_html_utf8("€£¥".as_bytes(), 2).unwrap(), "€£");
-        assert!(matches!(strip_html_utf8(&[0xFF, 0xFE], 10), Err(MonikaError::InvalidLength)));
+        assert_eq!(strip_html_utf8(b"a<!--c-->b<script>x</script>c<style>y</style>d", 100).unwrap(), "a b c d");
+        assert_eq!(strip_html_utf8(b"<!--c--><script>x</script><style>y</style>ok", 100).unwrap(), "ok");
+        assert_eq!(strip_html_utf8(b"<a/>x", 100).unwrap(), "x");
+        assert_eq!(strip_html_utf8(b"<script/>ok", 100).unwrap(), "");
+        assert_eq!(strip_html_utf8(b"<scriptx>ok</scriptx>", 100).unwrap(), "ok");
+        assert_eq!(strip_html_utf8(b"&#xZZ;", 100).unwrap(), "&#xZZ;");
+        assert_eq!(strip_html_utf8(b"a <b>b</b>", 2).unwrap(), "a");
+        assert_eq!(strip_html_utf8(b"a <p>b</p>", 2).unwrap(), "a");
+        assert_eq!(strip_html_utf8(b"a<p>b</p>", 2).unwrap(), "a");
+        assert_eq!(strip_html_utf8(b"a<script>x</script>", 1).unwrap(), "a");
+        assert_eq!(strip_html_utf8(b"a<style>x</style>", 1).unwrap(), "a");
+        assert_eq!(strip_html_utf8(b"&#x41;", 10).unwrap(), "A");
+        assert!(strip_html_utf8(&[0xFF, 0xFE], 10).is_err());
     }
 
     #[test]

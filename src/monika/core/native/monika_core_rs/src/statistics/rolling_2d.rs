@@ -111,12 +111,10 @@ pub fn ts_op_2d(data: &[f64], n_rows: usize, n_cols: usize, window: usize, op_co
     let mut out = vec![f64::NAN; total];
     let n_threads = crate::parallel::resolve_thread_count(n_cols, 4);
     let cols_per_chunk = n_cols.div_ceil(n_threads);
-    let had_err = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|s| {
         for (ci, out_chunk) in out.chunks_mut(cols_per_chunk * n_rows).enumerate() {
             let c_base = ci * cols_per_chunk;
             let c_cnt = out_chunk.len() / n_rows;
-            let err_ref = &had_err;
             s.spawn(move || {
                 for lc in 0..c_cnt {
                     let c = c_base + lc;
@@ -133,20 +131,13 @@ pub fn ts_op_2d(data: &[f64], n_rows: usize, n_cols: usize, window: usize, op_co
                         8 => ts_min(col, window),
                         _ => ts_prod(col, window),
                     };
-                    match res {
-                        Ok(col_res) => out_chunk[lc * n_rows..(lc + 1) * n_rows].copy_from_slice(&col_res),
-                        Err(_) => {
-                            err_ref.store(true, std::sync::atomic::Ordering::Relaxed);
-                            return;
-                        }
-                    }
+                    res.into_iter().for_each(|col_res| {
+                        out_chunk[lc * n_rows..(lc + 1) * n_rows].copy_from_slice(&col_res);
+                    });
                 }
             });
         }
     });
-    if had_err.load(std::sync::atomic::Ordering::Relaxed) {
-        return Err(MonikaError::InvalidWindow);
-    }
     Ok(out)
 }
 
@@ -172,12 +163,10 @@ pub fn ts_pair_2d(
     let mut out = vec![f64::NAN; total];
     let n_threads = crate::parallel::resolve_thread_count(n_cols, 4);
     let cols_per_chunk = n_cols.div_ceil(n_threads);
-    let had_err = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|s| {
         for (ci, out_chunk) in out.chunks_mut(cols_per_chunk * n_rows).enumerate() {
             let c_base = ci * cols_per_chunk;
             let c_cnt = out_chunk.len() / n_rows;
-            let err_ref = &had_err;
             s.spawn(move || {
                 for lc in 0..c_cnt {
                     let c = c_base + lc;
@@ -190,20 +179,13 @@ pub fn ts_pair_2d(
                     } else {
                         rolling_cov(xc, yc, window)
                     };
-                    match res {
-                        Ok(col_res) => out_chunk[lc * n_rows..(lc + 1) * n_rows].copy_from_slice(&col_res),
-                        Err(_) => {
-                            err_ref.store(true, std::sync::atomic::Ordering::Relaxed);
-                            return;
-                        }
-                    }
+                    res.into_iter().for_each(|col_res| {
+                        out_chunk[lc * n_rows..(lc + 1) * n_rows].copy_from_slice(&col_res);
+                    });
                 }
             });
         }
     });
-    if had_err.load(std::sync::atomic::Ordering::Relaxed) {
-        return Err(MonikaError::InvalidWindow);
-    }
     Ok(out)
 }
 
@@ -438,6 +420,7 @@ mod tests {
         assert!((cov[3] - 2.0).abs() < 1e-12 && (cov[7] - 2.0).abs() < 1e-12);
 
         assert!(ts_pair_2d(&x, &y[..4], 4, 2, 3, 0).is_err());
+        assert!(ts_pair_2d(&x, &y, 0, 2, 3, 0).is_err());
         assert!(ts_pair_2d(&x, &y, 4, 2, 3, 2).is_err());
         assert!(ts_pair_2d(&x, &y, 4, 2, 1, 0).is_err());
         assert!(ts_pair_2d(&x, &y, 4, 2, 5, 1).is_err());
@@ -465,6 +448,9 @@ mod tests {
         assert!(resi[10].is_nan() && resi[11].is_nan());
 
         assert!(ts_resi_rsqr_2d(&reg_data, 4, 3, 1).is_err());
+        assert!(ts_resi_rsqr_2d(&reg_data, 0, 3, 3).is_err());
+        let (r5, q5) = ts_resi_rsqr_2d(&[f64::NAN, 1.0, 2.0, 3.0, 4.0], 5, 1, 2).unwrap();
+        assert!(r5[1].is_nan() && q5[3].is_finite());
         assert!(ts_resi_rsqr_2d(&reg_data, 4, 3, 5).is_err());
 
         let mut out_resi = [0.0; 12];
