@@ -550,7 +550,14 @@ async def test_computer_use_tool_full(tmp_path, monkeypatch):
 
     fake_user32.GetWindowThreadProcessId.side_effect = lambda h, p_ptr: setattr(p_ptr._obj, "value", 42)
     fake_windll = SimpleNamespace(user32=fake_user32, dwmapi=fake_dwmapi, kernel32=fake_k32)
-    with patch.object(ctypes, "windll", fake_windll, create=True):
+
+    def _fake_winfunc(*_args: object) -> object:
+        return lambda fn: fn
+
+    with (
+        patch.object(ctypes, "windll", fake_windll, create=True),
+        patch.object(ctypes, "WINFUNCTYPE", _fake_winfunc, create=True),
+    ):
         assert computer_use_tool._get_foreground_hwnd() == 123
         assert computer_use_tool._get_window_dpi_scale(123) == (2.0, 2.0)
         computer_use_tool.ensure_dpi_awareness()

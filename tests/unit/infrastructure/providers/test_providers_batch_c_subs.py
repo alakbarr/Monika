@@ -763,7 +763,7 @@ async def test_typesafe_provider_full(monkeypatch: pytest.MonkeyPatch) -> None:
                 "q1": {"type": "choice", "choices": ["a"]},
                 "q1b": {"type": "score", "instructions": "s"},
                 "q2": Choice(instructions="i", criteria={"a": "b"}),
-                "q3": Score(instructions="s", criteria={}),
+                "q3": Score(instructions="s", criteria=[]),
                 "q4": Noul(instructions="n"),
                 "q5": SimpleNamespace(instructions="cust", criteria={"x": "y"}),
                 "q6": "raw-str",

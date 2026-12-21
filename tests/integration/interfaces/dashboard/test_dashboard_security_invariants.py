@@ -152,28 +152,32 @@ async def test_viewer_blocked_from_mutative_routes_and_ws_idor(real_db_factory, 
         assert del_res.status_code == 401
 
     ws_client = TestClient(app)
-    with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc_unauth:
-        with ws_client.websocket_connect("/ws/agent-chat", headers={"X-API-Key": "wrong_k"}):
-            pass
-    assert exc_unauth.value.code == 1008
+    with patch(
+        "monika.application.agent.chat.pending_actions.list_active_persisted_pending_actions",
+        new=AsyncMock(return_value=[]),
+    ):
+        with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc_unauth:
+            with ws_client.websocket_connect("/ws/agent-chat", headers={"X-API-Key": "wrong_k"}):
+                pass
+        assert exc_unauth.value.code == 1008
 
-    with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc_hs:
-        with ws_client.websocket_connect("/ws/agent-chat") as ws_bad:
-            ws_bad.send_json({"type": "message", "text": "hi"})
-            ws_bad.receive_json()
-    assert exc_hs.value.code == 1008
+        with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc_hs:
+            with ws_client.websocket_connect("/ws/agent-chat") as ws_bad:
+                ws_bad.send_json({"type": "message", "text": "hi"})
+                ws_bad.receive_json()
+        assert exc_hs.value.code == 1008
 
-    with ws_client.websocket_connect("/ws/agent-chat", headers={"X-API-Key": "adm_k"}) as ws:
-        hello = ws.receive_json()
-        assert hello["authenticated"] is True
+        with ws_client.websocket_connect("/ws/agent-chat", headers={"X-API-Key": "adm_k"}) as ws:
+            hello = ws.receive_json()
+            assert hello["authenticated"] is True
 
-    with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc_idor:
-        with ws_client.websocket_connect(
-            "/ws/agent-chat?session_id=bad!sid",
-            headers={"X-API-Key": "adm_k"},
-        ):
-            pass
-    assert exc_idor.value.code == 1008
+        with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc_idor:
+            with ws_client.websocket_connect(
+                "/ws/agent-chat?session_id=bad!sid",
+                headers={"X-API-Key": "adm_k"},
+            ):
+                pass
+        assert exc_idor.value.code == 1008
 
 
 async def test_config_settings_masks_plural_secrets_including_lists(

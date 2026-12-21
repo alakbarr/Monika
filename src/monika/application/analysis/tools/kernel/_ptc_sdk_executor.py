@@ -576,7 +576,7 @@ class PTCExecutor:
             def _run() -> subprocess.CompletedProcess[str]:
                 import signal
 
-                flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
                 popen_kwargs: Dict[str, Any] = {
                     "stdout": subprocess.PIPE,
                     "stderr": subprocess.PIPE,

@@ -200,7 +200,8 @@ def test_win32_job_windows_and_non_windows_branches(tmp_path: Path) -> None:
             assert win32_mod.assign_existing_pid_with_priority(1234) is None
 
     # _apply_linux_nice, terminate_process_group, kill_process_tree, track_and_confine_new_children, release_confined_processes
-    assert win32_mod._apply_linux_nice() is False
+    with patch.object(win32_mod.os, "nice", None, create=True):
+        assert win32_mod._apply_linux_nice() is False
     with patch.object(win32_mod.os, "nice", MagicMock(return_value=10), create=True):
         assert win32_mod._apply_linux_nice(5) is True
     with patch.object(win32_mod.os, "nice", MagicMock(side_effect=OSError("nope")), create=True):
@@ -208,7 +209,11 @@ def test_win32_job_windows_and_non_windows_branches(tmp_path: Path) -> None:
 
     assert win32_mod.terminate_process_group(None) is False
     assert win32_mod.terminate_process_group(True) is False
-    assert win32_mod.terminate_process_group(123) is False  # Windows has no os.getpgid/killpg
+    with (
+        patch.object(win32_mod.os, "getpgid", None, create=True),
+        patch.object(win32_mod.os, "killpg", None, create=True),
+    ):
+        assert win32_mod.terminate_process_group(123) is False  # Windows has no os.getpgid/killpg
     with (
         patch.object(win32_mod.os, "getpgid", MagicMock(return_value=123), create=True),
         patch.object(win32_mod.os, "getpgrp", MagicMock(return_value=999), create=True),

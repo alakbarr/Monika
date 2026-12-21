@@ -421,6 +421,7 @@ async def test_safe_mode_and_settings_vault_routes(tmp_path: Path, monkeypatch: 
     env_file.write_text("GEMINI_API_KEY=AIzaOriginal123456\n", encoding="utf-8")
 
     monkeypatch.setenv("DASHBOARD_API_KEY", "adm_key_99")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.setattr(config_route_mod, "_resolve_settings_path", lambda: str(settings_path))
     monkeypatch.setattr(EnvFileManager, "get_default_env_path", staticmethod(lambda: str(env_file)))
 
@@ -778,6 +779,7 @@ async def test_fase6_edge_and_error_branches_for_full_coverage(tmp_path: Path, m
     env_file.write_text("GEMINI_API_KEY=AIzaOriginal123456\n", encoding="utf-8")
 
     monkeypatch.setenv("DASHBOARD_API_KEY", "adm_key_99")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.setattr(config_route_mod, "_resolve_settings_path", lambda: str(settings_path))
     monkeypatch.setattr(EnvFileManager, "get_default_env_path", staticmethod(lambda: str(env_file)))
 

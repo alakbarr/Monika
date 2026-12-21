@@ -404,24 +404,26 @@ def test_fts5_repair_wal_and_lifecycle_full_branches(tmp_path: Path, monkeypatch
     assert "金" in tokenize_cjk_bigram("金")
     assert "EURUSD 東京" in tokenize_cjk_bigram("EURUSD東京")
 
-    monkeypatch.setattr(sys, "platform", "linux")
-    fake_res: Any = SimpleNamespace(RLIMIT_NOFILE=7, getrlimit=lambda _r: (100, 100))
-    orig_res = sys.modules.get("resource")
-    sys.modules.__setitem__("resource", fake_res)
-    try:
-        orig_listdir = os.listdir
-        with patch("os.listdir", side_effect=lambda p: ["0", "1"] if p == "/proc/self/fd" else orig_listdir(p)):
-            assert check_fd_headroom(reserve=10) is True
-        with patch("os.listdir", side_effect=OSError("no proc")):
-            assert check_fd_headroom() is True
-    finally:
-        if orig_res is None:
-            sys.modules.pop("resource", None)
-        else:
-            sys.modules.__setitem__("resource", orig_res)
+    with monkeypatch.context() as mp_lin:
+        mp_lin.setattr(sys, "platform", "linux")
+        fake_res: Any = SimpleNamespace(RLIMIT_NOFILE=7, getrlimit=lambda _r: (100, 100))
+        orig_res = sys.modules.get("resource")
+        sys.modules.__setitem__("resource", fake_res)
+        try:
+            orig_listdir = os.listdir
+            with patch("os.listdir", side_effect=lambda p: ["0", "1"] if p == "/proc/self/fd" else orig_listdir(p)):
+                assert check_fd_headroom(reserve=10) is True
+            with patch("os.listdir", side_effect=OSError("no proc")):
+                assert check_fd_headroom() is True
+        finally:
+            if orig_res is None:
+                sys.modules.pop("resource", None)
+            else:
+                sys.modules.__setitem__("resource", orig_res)
 
-    monkeypatch.setattr(sys, "platform", "win32")
-    assert check_fd_headroom() is True
+    with monkeypatch.context() as mp_win:
+        mp_win.setattr(sys, "platform", "win32")
+        assert check_fd_headroom() is True
 
     wal_path = tmp_path / "harness_sessions.db"
     monkeypatch.setenv("MONIKA_HARNESS_DB", str(wal_path))
