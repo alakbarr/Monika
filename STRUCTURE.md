@@ -3192,6 +3192,7 @@ Monika/
 │   │   │   │   │   ├── test_chat_reset_completeness.py
 │   │   │   │   │   ├── test_file_write_approval.py
 │   │   │   │   │   ├── test_mcp_write_approval.py
+│   │   │   │   │   ├── test_wave15d_coordinator_100.py
 │   │   │   │   │   ├── test_wave3c2b_chat_coordinator_tiers.py
 │   │   │   │   │   └── test_wave3c2b_chat_core_and_actions.py
 │   │   │   │   ├── chat_compaction/
@@ -3750,7 +3751,8 @@ Monika/
 │   │   │   │   ├── test_execution_100pct_coverage.py
 │   │   │   │   ├── test_execution_service_adapter_wiring.py
 │   │   │   │   ├── test_wave14d_exec_managers_100.py
-│   │   │   │   └── test_wave15b_be_and_exec_100.py
+│   │   │   │   ├── test_wave15b_be_and_exec_100.py
+│   │   │   │   └── test_wave15d_exec_100.py
 │   │   │   ├── governance/
 │   │   │   │   └── test_run_manifest_full_coverage.py
 │   │   │   ├── graph/
@@ -4240,7 +4242,8 @@ Monika/
 │   │   │   │   ├── test_simulated_broker_concurrency.py
 │   │   │   │   ├── test_system_wiring_audit.py
 │   │   │   │   ├── test_wave12_idempotency_and_gateway_100.py
-│   │   │   │   └── test_wave15c_brokers_100.py
+│   │   │   │   ├── test_wave15c_brokers_100.py
+│   │   │   │   └── test_wave15d_ibkr_mt5_100.py
 │   │   │   ├── browser/
 │   │   │   │   ├── test_browser_full_coverage.py
 │   │   │   │   └── test_session_browser.py
@@ -4372,6 +4375,7 @@ Monika/
 │   │   │   │   ├── test_wave14d_db_and_env_100.py
 │   │   │   │   ├── test_wave14e_repos_and_cost_100.py
 │   │   │   │   ├── test_wave14g_db_repos_100.py
+│   │   │   │   ├── test_wave15d_device_repo_100.py
 │   │   │   │   └── test_wave4_runtime_ssot_and_migration.py
 │   │   │   ├── discovery/
 │   │   │   │   └── test_discovery_probes_and_adapter.py
@@ -4907,4 +4911,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4408
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4412
