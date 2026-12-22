@@ -92,6 +92,8 @@ def test_file_lock_guard_double_close_and_cancel(monkeypatch: pytest.MonkeyPatch
             raise BlockingIOError("locked")
 
         monkeypatch.setattr(fcntl, "flock", _flock_cancel)
+        if hasattr(fcntl, "fcntl"):
+            monkeypatch.setattr(fcntl, "fcntl", _flock_cancel)
         g2 = FileLockGuard(lock_path, timeout=0.5, cancel_event=cancel)
         with pytest.raises(InterruptedError):
             g2.__enter__()

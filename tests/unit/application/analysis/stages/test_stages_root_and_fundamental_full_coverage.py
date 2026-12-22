@@ -158,10 +158,19 @@ async def test_preflight_gate_full_branches(monkeypatch: pytest.MonkeyPatch, db_
                 None,
                 "EURUSD",
                 settings={},
-                mt5_client=_OffMT5(SimpleNamespace(time="unknown", spread=float("nan")), err_offset=True),
+                mt5_client=_OffMT5(SimpleNamespace(time=now.timestamp(), spread=float("nan")), err_offset=True),
                 override_time=now,
             )
             assert ok_off_err is True
+
+            ok_bad_ts, bad_ts_reason = await PreFlightTurnGate.evaluate_preconditions(
+                None,
+                "EURUSD",
+                settings={},
+                mt5_client=_OffMT5(SimpleNamespace(time="unknown", spread=float("nan")), err_offset=True),
+                override_time=now,
+            )
+            assert ok_bad_ts is False and "quote timestamp" in (bad_ts_reason or "").lower()
 
             class _AttrMT5:
                 _broker_utc_offset_seconds = 3600
