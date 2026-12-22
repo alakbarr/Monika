@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Any, Callable, Optional
 
 import monika.core.primitives.clock as clock
+from monika.application.analysis.stages.per_asset.bundle_dto import Stage2Bundle as Stage2Bundle
 from monika.application.analysis.stages.per_asset.context_builder import (
     ContextBuilder,
     ContextBuilderComponent,

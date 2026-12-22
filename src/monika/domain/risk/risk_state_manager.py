@@ -35,6 +35,8 @@ class RiskVerdict:
     checks_failed: list[str]
     rejection_reasons: list[str] = field(default_factory=list)
     checked_at: datetime = field(default_factory=clock.now)
+    degraded_reasons: list[str] = field(default_factory=list)
+    degraded_sizing_multiplier: float = 1.0
 
     def summary(self) -> str:
         status = "APPROVED" if self.approved else "REJECTED"
