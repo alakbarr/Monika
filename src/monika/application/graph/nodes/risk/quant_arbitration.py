@@ -16,6 +16,7 @@ from typing import Any, AsyncContextManager, Dict, List, Mapping, Tuple
 
 from monika.application.graph.nodes.risk.level_synthesizer import resolve_and_repair_levels
 from monika.core.risk.quant_scorecard import attach_quant_scorecard, build_quant_scorecard
+from monika.core.risk.sleeve_policy import CORE_QUANT_ISOLATED_STRATEGIES
 from monika.domain.ports.graph_store_port import GraphStorePort
 
 logger = logging.getLogger("TradingAgent.Graph.Risk.QuantArbitration")
@@ -31,26 +32,11 @@ def get_session() -> AsyncContextManager[Any]:
     return _graph_store().open_tx()
 
 
-_ORTHOGONAL_QUANT_STRATEGIES: frozenset[str] = frozenset(
-    {
-        "london_gold_breakout",
-        "asia_brk_metals",
-        "metals_donchian_trend",
-        "crypto_donchian_h4",
-        "crypto_asymmetric_trend",
-        "fx_yield_carry_jpy",
-        "connors_rsi2_equity",
-        "equity_intraday_gap_fade",
-        "index_ibs_pullback",
-    }
-)
-
-
 def _is_orthogonal_quant_strategy(strat_id: str, sig_meta_dict: dict[str, Any]) -> bool:
     return bool(
         sig_meta_dict.get("macro_gate_exempt")
         or sig_meta_dict.get("pretrade_profile")
-        or strat_id in _ORTHOGONAL_QUANT_STRATEGIES
+        or strat_id.strip().lower() in CORE_QUANT_ISOLATED_STRATEGIES
     )
 
 
@@ -130,6 +116,114 @@ async def _persist_suppressed_evaluations(
 
     if changed:
         await store.commit_tx(tx=session)
+
+
+async def _select_quant_signal_for_symbol(
+    *,
+    session: Any,
+    sym: str,
+    settings: Any,
+    regime_dict: Any,
+    decision_mode: str,
+    is_actionable_originally: bool,
+    decay_mon: Any,
+    strategy_registry: Any,
+    strategy_tier: Any,
+    quarantined_ids: Any,
+    toxic_strategies: Any,
+    toxic_pairs: Any,
+    ev_store: Any,
+) -> Tuple[Any, Any, bool]:
+    """Evaluate and filter StrategyRegistry quant signals for a single symbol."""
+    active_quant_signal = None
+    observed_quant_signal = None
+    quant_held_incubating = False
+    try:
+        regime_str = regime_dict.get("regime") if isinstance(regime_dict, dict) else str(regime_dict or "")
+        quant_signals = await strategy_registry.evaluate_all(
+            session=session,
+            symbol=sym,
+            settings=settings,
+            current_regime=regime_str,
+        )
+        if not quant_signals:
+            return None, None, False
+        valid_sigs = []
+        for s in quant_signals:
+            if not getattr(s, "valid", False) or getattr(s, "direction", None) not in ("buy", "sell"):
+                continue
+            sid = str(getattr(s, "strategy_id", "") or "")
+            if (
+                decision_mode == "hybrid"
+                and not is_actionable_originally
+                and sid.strip().lower() in CORE_QUANT_ISOLATED_STRATEGIES
+            ):
+                logger.debug(
+                    "[QuantArbitration] Skipping backdoor promotion for isolated quant sleeve %s on %s (hybrid owns via EdgeStrategyRunner).",
+                    sid,
+                    sym,
+                )
+                continue
+            if (
+                not sid
+                or sid == "equity_gap_fade_bear_short"
+                or sid in quarantined_ids
+                or sid in toxic_strategies
+                or (sid, sym.upper()) in toxic_pairs
+            ):
+                continue
+            if not decay_mon.is_tradeable(sid):
+                continue
+            tier = strategy_registry.get_tier(sid, symbol=sym)
+            if tier == strategy_tier.QUARANTINED:
+                continue
+            ev_ok = tier == strategy_tier.VALIDATED
+            if not ev_ok and ev_store is not None:
+                try:
+                    ev_ok, _ = ev_store.is_strategy_eligible_to_trade(sid, symbol=sym)
+                except TypeError:
+                    ev_ok, _ = ev_store.is_strategy_eligible_to_trade(sid)
+            if not ev_ok and not bool(decay_mon.is_live_ready(sid)):
+                continue
+            valid_sigs.append(s)
+
+        if valid_sigs:
+
+            def _sig_prio(s: Any) -> Tuple[int, float, float]:
+                sid = str(getattr(s, "strategy_id", "") or "")
+                tier = strategy_registry.get_tier(sid, symbol=sym)
+                is_ready = bool(decay_mon.is_live_ready(sid))
+                conf = float(getattr(s, "confidence", 0.0) or 0.0)
+                s_meta = getattr(s, "meta", None)
+                rank_score = float(s_meta.get("ranking_score", 0.0) or 0.0) if isinstance(s_meta, dict) else 0.0
+                return (1 if (tier == strategy_tier.VALIDATED or is_ready) else 0, conf, rank_score)
+
+            valid_sigs.sort(key=_sig_prio, reverse=True)
+            active_quant_signal = valid_sigs[0]
+            strat_id = str(getattr(active_quant_signal, "strategy_id", "") or "")
+            sig_meta = getattr(active_quant_signal, "meta", None)
+            sig_meta_dict = sig_meta if isinstance(sig_meta, dict) else {}
+            is_orthogonal = _is_orthogonal_quant_strategy(strat_id, sig_meta_dict)
+            tier = strategy_registry.get_tier(strat_id, symbol=sym)
+            is_validated_ready = (tier == strategy_tier.VALIDATED) or bool(decay_mon.is_live_ready(strat_id))
+            if not is_validated_ready and is_orthogonal and ev_store is not None:
+                try:
+                    ev_ok_sel, _ = ev_store.is_strategy_eligible_to_trade(strat_id, symbol=sym)
+                except TypeError:
+                    ev_ok_sel, _ = ev_store.is_strategy_eligible_to_trade(strat_id)
+                is_validated_ready = bool(ev_ok_sel) and bool(decay_mon.is_tradeable(strat_id))
+            if not is_validated_ready:
+                active_quant_signal.meta = dict(sig_meta_dict)
+                active_quant_signal.meta["is_incubating"] = True
+                if not is_actionable_originally:
+                    observed_quant_signal = active_quant_signal
+                    quant_held_incubating = True
+                    active_quant_signal = None
+            else:
+                observed_quant_signal = active_quant_signal
+    except Exception as q_err:
+        logger.debug(f"[QuantArbitration] Quant signal evaluation for {sym} non-fatal: {q_err}")
+    return active_quant_signal, observed_quant_signal, quant_held_incubating
 
 
 async def run_quant_arbitration(
@@ -234,87 +328,21 @@ async def run_quant_arbitration(
             except Exception:
                 regime_dict = {}
 
-            # Evaluate quant alphas from StrategyRegistry for this symbol & market regime
-            active_quant_signal = None
-            observed_quant_signal = None
-            quant_held_incubating = False
-            try:
-                regime_str = regime_dict.get("regime") if isinstance(regime_dict, dict) else str(regime_dict or "")
-                quant_signals = await StrategyRegistry.evaluate_all(
-                    session=session,
-                    symbol=sym,
-                    settings=scheduler.settings,
-                    current_regime=regime_str,
-                )
-                if quant_signals:
-                    ev_store = get_default_evidence_store()
-                    valid_sigs = []
-                    for s in quant_signals:
-                        if not getattr(s, "valid", False) or getattr(s, "direction", None) not in ("buy", "sell"):
-                            continue
-                        sid = str(getattr(s, "strategy_id", "") or "")
-                        if (
-                            not sid
-                            or sid == "equity_gap_fade_bear_short"
-                            or sid in QUARANTINED_STRATEGY_IDS
-                            or sid in TOXIC_STRATEGIES
-                            or (sid, sym.upper()) in TOXIC_PAIRS
-                        ):
-                            continue
-                        if not decay_mon.is_tradeable(sid):
-                            continue
-                        tier = StrategyRegistry.get_tier(sid, symbol=sym)
-                        if tier == StrategyTier.QUARANTINED:
-                            continue
-                        ev_ok = tier == StrategyTier.VALIDATED
-                        if not ev_ok and ev_store is not None:
-                            try:
-                                ev_ok, _ = ev_store.is_strategy_eligible_to_trade(sid, symbol=sym)
-                            except TypeError:
-                                ev_ok, _ = ev_store.is_strategy_eligible_to_trade(sid)
-                        is_ready = bool(decay_mon.is_live_ready(sid))
-                        if not ev_ok and not is_ready:
-                            continue
-                        valid_sigs.append(s)
-
-                    if valid_sigs:
-
-                        def _sig_prio(s):
-                            sid = str(getattr(s, "strategy_id", "") or "")
-                            tier = StrategyRegistry.get_tier(sid, symbol=sym)
-                            is_ready = bool(decay_mon.is_live_ready(sid))
-                            conf = float(getattr(s, "confidence", 0.0) or 0.0)
-                            s_meta = getattr(s, "meta", None)
-                            rank_score = (
-                                float(s_meta.get("ranking_score", 0.0) or 0.0) if isinstance(s_meta, dict) else 0.0
-                            )
-                            return (1 if (tier == StrategyTier.VALIDATED or is_ready) else 0, conf, rank_score)
-
-                        valid_sigs.sort(key=_sig_prio, reverse=True)
-                        active_quant_signal = valid_sigs[0]
-                        strat_id = str(getattr(active_quant_signal, "strategy_id", "") or "")
-                        sig_meta = getattr(active_quant_signal, "meta", None)
-                        sig_meta_dict = sig_meta if isinstance(sig_meta, dict) else {}
-                        is_orthogonal = _is_orthogonal_quant_strategy(strat_id, sig_meta_dict)
-                        tier = StrategyRegistry.get_tier(strat_id, symbol=sym)
-                        is_validated_ready = (tier == StrategyTier.VALIDATED) or bool(decay_mon.is_live_ready(strat_id))
-                        if not is_validated_ready and is_orthogonal and ev_store is not None:
-                            try:
-                                ev_ok_sel, _ = ev_store.is_strategy_eligible_to_trade(strat_id, symbol=sym)
-                            except TypeError:
-                                ev_ok_sel, _ = ev_store.is_strategy_eligible_to_trade(strat_id)
-                            is_validated_ready = bool(ev_ok_sel) and bool(decay_mon.is_tradeable(strat_id))
-                        if not is_validated_ready:
-                            active_quant_signal.meta = dict(sig_meta_dict)
-                            active_quant_signal.meta["is_incubating"] = True
-                            if not is_actionable_originally:
-                                observed_quant_signal = active_quant_signal
-                                quant_held_incubating = True
-                                active_quant_signal = None
-                        else:
-                            observed_quant_signal = active_quant_signal
-            except Exception as q_err:
-                logger.debug(f"[QuantArbitration] Quant signal evaluation for {sym} non-fatal: {q_err}")
+            active_quant_signal, observed_quant_signal, quant_held_incubating = await _select_quant_signal_for_symbol(
+                session=session,
+                sym=sym,
+                settings=scheduler.settings,
+                regime_dict=regime_dict,
+                decision_mode=decision_mode,
+                is_actionable_originally=is_actionable_originally,
+                decay_mon=decay_mon,
+                strategy_registry=StrategyRegistry,
+                strategy_tier=StrategyTier,
+                quarantined_ids=QUARANTINED_STRATEGY_IDS,
+                toxic_strategies=TOXIC_STRATEGIES,
+                toxic_pairs=TOXIC_PAIRS,
+                ev_store=get_default_evidence_store(),
+            )
 
             llm_dec = {
                 "decision": r.get("decision", "wait"),
@@ -365,13 +393,44 @@ async def run_quant_arbitration(
                     r["confidence"] = arb_res.confidence
                     r["was_concordant"] = True
                     r["decision_source"] = "concordant"
-                    if active_quant_signal and getattr(active_quant_signal, "strategy_id", None):
-                        r["source_strategy_id"] = active_quant_signal.strategy_id
+                    q_sid_raw = str(getattr(active_quant_signal, "strategy_id", "") or "")
+                    q_is_hybrid_isolated = (
+                        decision_mode == "hybrid" and q_sid_raw.strip().lower() in CORE_QUANT_ISOLATED_STRATEGIES
+                    )
+                    if q_sid_raw and not q_is_hybrid_isolated:
+                        r["source_strategy_id"] = q_sid_raw
                     q_meta = getattr(active_quant_signal, "meta", None)
-                    if isinstance(q_meta, dict) and isinstance(q_meta.get("trailing_override"), dict):
+                    if (
+                        not q_is_hybrid_isolated
+                        and isinstance(q_meta, dict)
+                        and isinstance(q_meta.get("trailing_override"), dict)
+                    ):
                         r["trailing_override"] = dict(q_meta["trailing_override"])
                         r["trailing_override_json"] = json.dumps(q_meta["trailing_override"])
                 elif arb_res.selected_source in ("quant", "quant_conviction_precedence", "timesfm_tie_break_quant"):
+                    strat_id_meta = (
+                        arb_res.meta.get("strategy_id")
+                        or (getattr(active_quant_signal, "strategy_id", None) if active_quant_signal else None)
+                        or "alpha"
+                    )
+                    if (
+                        decision_mode == "hybrid"
+                        and str(strat_id_meta).strip().lower() in CORE_QUANT_ISOLATED_STRATEGIES
+                    ):
+                        block_reason = (
+                            f"hybrid_backdoor_blocked: {strat_id_meta} executes strictly via EdgeStrategyRunner"
+                        )
+                        logger.info("[QuantArbitration] %s suppressed: %s", sym, block_reason)
+                        r["decision"] = "wait"
+                        if is_actionable_originally:
+                            rejected_candidates.append({"symbol": sym, "trade": r, "reasons": [block_reason]})
+                        if (
+                            isinstance(asset_analyses, dict)
+                            and sym in asset_analyses
+                            and isinstance(asset_analyses[sym], dict)
+                        ):
+                            asset_analyses[sym] = {**asset_analyses[sym], **r}
+                        continue
                     r["decision"] = arb_res.decision
                     r["confidence"] = arb_res.confidence
                     if arb_res.entry_price:
@@ -380,11 +439,6 @@ async def run_quant_arbitration(
                         r["stop_loss"] = arb_res.stop_loss
                     if arb_res.take_profit:
                         r["take_profit"] = arb_res.take_profit
-                    strat_id_meta = (
-                        arb_res.meta.get("strategy_id")
-                        or (getattr(active_quant_signal, "strategy_id", None) if active_quant_signal else None)
-                        or "alpha"
-                    )
                     r["decision_source"] = f"quant_{strat_id_meta}"
                     if active_quant_signal and getattr(active_quant_signal, "strategy_id", None):
                         r["source_strategy_id"] = active_quant_signal.strategy_id

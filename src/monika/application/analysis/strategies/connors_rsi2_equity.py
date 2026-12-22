@@ -81,7 +81,8 @@ def _resolve_live_open_quote(
         try:
             from monika.application.services.market_snapshot_service import MarketSnapshotService
 
-            snap = MarketSnapshotService.get_instance().get_snapshot(symbol, "D1")
+            snap_svc = MarketSnapshotService.get_instance()
+            snap = snap_svc.get_snapshot(symbol, "OPEN_QUOTE") or snap_svc.get_snapshot(symbol, "D1")
             snap_px = (
                 float(snap.get("close", 0.0) or 0.0)
                 if isinstance(snap, dict)

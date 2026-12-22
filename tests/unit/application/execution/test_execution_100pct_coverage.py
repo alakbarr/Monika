@@ -2523,11 +2523,26 @@ async def test_paired_preplanned_proposal_tranche_100pct(bound_db) -> None:
     svc.mt5.get_symbol_info = AsyncMock(
         return_value={"contract_size": 100000.0, "volume_step": 0.01, "volume_min": 0.01}
     )
-    s_no_risk = SimpleNamespace(recommended_lots=0.0, is_valid=True, rejection_reasons=[], risk_percent=1.0)
+    s_no_risk = SimpleNamespace(
+        recommended_lots=0.0,
+        entry_price=1.2500,
+        stop_loss=1.2550,
+        take_profit=1.2400,
+        is_valid=True,
+        rejection_reasons=[],
+        risk_percent=1.0,
+    )
     svc.sizer = SimpleNamespace(calculate_with_session=AsyncMock(side_effect=[_make_sizing(lots=0.1), s_no_risk]))
     assert (await svc.execute_paired_analyses(bound_db, p_ok, an_h_ez, "pg_7", 10000.0))["success"] is True
 
-    s_partial_attrs = SimpleNamespace(recommended_lots=0.1, is_valid=True, rejection_reasons=[])
+    s_partial_attrs = SimpleNamespace(
+        recommended_lots=0.1,
+        entry_price=1.2500,
+        stop_loss=1.2550,
+        take_profit=1.2400,
+        is_valid=True,
+        rejection_reasons=[],
+    )
     svc.sizer = SimpleNamespace(calculate_with_session=AsyncMock(side_effect=[_make_sizing(lots=0.1), s_partial_attrs]))
     p_ok2 = SimpleNamespace(
         id=5,
@@ -2598,6 +2613,22 @@ async def test_paired_preplanned_proposal_tranche_100pct(bound_db) -> None:
         ),
         close_position=AsyncMock(return_value={"success": True}),
     )
+
+    def _pair_sizer_fn(*args: Any, **kw: Any) -> Any:
+        direction = kw.get("direction", args[2] if len(args) > 2 else "")
+        if str(direction).lower() == "sell":
+            return SimpleNamespace(
+                recommended_lots=0.1,
+                entry_price=1.2500,
+                stop_loss=1.2550,
+                take_profit=1.2400,
+                is_valid=True,
+                rejection_reasons=[],
+                risk_percent=1.0,
+            )
+        return _make_sizing(lots=0.1)
+
+    svc.sizer = SimpleNamespace(calculate_with_session=AsyncMock(side_effect=_pair_sizer_fn))
     assert (await svc.execute_paired_analyses(bound_db, p_ok, an_h_ez, "pg_10", 10000.0))["success"] is True
 
     # DB save error when dry_run=True and dry_run=False with ticket=None
@@ -2987,10 +3018,20 @@ async def test_paired_preplanned_proposal_tranche_100pct(bound_db) -> None:
     an_neg_tp2 = SimpleNamespace(
         id=993, symbol="EURUSD", decision="sell", entry_price=1.0, stop_loss=1.2, take_profit=0.1, take_profit_2=None
     )
-    assert (
-        "Invalid computed TP2"
-        in (await svc.execute_tranche_order(bound_db, an_neg_tp2, account_equity=10000.0))["reason"]
+    _sz_sell_993 = SimpleNamespace(
+        recommended_lots=0.20,
+        entry_price=1.0,
+        stop_loss=1.2,
+        take_profit=0.1,
+        is_valid=True,
+        rejection_reasons=[],
+        risk_percent=1.0,
     )
+    with patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=_sz_sell_993)):
+        assert (
+            "Invalid computed TP2"
+            in (await svc.execute_tranche_order(bound_db, an_neg_tp2, account_equity=10000.0))["reason"]
+        )
 
     svc.idempotency_guard = SimpleNamespace(
         generate_key=lambda **_k: "k_tr_blk",

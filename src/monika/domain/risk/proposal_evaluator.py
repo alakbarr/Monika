@@ -71,11 +71,13 @@ async def evaluate_trade_proposal(
     as_of: datetime | None = None,
     is_backtest: bool = False,
     is_paper: bool | None = None,
+    simulated_positions: list | None = None,
+    simulated_daily_pnl: float | None = None,
+    pair_group_id: str | None = None,
 ) -> RiskVerdict:
     """Validate an immutable TradeProposal via FortressAdmissionValidator, invariants, and RiskGate.evaluate."""
     from monika.core.risk.ev_rr_policy import resolve_effective_min_rr
     from monika.core.risk.quant_scorecard import resolve_effective_strategy_slot
-    from monika.domain.risk.position_sizing import SizingResult
     from monika.domain.risk.trade_proposal import FortressAdmissionValidator
 
     eff_analysis = analysis if analysis is not None else getattr(proposal, "analysis", None)
@@ -140,6 +142,40 @@ async def evaluate_trade_proposal(
             rejection_reasons=["Account equity is missing, non-finite, or <= 0 (fail-closed)"],
         )
     eq = eq_val
+    return await _evaluate_admitted_proposal(
+        gate,
+        session=session,
+        proposal=proposal,
+        eq=eq,
+        eff_min_rr=eff_min_rr,
+        p_meta=p_meta,
+        analysis=analysis,
+        as_of=as_of,
+        is_backtest=is_backtest,
+        is_paper=is_paper,
+        simulated_positions=simulated_positions,
+        simulated_daily_pnl=simulated_daily_pnl,
+        pair_group_id=pair_group_id,
+    )
+
+
+async def _evaluate_admitted_proposal(
+    gate: ProposalGateHost,
+    *,
+    session: Any,
+    proposal: Any,
+    eq: float,
+    eff_min_rr: float,
+    p_meta: Any,
+    analysis: Any | None,
+    as_of: datetime | None,
+    is_backtest: bool,
+    is_paper: bool | None,
+    simulated_positions: list | None,
+    simulated_daily_pnl: float | None,
+    pair_group_id: str | None,
+) -> RiskVerdict:
+    from monika.domain.risk.position_sizing import SizingResult
 
     try:
         from monika.domain.risk.invariants import get_global_invariant_registry
@@ -170,7 +206,9 @@ async def evaluate_trade_proposal(
 
         open_pos_list: list[Any] = []
         effective_is_paper = gate._resolve_is_paper(is_paper)
-        if session is not None:
+        if simulated_positions is not None:
+            open_pos_list = list(simulated_positions)
+        elif session is not None:
             try:
                 repo = gate.data_provider()
                 if repo is None:
@@ -313,6 +351,18 @@ async def evaluate_trade_proposal(
         )
 
     sl_dist, pips, risk_amount, risk_pct = metrics
+    from monika.domain.risk.evaluators._daily_heat_checks import check_max_single_trade_risk_pct
+
+    cap_ok, cap_reason = check_max_single_trade_risk_pct(risk_pct, gate.settings)
+    if not cap_ok:
+        return RiskVerdict(
+            approved=False,
+            symbol=proposal.symbol,
+            proposed_lots=proposal.lot_size,
+            checks_passed=[],
+            checks_failed=["max_single_trade_risk_pct"],
+            rejection_reasons=[cap_reason],
+        )
     rr = (tp_dist / sl_dist) if sl_dist > 1e-7 else None
 
     sizing = SizingResult(
@@ -334,6 +384,11 @@ async def evaluate_trade_proposal(
         metadata=dict(p_meta) if isinstance(p_meta, dict) else {},
     )
 
+    eff_pair_group = (
+        pair_group_id
+        if pair_group_id is not None
+        else (p_meta.get("pair_group_id") if isinstance(p_meta, dict) else None)
+    )
     return await gate.evaluate(
         session=session,
         symbol=proposal.symbol,
@@ -342,7 +397,10 @@ async def evaluate_trade_proposal(
         account_equity=eq,
         analysis=analysis or getattr(proposal, "analysis", None),
         as_of=as_of,
+        simulated_positions=simulated_positions,
+        simulated_daily_pnl=simulated_daily_pnl,
         is_backtest=is_backtest,
+        pair_group_id=eff_pair_group,
         is_paper=is_paper,
     )
 

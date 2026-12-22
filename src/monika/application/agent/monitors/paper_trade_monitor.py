@@ -15,10 +15,66 @@ def _as_count(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
-async def evaluate_manual_paper_pending_orders(session: Any) -> dict[str, Any]:
+async def _precheck_pending_symbols_with_risk_gate(
+    session: Any,
+    pending: list[dict[str, Any]],
+    symbols: list[str],
+    settings: dict[str, Any] | None = None,
+) -> tuple[set[str], int]:
+    """Lightweight fail-closed RiskGate precheck before filling paper pending orders."""
+    from monika.domain.risk.risk_gate import RiskGate
+
+    eff_settings = settings if isinstance(settings, dict) else {"paper_trading": True}
+    gate = RiskGate(eff_settings)
+    ok_paused, reason_paused = await gate._check_not_paused(session)
+    if not ok_paused:
+        logger.warning("[PaperMonitor] Pending fill blocked globally by RiskGate pause check: %s", reason_paused)
+        return set(), len(pending)
+
+    blocked_symbols: set[str] = set()
+    blocked_count = 0
+    for item in pending:
+        sym = str(item.get("symbol") or "").strip().upper()
+        if not sym or sym in blocked_symbols:
+            continue
+        order_id = str(item.get("id") or item.get("client_order_id") or "") or None
+        strat = item.get("source_strategy_id")
+        dec = item.get("decision_source")
+        direction = str(item.get("direction") or "").lower().strip() or None
+        checks = [
+            await gate._check_restricted_asset(sym),
+            await gate._check_max_positions(
+                session,
+                is_paper=True,
+                symbol=sym,
+                source_strategy_id=str(strat) if strat else None,
+                decision_source=str(dec) if dec else None,
+                exclude_order_id=order_id,
+            ),
+            await gate._check_no_duplicate(
+                session,
+                sym,
+                is_paper=True,
+                direction=direction,
+                source_strategy_id=str(strat) if strat else None,
+                decision_source=str(dec) if dec else None,
+                exclude_order_id=order_id,
+            ),
+        ]
+        failed = [reason for ok, reason in checks if not ok]
+        if failed:
+            logger.warning("[PaperMonitor] Pending fill blocked for %s (id=%s): %s", sym, order_id, "; ".join(failed))
+            blocked_symbols.add(sym)
+            blocked_count += 1
+    return {s for s in symbols if s not in blocked_symbols}, blocked_count
+
+
+async def evaluate_manual_paper_pending_orders(
+    session: Any, *, settings: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Evaluate active manual paper pending orders against latest cached M15 bars."""
     if not hasattr(session, "execute"):
-        return {"evaluated": 0, "filled_count": 0, "expired_count": 0}
+        return {"evaluated": 0, "filled_count": 0, "expired_count": 0, "blocked_count": 0}
     from datetime import datetime, timedelta, timezone
 
     from monika.core.container import resolve_port
@@ -29,7 +85,7 @@ async def evaluate_manual_paper_pending_orders(session: Any) -> dict[str, Any]:
     term_store = resolve_port("terminal_store", TerminalStorePort)
     pending = await term_store.list_active_pending_orders(is_paper=True, tx=session)
     if not pending:
-        return {"evaluated": 0, "filled_count": 0, "expired_count": 0}
+        return {"evaluated": 0, "filled_count": 0, "expired_count": 0, "blocked_count": 0}
     pt_store = resolve_port("paper_tracker_store", PaperTrackerStorePort)
 
     now_utc = datetime.now(timezone.utc)
@@ -53,11 +109,14 @@ async def evaluate_manual_paper_pending_orders(session: Any) -> dict[str, Any]:
     total_filled = 0
     total_expired = 0
     symbols = sorted({str(item.get("symbol") or "").strip().upper() for item in pending if item.get("symbol")})
+    allowed_symbols, blocked_count = await _precheck_pending_symbols_with_risk_gate(
+        session, pending, symbols, settings=settings
+    )
 
     # If any pending order is older than the 7d M15 retention window, walk H1 bars first
     if earliest_created < m15_cutoff:
         h1_timeline: dict[datetime, dict[str, dict[str, object]]] = {}
-        for sym in symbols:
+        for sym in allowed_symbols:
             h1_bars = await pt_store.list_bars_since(
                 list(symbol_query_aliases(sym)),
                 "H1",
@@ -81,7 +140,7 @@ async def evaluate_manual_paper_pending_orders(session: Any) -> dict[str, Any]:
             total_expired += _as_count(r.get("expired_count"))
 
     timeline: dict[datetime, dict[str, dict[str, object]]] = {}
-    for sym in symbols:
+    for sym in allowed_symbols:
         bars = await pt_store.list_bars_since(
             list(symbol_query_aliases(sym)),
             "M15",
@@ -119,6 +178,7 @@ async def evaluate_manual_paper_pending_orders(session: Any) -> dict[str, Any]:
 
     last_res["filled_count"] = total_filled
     last_res["expired_count"] = total_expired
+    last_res["blocked_count"] = blocked_count
     if total_filled or total_expired:
         await pt_store.commit_tx(tx=session)
     return last_res
@@ -183,7 +243,7 @@ async def run_paper_trade_monitor(agent: Any) -> None:
                             await cal.save_to_store(session)
                     except Exception as cal_err:
                         logger.debug("PaperMonitor Decision calibrator observation skipped: %s", cal_err)
-                await evaluate_manual_paper_pending_orders(session)
+                await evaluate_manual_paper_pending_orders(session, settings=getattr(agent, "settings", None))
         except Exception as e:
             logger.error(f"Paper trade monitor error (non-fatal): {e}")
 

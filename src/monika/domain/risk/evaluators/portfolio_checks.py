@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import math
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any, Protocol, runtime_checkable
 
 import monika.core.primitives.clock as clock
@@ -25,6 +26,13 @@ from monika.domain.risk.evaluators._daily_heat_checks import check_daily_new_ent
 from monika.domain.risk.evaluators._drawdown_mtm_helpers import (
     compute_live_unrealized_mtm_pnl,
     compute_paper_unrealized_mtm_pnl,
+)
+from monika.domain.risk.evaluators._portfolio_corr_dual_track import (
+    evaluate_copula_tail_risk_pairs,
+    evaluate_dynamic_correlation_matrix,
+    is_slot_decay_eligible,
+    scope_copula_symbols,
+    to_decimal_strict,
 )
 from monika.domain.risk.evaluators.base import (
     RiskEvaluatorBase,
@@ -338,7 +346,6 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
         exclude_order_id: Any | None = None,
     ) -> tuple[bool, str]:
         """Pastikan trade ini tidak melewati batas korelasi paparan mata uang / risk-dollar heat limit."""
-        from monika.domain.market.instrument_identity import is_equity_cfd_symbol
         from monika.domain.risk.evaluators._council_risk_helpers import scope_entries_to_engine_leg
         from monika.domain.risk.portfolio_correlation_gate import (
             check_single_proposal_concentration,
@@ -431,22 +438,7 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
         else:
             cand_risk_unit = 1.0
 
-        eff_slot_c = resolve_effective_strategy_slot(source_strategy_id, decision_source)
-        has_slot_decay_eq = (is_equity_cfd_symbol(symbol) and bool(risk_cfg.get("slot_decay_weights"))) or (
-            eff_slot_c
-            in (
-                "connors_rsi2_equity",
-                "index_ibs_pullback",
-                "metals_donchian_trend",
-                "london_gold_breakout",
-                "crypto_donchian_h4",
-                "crypto_asymmetric_trend",
-                "fx_yield_carry_jpy",
-                "equity_intraday_gap_fade",
-                "equity_gap_fade_bear_short",
-            )
-            and bool(risk_cfg.get("group_slot_decay_weights"))
-        )
+        has_slot_decay_eq = is_slot_decay_eligible(symbol, source_strategy_id, decision_source, risk_cfg)
         eff_corr_limit = (
             max(corr_limit_val, float(risk_cfg.get("max_portfolio_heat_pct", corr_limit_val)))
             if has_slot_decay_eq
@@ -455,25 +447,18 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
 
         dyn_matrix = getattr(host, "dynamic_correlation_matrix", None)
         if pos_list and dyn_matrix is not None:
-            try:
-                candidate_pos = {"symbol": symbol, "direction": direction, "volume": cand_risk_unit}
-                all_positions = pos_list + [candidate_pos]
-                symbols = list(set(p["symbol"] for p in all_positions))
-                corr_matrix = await dyn_matrix.get_matrix(session, symbols, as_of=as_of)
-                if corr_matrix:
-                    heat = dyn_matrix.calculate_portfolio_heat(all_positions, corr_matrix)
-                    if heat.get("portfolio_heat", 0.0) > eff_corr_limit:
-                        return False, (
-                            f"Correlated exposure limit exceeded: calculated portfolio heat {heat['portfolio_heat']:.2f} "
-                            f"> limit {eff_corr_limit}"
-                        )
-                    if heat.get("is_fused") and not has_slot_decay_eq:
-                        return False, (
-                            f"Correlation contagion fused: portfolio graph edge density {heat.get('edge_density', 0.0):.2f} "
-                            f">= 0.32 critical contagion threshold"
-                        )
-            except Exception as exc:
-                logger.debug(f"DynamicCorrelationMatrix evaluation fallback: {exc}")
+            candidate_pos = {"symbol": symbol, "direction": direction, "volume": cand_risk_unit}
+            matrix_reject = await evaluate_dynamic_correlation_matrix(
+                dyn_matrix,
+                session,
+                candidate_pos,
+                pos_list,
+                eff_corr_limit=eff_corr_limit,
+                has_slot_decay_eq=has_slot_decay_eq,
+                as_of=as_of,
+            )
+            if matrix_reject is not None:
+                return matrix_reject
 
         correlated_exposure = max(cand_risk_unit, 0.1)
         corr_host = host if (host is not self and isinstance(host, _DynamicCorrHost)) else None
@@ -625,7 +610,7 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
             except Exception:
                 return sizer._get_instrument_spec(sym)
 
-        current_heat_usd = 0.0
+        current_heat_usd = Decimal("0")
         position_details: list[str] = []
         default_risk_pct = float(heat_cfg.get("risk_percent_per_trade", 1.5))
 
@@ -638,30 +623,38 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
             )
             if not ok_pos:
                 return False, detail
-            current_heat_usd += heat_usd
+            heat_dec = to_decimal_strict(heat_usd)
+            if heat_dec is None or heat_dec < Decimal("0"):
+                return False, f"Portfolio heat unverifiable: invalid position heat {heat_usd!r} (fail-closed)"
+            current_heat_usd += heat_dec
             if detail:
                 position_details.append(detail)
 
         proposed_heat_usd = proposed_sizing.risk_amount_usd
-        if proposed_heat_usd is None or not math.isfinite(float(proposed_heat_usd)) or float(proposed_heat_usd) < 0:
+        proposed_dec = to_decimal_strict(proposed_heat_usd)
+        if proposed_dec is None or proposed_dec < Decimal("0"):
             return (
                 False,
                 f"Portfolio heat unverifiable: invalid proposed risk_amount_usd={proposed_heat_usd!r} (fail-closed)",
             )
-        total_heat_usd = current_heat_usd + float(proposed_heat_usd)
-        total_heat_pct = (total_heat_usd / eff_equity * 100) if eff_equity > 0 else 0.0
-        if not math.isfinite(total_heat_pct):
+        eff_eq_dec = to_decimal_strict(eff_equity) or Decimal("0")
+        max_heat_dec = to_decimal_strict(max_heat_pct)
+        if max_heat_dec is None or max_heat_dec <= Decimal("0"):
+            return False, f"Portfolio heat unverifiable: invalid limit={max_heat_pct!r} (fail-closed)"
+        total_heat_usd = current_heat_usd + proposed_dec
+        total_heat_pct = (total_heat_usd / eff_eq_dec * Decimal("100")) if eff_eq_dec > Decimal("0") else Decimal("0")
+        if not total_heat_pct.is_finite():
             return False, "Portfolio heat unverifiable: non-finite total portfolio heat percentage (fail-closed)"
 
-        if total_heat_pct > max_heat_pct:
+        if total_heat_pct > max_heat_dec:
             return False, (
-                f"Portfolio heat would reach {total_heat_pct:.1f}% "
+                f"Portfolio heat would reach {float(total_heat_pct):.1f}% "
                 f"(limit={max_heat_pct}%). "
                 f"Current positions actual risk: {', '.join(position_details)}. "
-                f"Proposed: ${proposed_heat_usd:.2f} ({proposed_sizing.risk_percent:.1f}%)."
+                f"Proposed: ${float(proposed_dec):.2f} ({proposed_sizing.risk_percent:.1f}%)."
             )
 
-        return True, f"portfolio_heat={total_heat_pct:.1f}%/{max_heat_pct}%"
+        return True, f"portfolio_heat={float(total_heat_pct):.1f}%/{max_heat_pct}%"
 
     async def check_daily_new_entry_heat(
         self,
@@ -671,6 +664,7 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
         simulated_positions: list | None = None,
         is_backtest: bool = False,
         is_paper: bool | None = None,
+        reservation_id: str | None = None,
     ) -> tuple[bool, str]:
         return await _eval_daily_new_entry_heat(
             self,
@@ -679,6 +673,7 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
             simulated_positions=simulated_positions,
             is_backtest=is_backtest,
             is_paper=is_paper,
+            reservation_id=reservation_id,
         )
 
     async def check_copula_tail_risk(
@@ -689,90 +684,48 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
         as_of: datetime | None = None,
         is_backtest: bool = False,
         is_paper: bool | None = None,
+        source_strategy_id: str | None = None,
+        decision_source: str | None = None,
     ) -> tuple[bool, str]:
-        """Subsystem 5: Copula Tail Risk Haircut & Gate."""
+        """Subsystem 5: Dual-track-aware Copula Tail Risk Haircut & Gate."""
         try:
             repo = self._resolve_risk_provider(session)
             if simulated_positions is not None:
-                active_symbols = list(
-                    {p.get("symbol") for p in simulated_positions if isinstance(p, dict) and p.get("symbol") != symbol}
+                active_symbols = scope_copula_symbols(
+                    simulated_positions,
+                    exclude_symbol=symbol,
+                    source_strategy_id=source_strategy_id,
+                    decision_source=decision_source,
                 )
             else:
                 if repo is None:
                     return False, "Copula tail risk unverifiable: RiskDataProvider unavailable (fail-closed)"
-                active_symbols = await repo.get_active_other_symbols(
-                    exclude_symbol=symbol, is_paper=is_paper, session=session
-                )
+                if source_strategy_id or decision_source:
+                    open_rows = await repo.get_open_positions_detailed(
+                        is_paper=self._resolve_is_paper(is_paper), session=session
+                    )
+                    active_symbols = scope_copula_symbols(
+                        list(open_rows),
+                        exclude_symbol=symbol,
+                        source_strategy_id=source_strategy_id,
+                        decision_source=decision_source,
+                    )
+                else:
+                    active_symbols = await repo.get_active_other_symbols(
+                        exclude_symbol=symbol, is_paper=is_paper, session=session
+                    )
 
             if not active_symbols:
                 return True, "No concurrent portfolio positions for tail dependency"
 
-            import numpy as np
-
-            from monika.domain.ports import get_default_copula_tail_risk_fitter
-
-            fit_clayton_copula = get_default_copula_tail_risk_fitter()
-            if not callable(fit_clayton_copula):
-                return True, "Copula fitter unavailable"
-
             if repo is None:
                 return True, "Insufficient candle history for copula tail risk"
 
-            now = as_of or clock.now()
-            cutoff = now - timedelta(days=60)
-
-            c_rows = await repo.get_series_points(
-                symbol=symbol,
-                timeframe="H1",
-                start_time=cutoff,
-                end_time=now,
-                descending=False,
-                series_kind="ohlcv",
-                session=session,
-            )
-            if len(c_rows) < 30:
-                return True, "Insufficient candle history for copula tail risk"
-
-            c_dict = {row[0]: float(row[1]) for row in c_rows}
-
-            for other_sym in active_symbols:
-                o_rows = await repo.get_series_points(
-                    symbol=other_sym,
-                    timeframe="H1",
-                    start_time=cutoff,
-                    end_time=now,
-                    descending=False,
-                    series_kind="ohlcv",
-                    session=session,
-                )
-                if len(o_rows) < 30:
-                    continue
-
-                common_ts = sorted(set(c_dict.keys()).intersection({r[0] for r in o_rows}))
-                if len(common_ts) < 30:
-                    continue
-
-                o_dict = {row[0]: float(row[1]) for row in o_rows}
-                c_synced = np.array([c_dict[t] for t in common_ts], dtype=float)
-                o_synced = np.array([o_dict[t] for t in common_ts], dtype=float)
-
-                c_returns = np.diff(c_synced) / c_synced[:-1]
-                o_returns = np.diff(o_synced) / o_synced[:-1]
-
-                fit_res = fit_clayton_copula(c_returns, o_returns)
-                lower_tail = float(fit_res.get("lower_tail_dependence", 0.0)) if isinstance(fit_res, dict) else 0.0
-
-                if lower_tail > 0.40:
-                    return (
-                        False,
-                        f"Extreme crash contagion tail risk: Clayton lambda={lower_tail:.2f} > 0.40 with active position in {other_sym}",
-                    )
+            return await evaluate_copula_tail_risk_pairs(repo, session, symbol, active_symbols, as_of=as_of)
 
         except Exception as e:
             logger.warning(f"[{symbol}] Copula tail risk check failed: {e}")
             return False, f"copula_tail_risk_check_failed: {e}"
-
-        return True, "Copula tail risk within institutional limits"
 
     # Backward-compatible aliases (until R5.4)
     _check_strategy_factor_exposure = check_strategy_factor_exposure

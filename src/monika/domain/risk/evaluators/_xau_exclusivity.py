@@ -6,20 +6,21 @@ from collections.abc import Iterable
 from typing import Any
 
 from monika.core.risk.quant_scorecard import resolve_effective_strategy_slot
+from monika.core.risk.sleeve_policy import SLEEVE_POLICIES
 from monika.domain.market.instrument_identity import canonical_symbol
-from monika.domain.risk.evaluators._council_risk_helpers import _extract_entry_fields, check_index_overlap_policy
+from monika.domain.risk.evaluators._council_risk_helpers import (
+    _extract_entry_fields,
+    check_index_overlap_policy,
+    classify_engine_leg,
+)
 
 XAU_EXCLUSIVE_STRATEGIES: frozenset[str] = frozenset(
-    {
-        "metals_donchian_trend",
-        "london_gold_breakout",
-    }
+    p.strategy_id for p in SLEEVE_POLICIES.values() if p.engine_leg == "quant_metals"
 )
 US_EQUITY_LONG_STRATEGIES: frozenset[str] = frozenset(
-    {
-        "connors_rsi2_equity",
-        "equity_intraday_gap_fade",
-    }
+    p.strategy_id
+    for p in SLEEVE_POLICIES.values()
+    if p.engine_leg == "us_equity" and p.strategy_id != "equity_gap_fade_bear_short"
 )
 US_EQUITY_SHORT_STRATEGIES: frozenset[str] = frozenset({"equity_gap_fade_bear_short"})
 
@@ -32,13 +33,14 @@ def check_xau_metals_exclusivity(
     decision_source: str | None = None,
     default_symbol: str = "",
 ) -> tuple[bool, str]:
-    """Reject concurrent XAUUSD entries across metals_donchian_trend and london_gold_breakout."""
+    """Reject concurrent XAUUSD entries across metals sleeves and bidirectionally between Quant and AI Council."""
     canon_sym = canonical_symbol(symbol)
     if canon_sym != "XAUUSD":
         return True, "xau_exclusivity_na"
 
     req_slot = resolve_effective_strategy_slot(source_strategy_id, decision_source)
-    if req_slot not in XAU_EXCLUSIVE_STRATEGIES:
+    req_leg = classify_engine_leg(source_strategy_id, decision_source, symbol=symbol)
+    if req_leg not in ("quant_metals", "ai_council"):
         return True, "xau_exclusivity_non_sleeve"
 
     eff_default_sym = default_symbol or symbol
@@ -47,10 +49,18 @@ def check_xau_metals_exclusivity(
         if canonical_symbol(e_sym) != "XAUUSD":
             continue
         e_slot = resolve_effective_strategy_slot(e_strat, e_dec)
-        if e_slot in XAU_EXCLUSIVE_STRATEGIES:
+        e_leg = classify_engine_leg(e_strat, e_dec, symbol=e_sym)
+        if req_leg == "quant_metals" and e_leg in ("quant_metals", "ai_council"):
             return (
                 False,
-                f"Exclusive XAUUSD metals sleeve conflict: {e_slot} already holds open/pending XAUUSD (blocking {req_slot})",
+                f"Exclusive XAUUSD metals conflict: {e_slot or e_leg} already holds open/pending XAUUSD "
+                f"(blocking {req_slot or req_leg})",
+            )
+        if req_leg == "ai_council" and e_leg == "quant_metals":
+            return (
+                False,
+                f"Exclusive XAUUSD cross-track conflict: {e_slot or e_leg} already holds open/pending XAUUSD "
+                f"(blocking {req_slot or req_leg})",
             )
     return True, "xau_exclusivity_ok"
 

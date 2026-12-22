@@ -22,9 +22,9 @@ Strict invariants:
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
-import json
 import logging
 import math
 import time
@@ -35,6 +35,11 @@ import pandas as pd
 
 import monika.core.primitives.clock as clock
 
+from monika.application.analysis.council._cognitive_track_prompts import (
+    build_audit_prompts as _build_audit_prompts,
+    build_track2_batch_pack_metadata,
+    resolve_prompt_pack,
+)
 from monika.application.analysis.council._track1_decision_cascade import (
     run_track1_decision_cascade as _run_track1_decision_cascade_impl,
 )
@@ -42,24 +47,17 @@ from monika.application.analysis.validators.chart_visual_auditor import audit_ch
 from monika.application.analysis.validators.multi_tf_chart_renderer import render_multi_tf_chart_png
 from monika.core.config.role_profiles import resolve_canonical_task_role
 from monika.core.primitives.decision_primitives import safe_finite_float
+from monika.core.risk.sleeve_policy import SLEEVE_POLICIES
 from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
 
 logger = logging.getLogger("TradingAgent.CognitiveStrategyAuditor")
 
-_TRACK1_MEAN_REVERSION_STRATEGIES: frozenset[str] = frozenset(
-    {
-        "connors_rsi2_equity",
-        "index_ibs_pullback",
-        "equity_intraday_gap_fade",
-        "equity_gap_fade_bear_short",
-    }
-)
 _TRACK2_BREAKOUT_STRATEGIES: frozenset[str] = frozenset(
-    {
-        "metals_donchian_trend",
-        "london_gold_breakout",
-        "crypto_donchian_h4",
-    }
+    {sid for sid, pol in SLEEVE_POLICIES.items() if pol.cognitive_track == "track2_multimodal" and pol.track == "quant"}
+    | {"crypto_donchian_h4"}
+)
+_TRACK1_MEAN_REVERSION_STRATEGIES: frozenset[str] = frozenset(
+    sid for sid, pol in SLEEVE_POLICIES.items() if pol.prompt_pack_id in ("equity_mr", "equity_short")
 )
 
 _COGNITIVE_VERDICT_SCHEMA: dict[str, Any] = {
@@ -100,12 +98,7 @@ _DEBATE_JUDGE_SCHEMA: dict[str, Any] = {
 }
 
 STRATEGY_BASE_WR: dict[str, float] = {
-    "connors_rsi2_equity": 0.72,
-    "index_ibs_pullback": 0.70,
-    "metals_donchian_trend": 0.50,
-    "london_gold_breakout": 0.54,
-    "equity_intraday_gap_fade": 0.60,
-    "equity_gap_fade_bear_short": 0.558,
+    sid: pol.base_win_rate for sid, pol in SLEEVE_POLICIES.items() if pol.track == "quant"
 }
 
 
@@ -240,49 +233,6 @@ async def _invoke_role_safe(
         timeout_secs=timeout_secs,
     )
     return res
-
-
-def _build_audit_prompts(
-    *,
-    candidate: Mapping[str, Any],
-    track: Literal["track1_text", "track2_multimodal"],
-    macro_brief: Optional[Mapping[str, Any]],
-    telemetry: Optional[Mapping[str, Any]],
-    manifest: Optional[Mapping[str, Any]],
-) -> tuple[str, str]:
-    sym = str(candidate.get("symbol") or "UNKNOWN")
-    strat = str(candidate.get("strategy_id") or "")
-    track_rule = (
-        "TRACK 1 (Mean-Reversion / Pullback Corporate & Macro Poison Audit): "
-        "Statistically calibrated short-term oversold pullbacks look ugly on candlestick charts. "
-        "Approve normal healthy dips unless concrete corporate poison exists (active EQ_EARN window, SEC halt, "
-        "accounting fraud, bankruptcy risk, acute idiosyncratic shock, or severe Stage 1 systemic crash veto)."
-        if track == "track1_text"
-        else "TRACK 2 (Multi-TF D1+H4+H1+M15 Breakout Physics Audit): "
-        "Inspect the 4-panel chart AND numeric telemetry. Approve clean coil breakouts aligned with D1/H4 trend. "
-        "Only VETO on verified structural exhaustion climax (parabolic climax wick slamming directly into blocking S/R "
-        "resistance wall or severe erratic whipsaw trapping breakout)."
-    )
-    payload = {
-        "symbol": sym,
-        "strategy_id": strat,
-        "direction": str(candidate.get("direction") or "").upper(),
-        "entry_price": candidate.get("entry_price"),
-        "stop_loss": candidate.get("stop_loss"),
-        "take_profit": candidate.get("take_profit"),
-        "macro_brief_summary": {
-            "macro_regime": (macro_brief or {}).get("macro_regime") or (macro_brief or {}).get("risk_sentiment"),
-            "currency_bias": (macro_brief or {}).get("currency_bias"),
-            "key_drivers": (macro_brief or {}).get("key_drivers"),
-        },
-        "telemetry": dict(telemetry or {}),
-        "chart_manifest": dict(manifest or {}),
-    }
-    sys_prompt = (
-        "You are Monika's Role-Calibrated Cognitive Risk Auditor. "
-        f"{track_rule} NEVER widen SL or lower R:R < 1.50. Return valid JSON only."
-    )
-    return sys_prompt, f"Evaluate candidate strictly from grounded evidence:\n{json.dumps(payload, default=str)}"
 
 
 def _compute_conviction_multiplier(
@@ -518,6 +468,47 @@ def _maybe_render_track2_chart(
     )
 
 
+async def _run_track2_zoma_cascade(
+    *,
+    candidate: Mapping[str, Any],
+    sym: str,
+    bars_by_tf: Optional[Mapping[str, Sequence[Mapping[str, Any]] | pd.DataFrame]],
+    chart_b64: str,
+    manifest: dict[str, Any],
+    track: str,
+    prompt_pack_id: str,
+    sizing_mode: str,
+    settings: Optional[Mapping[str, Any]],
+    model_gateway: ModelProviderGatewayPort,
+) -> Optional[dict[str, Any]]:
+    batch_items = [
+        {
+            **dict(candidate),
+            "symbol": sym,
+            "bars_by_tf": bars_by_tf,
+            "pre_rendered_b64": chart_b64,
+            "pre_rendered_manifest": manifest,
+        }
+    ]
+    batch_pack_meta = build_track2_batch_pack_metadata(batch_items)
+    zoma_outcomes = await audit_charts_batch(batch_items, settings=settings, model_gateway=model_gateway)
+    z_out = zoma_outcomes.get(sym)
+    if not (isinstance(z_out, Mapping) and not z_out.get("audit_degraded")):
+        return None
+    z_mapped = _format_zoma_fast_outcome(
+        z_out,
+        track=track,
+        sizing_mode=sizing_mode,
+        manifest=manifest,
+        settings=settings,
+    )
+    if z_mapped is None:
+        return None
+    z_mapped["track2_batch_pack"] = batch_pack_meta
+    z_mapped["prompt_pack_id"] = prompt_pack_id
+    return z_mapped
+
+
 async def audit_edge_candidate(
     candidate: Mapping[str, Any],
     *,
@@ -534,10 +525,12 @@ async def audit_edge_candidate(
     strat = str(candidate.get("strategy_id") or "")
     sym = str(candidate.get("symbol") or "UNKNOWN")
     track = resolve_cognitive_track(strat)
+    prompt_pack = resolve_prompt_pack(strat)
     sizing_mode = _resolve_sizing_mode(settings)
     outage_mult = _resolve_outage_fallback_multiplier(settings)
 
-    chart_b64, manifest = _maybe_render_track2_chart(
+    chart_b64, manifest = await asyncio.to_thread(
+        _maybe_render_track2_chart,
         track=track,
         sym=sym,
         strat=strat,
@@ -589,30 +582,20 @@ async def audit_edge_candidate(
         if t1_fast is not None:
             return t1_fast
     elif chart_b64 is not None and _should_probe_cascade_role(settings, "pattern_context_verifier"):
-        zoma_outcomes = await audit_charts_batch(
-            [
-                {
-                    **dict(candidate),
-                    "symbol": sym,
-                    "bars_by_tf": bars_by_tf,
-                    "pre_rendered_b64": chart_b64,
-                    "pre_rendered_manifest": manifest,
-                }
-            ],
+        z_mapped = await _run_track2_zoma_cascade(
+            candidate=candidate,
+            sym=sym,
+            bars_by_tf=bars_by_tf,
+            chart_b64=chart_b64,
+            manifest=manifest,
+            track=track,
+            prompt_pack_id=prompt_pack.prompt_pack_id,
+            sizing_mode=sizing_mode,
             settings=settings,
             model_gateway=model_gateway,
         )
-        z_out = zoma_outcomes.get(sym)
-        if isinstance(z_out, Mapping) and not z_out.get("audit_degraded"):
-            z_mapped = _format_zoma_fast_outcome(
-                z_out,
-                track=track,
-                sizing_mode=sizing_mode,
-                manifest=manifest,
-                settings=settings,
-            )
-            if z_mapped is not None:
-                return z_mapped
+        if z_mapped is not None:
+            return z_mapped
 
     sys_p, usr_text = _build_audit_prompts(
         candidate=candidate,
@@ -742,6 +725,7 @@ async def audit_edge_candidate(
     return {
         "status": "audited",
         "track": track,
+        "prompt_pack_id": prompt_pack.prompt_pack_id,
         "approved": approved,
         "verdict": verdict,
         "confidence": conf,

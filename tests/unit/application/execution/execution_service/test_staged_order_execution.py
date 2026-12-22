@@ -101,14 +101,16 @@ async def test_execution_service_blocks_when_effect_gate_aborted():
 
     mock_sizer = MagicMock()
     mock_sizer.calculate_with_session = AsyncMock(
-        return_value=MagicMock(recommended_lots=0.1, entry_price=2000.0, is_valid=True)
+        return_value=MagicMock(
+            recommended_lots=0.1, entry_price=2000.0, stop_loss=1990.0, take_profit=2020.0, is_valid=True
+        )
     )
     svc.sizer = mock_sizer
 
     mock_gate = AsyncMock()
-    mock_gate.check.return_value = MagicMock(
-        approved=True, checks_passed=["all"], checks_failed=[], rejection_reasons=[]
-    )
+    verdict_ok = MagicMock(approved=True, checks_passed=["all"], checks_failed=[], rejection_reasons=[])
+    mock_gate.check.return_value = verdict_ok
+    mock_gate.evaluate_proposal.return_value = verdict_ok
     svc.gate = mock_gate
 
     from tests.conftest import create_mock_async_session

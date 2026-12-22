@@ -181,7 +181,10 @@ async def test_tranche_executor_lock_fail_non_awaitable_commit_and_ambiguous(
     tr.gate = SimpleNamespace(
         check=AsyncMock(
             return_value=SimpleNamespace(approved=True, checks_passed=[], checks_failed=[], rejection_reasons=[])
-        )
+        ),
+        evaluate_proposal=AsyncMock(
+            return_value=SimpleNamespace(approved=True, checks_passed=[], checks_failed=[], rejection_reasons=[])
+        ),
     )
     tr.sizer = SimpleNamespace(
         calculate_with_session=AsyncMock(
@@ -189,6 +192,9 @@ async def test_tranche_executor_lock_fail_non_awaitable_commit_and_ambiguous(
                 is_valid=True,
                 valid=True,
                 recommended_lots=0.2,
+                entry_price=1.1000,
+                stop_loss=1.0950,
+                take_profit=1.1100,
                 risk_amount_usd=100.0,
                 risk_percent=1.0,
                 error=None,

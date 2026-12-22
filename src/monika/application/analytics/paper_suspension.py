@@ -39,17 +39,56 @@ def _normalize_strategy_id(strategy_id: Optional[str]) -> Optional[str]:
     return cleaned or None
 
 
+def _resolve_track(strategy_id: Optional[str], track: Optional[str] = None) -> Optional[str]:
+    if track is not None:
+        cleaned = str(track).strip().lower()
+        if cleaned:
+            return cleaned
+    if strategy_id:
+        from monika.core.risk.sleeve_policy import get_sleeve_policy
+
+        pol = get_sleeve_policy(strategy_id)
+        if pol is not None:
+            return pol.track
+    return None
+
+
+def _entry_matches_scope(
+    entry: dict[str, Any],
+    *,
+    strategy_id: Optional[str],
+    track: Optional[str],
+) -> bool:
+    """Return True if a suspension entry applies to the requested (strategy_id, track) scope."""
+    if strategy_id is None and track is None:
+        return True
+    e_sid = _normalize_strategy_id(entry.get("strategy_id"))
+    e_track = _resolve_track(e_sid, entry.get("track"))
+    if e_sid is None and e_track is None:
+        # Global symbol suspension applies to every sleeve/track
+        return True
+    if strategy_id is not None and e_sid == strategy_id:
+        return True
+    if track is not None and e_sid is None and e_track == track:
+        return True
+    return False
+
+
 async def get_suspended_symbols(
     session: object,
     *,
     store: Optional[AnalyticsQueryStorePort] = None,
+    strategy_id: Optional[str] = None,
+    track: Optional[str] = None,
 ) -> list[str]:
-    """Return list of symbols currently suspended due to poor performance (fail-closed on corruption)."""
+    """Return list of symbols currently suspended for the given scope (fail-closed on corruption)."""
     repo = _resolve_store(store)
     raw_val = await repo.get_config_value("suspended_symbols", tx=session)
     if not raw_val:
         return []
 
+    req_sid = _normalize_strategy_id(strategy_id)
+    req_track = _resolve_track(req_sid, track)
     try:
         data = json.loads(raw_val)
         if not isinstance(data, list):
@@ -59,6 +98,8 @@ async def get_suspended_symbols(
         active_syms: list[str] = []
         for entry in data:
             if not isinstance(entry, dict) or not entry.get("symbol"):
+                continue
+            if not _entry_matches_scope(entry, strategy_id=req_sid, track=req_track):
                 continue
             sym_norm = _normalize_symbol(str(entry["symbol"]))
             if not entry.get("until"):
@@ -178,15 +219,26 @@ async def check_and_suspend_poor_performers(
 
             if consecutive_losses >= max_consecutive_losses:
                 until = (now + timedelta(hours=suspension_hours)).isoformat()
-                current = [s for s in current if not (s.get("symbol") == symbol and s.get("strategy_id") == sid)]
+                sid_norm = _normalize_strategy_id(sid)
+                sid_track = _resolve_track(sid_norm)
+                current = [
+                    s
+                    for s in current
+                    if not (
+                        _normalize_symbol(str(s.get("symbol", ""))) == _normalize_symbol(symbol)
+                        and _normalize_strategy_id(s.get("strategy_id")) == sid_norm
+                    )
+                ]
                 suspend_entry: dict[str, Any] = {
                     "symbol": symbol,
                     "suspended_at": now.isoformat(),
                     "until": until,
                     "reason": f"{consecutive_losses} consecutive losses",
                 }
-                if sid is not None:
-                    suspend_entry["strategy_id"] = sid
+                if sid_norm is not None:
+                    suspend_entry["strategy_id"] = sid_norm
+                if sid_track is not None:
+                    suspend_entry["track"] = sid_track
                 current.append(suspend_entry)
 
                 if symbol not in newly_suspended:
@@ -228,13 +280,15 @@ async def suspend_symbol(
     duration_hours: float = 24.0,
     reason: str = "manual_command",
     strategy_id: Optional[str] = None,
+    track: Optional[str] = None,
     *,
     store: Optional[AnalyticsQueryStorePort] = None,
 ) -> dict[str, Any]:
-    """Suspend trading for a symbol (and optional strategy_id) for `duration_hours`."""
+    """Suspend trading for a symbol (and optional strategy_id/track) for `duration_hours`."""
     repo = _resolve_store(store)
     sym_norm = _normalize_symbol(symbol)
     strat_norm = _normalize_strategy_id(strategy_id)
+    track_norm = _resolve_track(strat_norm, track)
     raw_val = await repo.get_config_value("suspended_symbols", tx=session)
 
     current: list[dict[str, Any]] = []
@@ -253,18 +307,23 @@ async def suspend_symbol(
     entry: dict[str, Any] = {"symbol": sym_norm, "until": until_iso, "reason": reason}
     if strat_norm is not None:
         entry["strategy_id"] = strat_norm
+    if track_norm is not None:
+        entry["track"] = track_norm
     updated = False
     for s in current:
         if (
             isinstance(s, dict)
             and _normalize_symbol(str(s.get("symbol", ""))) == sym_norm
             and _normalize_strategy_id(s.get("strategy_id")) == strat_norm
+            and _resolve_track(_normalize_strategy_id(s.get("strategy_id")), s.get("track")) == track_norm
         ):
             s["symbol"] = sym_norm
             s["until"] = until_iso
             s["reason"] = reason
             if strat_norm is not None:
                 s["strategy_id"] = strat_norm
+            if track_norm is not None:
+                s["track"] = track_norm
             updated = True
             break
     if not updated:
@@ -278,17 +337,36 @@ async def suspend_symbol(
 async def unsuspend_symbol(
     session: object,
     symbol: str,
+    strategy_id: Optional[str] = None,
+    track: Optional[str] = None,
     *,
     store: Optional[AnalyticsQueryStorePort] = None,
 ) -> bool:
-    """Unsuspend trading for a specific symbol."""
+    """Unsuspend trading for a specific symbol (optionally scoped to strategy_id/track)."""
     repo = _resolve_store(store)
+    sym_norm = _normalize_symbol(symbol)
+    strat_norm = _normalize_strategy_id(strategy_id)
+    track_norm = _resolve_track(strat_norm, track)
     raw_val = await repo.get_config_value("suspended_symbols", tx=session)
     if not raw_val:
         return False
     try:
         current = json.loads(raw_val)
-        new_list = [s for s in current if s.get("symbol", "").upper() != symbol.upper()]
+        if strat_norm is None and track_norm is None:
+            new_list = [s for s in current if _normalize_symbol(str(s.get("symbol", ""))) != sym_norm]
+        else:
+            new_list = [
+                s
+                for s in current
+                if not (
+                    _normalize_symbol(str(s.get("symbol", ""))) == sym_norm
+                    and _normalize_strategy_id(s.get("strategy_id")) == strat_norm
+                    and (
+                        track_norm is None
+                        or _resolve_track(_normalize_strategy_id(s.get("strategy_id")), s.get("track")) == track_norm
+                    )
+                )
+            ]
         if len(new_list) != len(current):
             await repo.upsert_config_value("suspended_symbols", json.dumps(new_list), commit=True, tx=session)
             logger.info(f"[PaperTracker] Symbol {symbol} unsuspended successfully.")
@@ -348,7 +426,7 @@ async def get_streak_status(
         else:
             break
 
-    suspended_list = await get_suspended_symbols(session, store=repo)
+    suspended_list = await get_suspended_symbols(session, store=repo, strategy_id=strat_norm)
     norm_suspended = {_normalize_symbol(s) for s in suspended_list}
     is_suspended = sym_norm in norm_suspended or "*" in suspended_list
 

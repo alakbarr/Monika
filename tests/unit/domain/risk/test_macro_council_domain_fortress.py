@@ -178,7 +178,7 @@ def test_council_risk_helpers_all_branches() -> None:
     assert classify_engine_leg("index_ibs_pullback", None) == "index_ibs"
     assert classify_engine_leg("connors_rsi2_equity", None) == "us_equity"
     assert classify_engine_leg(None, None, symbol="#AAPL") == "us_equity"
-    assert classify_engine_leg("ai_confluence", "llm_stage2", symbol="EURUSD") == "default"
+    assert classify_engine_leg("ai_confluence", "llm_stage2", symbol="EURUSD") == "ai_council"
 
     entries = [
         {"symbol": "DE30", "source_strategy_id": MACRO_COUNCIL_SLOT},
@@ -186,14 +186,15 @@ def test_council_risk_helpers_all_branches() -> None:
         SimpleNamespace(symbol="#AAPL", strategy_id="connors_rsi2_equity", decision_source=None),
         {"symbol": "EURUSD"},
     ]
-    assert len(scope_entries_to_engine_leg(entries, source_strategy_id="ai_confluence")) == 4
+    assert len(scope_entries_to_engine_leg(entries, source_strategy_id="ai_confluence")) == 2
+    assert len(scope_entries_to_engine_leg(entries, source_strategy_id="legacy_unmapped")) == 4
     ai_scoped = scope_entries_to_engine_leg(entries, source_strategy_id=MACRO_COUNCIL_SLOT)
     assert len(ai_scoped) == 2  # ai_council + untagged default
     ibs_scoped = scope_entries_to_engine_leg(entries, source_strategy_id="index_ibs_pullback")
     assert len(ibs_scoped) == 2
 
     # Per-leg caps
-    ok_na, _ = check_per_leg_position_cap(entries, source_strategy_id="ai_confluence")
+    ok_na, _ = check_per_leg_position_cap(entries, source_strategy_id="legacy_unmapped")
     assert ok_na is True
     ok_ibs_un, _ = check_per_leg_position_cap(entries, source_strategy_id="index_ibs_pullback", risk_cfg={})
     assert ok_ibs_un is True
@@ -563,7 +564,7 @@ async def test_risk_gate_execution_intelligence_market_portfolio_and_sizing() ->
         await gate._check_no_duplicate(
             None, "US100", simulated_positions=ai_open, direction="buy", source_strategy_id="index_ibs_pullback"
         )
-    )[0] is True
+    )[0] is False
 
     repo_dup = MagicMock()
     repo_dup.get_active_exposure_snapshot = AsyncMock(

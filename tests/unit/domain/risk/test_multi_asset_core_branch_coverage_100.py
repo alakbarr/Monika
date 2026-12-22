@@ -516,6 +516,7 @@ async def test_cppi_heat_wiring_mtm_and_daily_heat_branches(db_session: Any) -> 
     ev_inf = SimpleNamespace(
         _host=lambda: SimpleNamespace(max_daily_new_entry_heat_pct=6.5, dry_run=True),
         _host_settings=lambda: {},
+        _resolve_is_paper=lambda _p=None: True,
         _resolve_risk_provider=lambda _s: SimpleNamespace(get_daily_new_entry_heat_pct=AsyncMock(return_value=1e308)),
     )
     sz_big = SizingResult(
@@ -1047,13 +1048,19 @@ async def test_remaining_multi_asset_core_100pct_branches(db_session: Any, monke
     )
     assert ok_zero is True and val_zero == 0.0
 
-    # 6. _xau_exclusivity.py: XAUUSD held by non-exclusive strategy -> allowed
+    # 6. _xau_exclusivity.py: XAUUSD held by ai_confluence blocks Quant metals sleeve (bidirectional)
     ok_xau, msg_xau = check_xau_metals_exclusivity(
         [{"symbol": "XAUUSD", "source_strategy_id": "ai_confluence"}],
         symbol="XAUUSD",
         source_strategy_id="london_gold_breakout",
     )
-    assert ok_xau is True and msg_xau == "xau_exclusivity_ok"
+    assert ok_xau is False and "Exclusive XAUUSD" in msg_xau
+    ok_xau_other, msg_xau_other = check_xau_metals_exclusivity(
+        [{"symbol": "XAUUSD", "source_strategy_id": "legacy_unmapped"}],
+        symbol="XAUUSD",
+        source_strategy_id="london_gold_breakout",
+    )
+    assert ok_xau_other is True and msg_xau_other == "xau_exclusivity_ok"
 
     # 7. _order_ops_validation.py: max_spread_multiplier on unlisted exotic symbol
     spread_err = validate_tick_and_market_spread(

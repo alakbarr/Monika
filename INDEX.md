@@ -1684,6 +1684,14 @@
   - `build_macro_council_scorecard() -> dict[str, Any]`: Construct canonical persisted scorecard for ``macro_regime_council`` trades.
   - `validate_macro_council_scorecard(scorecard: dict[str, Any] | None) -> tuple[bool, str]`: Fail-closed validation of ``macro_council_scorecard`` against zero-hallucination & EV invariants.
 
+#### `sleeve_policy.py` - *Canonical SleevePolicy SSOT for Dual-Track Hybrid v5.0 (core layer, zero outer deps).*
+- **Path**: [`src/monika/core/risk/sleeve_policy.py`](src/monika/core/risk/sleeve_policy.py)
+- **Classes**:
+  - `class SleevePolicy`: Single source of truth for sleeve routing, priority tiering, exemptions, and exits.
+- **Top-Level Functions**:
+  - `get_sleeve_policy(strategy_id: str | None) -> SleevePolicy | None`: Lookup canonical SleevePolicy by normalized strategy ID, or None if unknown.
+  - `get_priority_tier(strategy_id: str | None) -> int`: Return cross-sleeve dispatch priority tier (1=highest T1 S1/S2 .. 5=AI/default).
+
 #### `timesfm_routing.py` - *Canonical TimesFM forecast timeframe routing by strategy ID (SSOT in core layer).*
 - **Path**: [`src/monika/core/risk/timesfm_routing.py`](src/monika/core/risk/timesfm_routing.py)
 - **Top-Level Functions**:
@@ -7092,20 +7100,23 @@
 #### `_council_risk_helpers.py` - *Isolated risk helper functions for Macro-Regime Archetype Council and Hybrid leg scoping.*
 - **Path**: [`src/monika/domain/risk/evaluators/_council_risk_helpers.py`](src/monika/domain/risk/evaluators/_council_risk_helpers.py)
 - **Top-Level Functions**:
-  - `classify_engine_leg(source_strategy_id: str | None, decision_source: str | None, symbol: str | None) -> str`: Classify a candidate or open position into its isolated hybrid engine leg.
+  - `classify_engine_leg(source_strategy_id: str | None, decision_source: str | None, symbol: str | None) -> str`: Classify a candidate or open position into its isolated hybrid engine leg via SleevePolicy SSOT.
   - `scope_entries_to_engine_leg(entries: list[Any]) -> list[Any]`: Filter exposure entries to the candidate's engine leg while keeping untagged manual positions fail-closed.
   - `check_per_leg_position_cap(entries: list[Any]) -> tuple[bool, str]`: Enforce per-leg concurrency ceilings (6 US Eq / 3 Index IBS / 8 AI Council) inside global cap.
   - `resolve_currency_concentration_limits(risk_cfg: dict[str, Any] | None, corr_limit_val: float) -> tuple[int, int | None]`: Resolve systemic net-USD and optional net-JPY directional concentration limits from risk config.
-  - `check_index_overlap_policy(entries: list[Any]) -> tuple[bool, str]`: Enforce ``quant_priority_exclusive`` on US100/US500/US30 so Quant IBS never starves.
+  - `check_index_overlap_policy(entries: list[Any]) -> tuple[bool, str]`: Enforce bidirectional exclusive index overlap between ``index_ibs`` and ``ai_council`` legs.
   - `validate_council_spread_to_tp() -> tuple[bool, str]`: Enforce ``spread_cost / tp_dist <= max_spread_to_tp_ratio`` (fail-closed) when applicable.
   - `extract_analysis_strategy_slots(analysis: Any | None) -> tuple[str | None, str | None]`: Extract (source_strategy_id, decision_source) from an analysis object or dict.
   - `evaluate_min_rr_with_council(sizing: Any, analysis: Any | None, settings: dict[str, Any] | None) -> tuple[bool, str]`: Validate R:R ratio against global floor or server-derived EV-positive Council policy.
   - `evaluate_paper_fallback_spread_to_tp() -> tuple[bool, str]`: Check paper-mode fallback spread/TP ratio for Council orders when broker feed is offline.
 
-#### `_daily_heat_checks.py` - *Strict hard-reject daily new-entry risk heat cap check under account-scoped lock.*
+#### `_daily_heat_checks.py` - *Strict pure-Decimal daily heat reservation & single-trade risk cap checks under account-scoped lock.*
 - **Path**: [`src/monika/domain/risk/evaluators/_daily_heat_checks.py`](src/monika/domain/risk/evaluators/_daily_heat_checks.py)
 - **Top-Level Functions**:
-  - `async check_daily_new_entry_heat(evaluator: Any, session: Any, proposed_sizing: SizingResult) -> tuple[bool, str]`: Enforce strict hard-reject `daily_new_entry_heat_pct + proposed_risk_pct <= max_daily_new_entry_heat_pct`.
+  - `release_daily_heat_reservation(reservation_id: str) -> None`: Release an in-flight daily heat reservation by ID for the given account scope.
+  - `clear_daily_heat_reservations() -> None`: Clear all in-flight daily heat reservations (used for test isolation).
+  - `check_max_single_trade_risk_pct(risk_percent: object, settings: dict[str, Any] | None) -> tuple[bool, str]`: Fail-closed pure-Decimal enforcement of ``trading.risk.max_single_trade_risk_pct``.
+  - `async check_daily_new_entry_heat(evaluator: Any, session: Any, proposed_sizing: SizingResult) -> tuple[bool, str]`: Enforce strict pure-Decimal daily new-entry heat cap with optional atomic reservation.
 
 #### `_drawdown_mtm_helpers.py` - *Shared paper & live unrealized mark-to-market PnL helpers for daily & weekly drawdown checks.*
 - **Path**: [`src/monika/domain/risk/evaluators/_drawdown_mtm_helpers.py`](src/monika/domain/risk/evaluators/_drawdown_mtm_helpers.py)
@@ -7113,10 +7124,19 @@
   - `async compute_paper_unrealized_mtm_pnl() -> tuple[bool, float, str]`: Compute mark-to-market unrealized PnL (USD) across open paper positions (fail-closed).
   - `async compute_live_unrealized_mtm_pnl() -> tuple[bool, float, str]`: Compute mark-to-market unrealized PnL (USD) across open live MT5 positions (fail-closed).
 
+#### `_portfolio_corr_dual_track.py` - *Dual-track-aware correlation, copula tail-risk, and strict Decimal helpers.*
+- **Path**: [`src/monika/domain/risk/evaluators/_portfolio_corr_dual_track.py`](src/monika/domain/risk/evaluators/_portfolio_corr_dual_track.py)
+- **Top-Level Functions**:
+  - `to_decimal_strict(value: object) -> Decimal | None`: Convert numeric input to finite Decimal via str(), rejecting bool/None/NaN/Inf.
+  - `is_slot_decay_eligible(symbol: str, source_strategy_id: str | None, decision_source: str | None, ...) -> bool`: Return True when candidate qualifies for slot-decay portfolio heat ceiling expansion.
+  - `scope_copula_symbols(entries: list[Any]) -> list[str]`: Return unique peer symbols scoped to candidate engine leg (+ untagged defaults).
+  - `async evaluate_dynamic_correlation_matrix(dyn_matrix: Any, session: Any, candidate_pos: dict[str, Any], ...) -> tuple[bool, str] | None`: Evaluate DynamicCorrelationMatrix heat & contagion; return rejection or None.
+  - `async evaluate_copula_tail_risk_pairs(repo: Any, session: Any, symbol: str, ...) -> tuple[bool, str]`: Run Clayton copula lower-tail dependence check against scoped peer symbols.
+
 #### `_xau_exclusivity.py` - *Exclusive XAUUSD mutual-exclusion guard between metals_donchian_trend and london_gold_breakout.*
 - **Path**: [`src/monika/domain/risk/evaluators/_xau_exclusivity.py`](src/monika/domain/risk/evaluators/_xau_exclusivity.py)
 - **Top-Level Functions**:
-  - `check_xau_metals_exclusivity(entries: Iterable[Any]) -> tuple[bool, str]`: Reject concurrent XAUUSD entries across metals_donchian_trend and london_gold_breakout.
+  - `check_xau_metals_exclusivity(entries: Iterable[Any]) -> tuple[bool, str]`: Reject concurrent XAUUSD entries across metals sleeves and bidirectionally between Quant and AI Council.
   - `check_us_equity_opposite_exclusivity(entries: Iterable[Any]) -> tuple[bool, str]`: Reject simultaneous long and short US equity sleeves on the same symbol even when allow_hedging=True.
   - `check_overlap_and_xau_exclusivity(entries: list[Any]) -> tuple[bool, str]`: Run index overlap policy, XAUUSD exclusivity, and US equity opposite-direction exclusivity.
 
@@ -7181,7 +7201,7 @@
     - `async get_dynamic_correlation(session: Any, symbol1: str, symbol2: str, ...) -> tuple[float, float]` - *Hitung korelasi harian secara dinamis berdasar PriceOHLCV, return (corr, std_dev2).*
     - `async check_total_portfolio_heat(session: Any, proposed_sizing: SizingResult, equity: float | None, ...) -> tuple[bool, str]`
     - `async check_daily_new_entry_heat(session: Any, proposed_sizing: SizingResult) -> tuple[bool, str]`
-    - `async check_copula_tail_risk(session: Any, symbol: str, simulated_positions: list | None, ...) -> tuple[bool, str]` - *Subsystem 5: Copula Tail Risk Haircut & Gate.*
+    - `async check_copula_tail_risk(session: Any, symbol: str, simulated_positions: list | None, ...) -> tuple[bool, str]` - *Subsystem 5: Dual-track-aware Copula Tail Risk Haircut & Gate.*
 
 #### `portfolio_sizing_helpers.py` - *Pure sizing, risk-unit, drawdown, and Decimal portfolio-heat helpers for RiskPortfolioChecks.*
 - **Path**: [`src/monika/domain/risk/evaluators/portfolio_sizing_helpers.py`](src/monika/domain/risk/evaluators/portfolio_sizing_helpers.py)
@@ -9066,6 +9086,16 @@
 #### `__init__.py` - *Macro-Regime Archetype Council orchestration package.*
 - **Path**: [`src/monika/application/analysis/council/__init__.py`](src/monika/application/analysis/council/__init__.py)
 
+#### `_cognitive_track_prompts.py` - *Typed domain prompt packs for Cognitive Strategy Auditor (Tracks 1/2/3).*
+- **Path**: [`src/monika/application/analysis/council/_cognitive_track_prompts.py`](src/monika/application/analysis/council/_cognitive_track_prompts.py)
+- **Classes**:
+  - `class DomainPromptPack`: Domain-calibrated audit rules and hazard keys routed by SleevePolicy.
+- **Top-Level Functions**:
+  - `resolve_prompt_pack(strategy_id: str | None) -> DomainPromptPack`: Resolve canonical DomainPromptPack via SleevePolicy.prompt_pack_id.
+  - `build_domain_track1_questions(symbol: str, strategy_id: str, direction: str) -> dict[str, Noul]`: Build domain-specific Track 1/3 Noul hazard questions keyed by prompt pack.
+  - `build_audit_prompts() -> tuple[str, str]`: Build role-calibrated system and grounded JSON user prompts from resolved pack.
+  - `build_track2_batch_pack_metadata(candidates: Sequence[Mapping[str, object]]) -> dict[str, object]`: Build compact batch-packing metadata for Track 2 multimodal visual audits.
+
 #### `_track1_decision_cascade.py` - *Track 1 System-1 Decision Ensemble Cascade (D2 primary + Jev 1.13 secondary + calibrator).*
 - **Path**: [`src/monika/application/analysis/council/_track1_decision_cascade.py`](src/monika/application/analysis/council/_track1_decision_cascade.py)
 - **Top-Level Functions**:
@@ -10122,6 +10152,13 @@
 
 #### `__init__.py`
 - **Path**: [`src/monika/application/analysis/stages/per_asset/__init__.py`](src/monika/application/analysis/stages/per_asset/__init__.py)
+
+#### `bundle_dto.py` - *Typed Stage 2 perception & microstructure bundle shared across prefetch, prescreen, and single-asset runner.*
+- **Path**: [`src/monika/application/analysis/stages/per_asset/bundle_dto.py`](src/monika/application/analysis/stages/per_asset/bundle_dto.py)
+- **Classes**:
+  - `class Stage2Bundle`: Immutable cross-stage Stage 2 telemetry and raw tool bundle.
+    - `to_pretriage_snapshot() -> dict[str, object]` - *Serialize deterministic fields for Stage 2 prescreen & Decision Model triage.*
+    - `from_raw_tools(symbol: str, raw_tools: Mapping[str, Any] | None) -> Stage2Bundle` - *Build a typed Stage2Bundle safely from prefetched tool payloads.*
 
 #### `context_blocks.py`
 - **Path**: [`src/monika/application/analysis/stages/per_asset/context_blocks.py`](src/monika/application/analysis/stages/per_asset/context_blocks.py)
@@ -12870,10 +12907,10 @@
 #### `paper_suspension.py` - *Symbol Suspension & Streak Policy Engine for Paper Trading.*
 - **Path**: [`src/monika/application/analytics/paper_suspension.py`](src/monika/application/analytics/paper_suspension.py)
 - **Top-Level Functions**:
-  - `async get_suspended_symbols(session: object) -> list[str]`: Return list of symbols currently suspended due to poor performance (fail-closed on corruption).
+  - `async get_suspended_symbols(session: object) -> list[str]`: Return list of symbols currently suspended for the given scope (fail-closed on corruption).
   - `async check_and_suspend_poor_performers(session: object, settings: dict[str, Any]) -> list[str]`: Auto-suspend symbols with consecutive losses respecting streak_loss_policy.
-  - `async suspend_symbol(session: object, symbol: str, duration_hours: float, ...) -> dict[str, Any]`: Suspend trading for a symbol (and optional strategy_id) for `duration_hours`.
-  - `async unsuspend_symbol(session: object, symbol: str) -> bool`: Unsuspend trading for a specific symbol.
+  - `async suspend_symbol(session: object, symbol: str, duration_hours: float, ...) -> dict[str, Any]`: Suspend trading for a symbol (and optional strategy_id/track) for `duration_hours`.
+  - `async unsuspend_symbol(session: object, symbol: str, strategy_id: Optional[str], ...) -> bool`: Unsuspend trading for a specific symbol (optionally scoped to strategy_id/track).
   - `async unsuspend_all(session: object) -> list[str]`: Unsuspend all symbols.
   - `async get_streak_status(session: object, symbol: str, settings: Optional[dict[str, Any]], ...) -> dict[str, Any]`: Return consecutive loss streak and suspension state for `symbol`.
   - `async check_recent_streak(session: object, lookback: int) -> dict[str, Any]`: Detect sudden losing streaks across recent closed paper trades.
@@ -12891,7 +12928,7 @@
     - `async suspend_symbol(session: object, symbol: str, duration_hours: float, ...) -> dict`
     - `async unsuspend_symbol(session: object, symbol: str) -> bool`
     - `async unsuspend_all(session: object) -> list[str]`
-    - `async get_streak_status(session: object, symbol: str, settings: Optional[dict]) -> dict`
+    - `async get_streak_status(session: object, symbol: str, settings: Optional[dict], ...) -> dict`
     - `async check_recent_streak(session: object, lookback: int) -> dict`
     - `async get_statistics(session: object, days_back: int | None, symbol: str | None, ...) -> dict`
     - `async check_and_alert_winrate(session: object, settings: dict, min_trades: int) -> None`
@@ -13960,6 +13997,7 @@
 #### `_preplanned_order_helpers.py` - *Deterministic RiskGate evaluation, advisory lock execution, and order settlement helpers for PreplannedOrderComponent.*
 - **Path**: [`src/monika/application/execution/service/executors/_preplanned_order_helpers.py`](src/monika/application/execution/service/executors/_preplanned_order_helpers.py)
 - **Top-Level Functions**:
+  - `async evaluate_sizing_via_proposal(gate: Any) -> Any`: Validate execution sizing through the single canonical ``RiskGate.evaluate_proposal()`` entrypoint.
   - `async evaluate_gate_and_submit_preplanned(executor: Any) -> ExecutionResult`: Run RiskGate check, acquire advisory lock, submit order to broker, and persist position.
 
 #### `analysis_executor.py` - *AssetAnalysis execution coordinator mixin.*

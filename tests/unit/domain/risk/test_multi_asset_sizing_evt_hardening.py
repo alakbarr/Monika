@@ -343,7 +343,12 @@ async def test_ws3_index_ibs_pullback_deterministic_quant_and_no_metals_mult() -
                 return_value=SimpleNamespace(
                     approved=True, checks_passed=["sizing_valid"], checks_failed=[], rejection_reasons=[]
                 )
-            )
+            ),
+            evaluate_proposal=AsyncMock(
+                return_value=SimpleNamespace(
+                    approved=True, checks_passed=["sizing_valid"], checks_failed=[], rejection_reasons=[]
+                )
+            ),
         ),
         _get_current_price=AsyncMock(return_value=(48000.0, False, 0.0)),
         _get_equity=AsyncMock(return_value=76816.79),

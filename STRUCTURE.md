@@ -172,6 +172,7 @@ Monika/
 │       │   │   │   └── volume_profile.py
 │       │   │   ├── council/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _cognitive_track_prompts.py
 │       │   │   │   ├── _track1_decision_cascade.py
 │       │   │   │   └── cognitive_strategy_auditor.py
 │       │   │   ├── debate/
@@ -300,6 +301,7 @@ Monika/
 │       │   │   │   │   │   ├── single_asset.py
 │       │   │   │   │   │   └── single_asset_helpers.py
 │       │   │   │   │   ├── __init__.py
+│       │   │   │   │   ├── bundle_dto.py
 │       │   │   │   │   ├── context_blocks.py
 │       │   │   │   │   ├── context_builder.py
 │       │   │   │   │   ├── context_data_fetch.py
@@ -1260,6 +1262,7 @@ Monika/
 │       │   │   ├── ev_rr_policy.py
 │       │   │   ├── paper_equity.py
 │       │   │   ├── quant_scorecard.py
+│       │   │   ├── sleeve_policy.py
 │       │   │   ├── timesfm_routing.py
 │       │   │   └── trailing_math.py
 │       │   ├── security/
@@ -1788,6 +1791,7 @@ Monika/
 │       │   │   │   ├── _council_risk_helpers.py
 │       │   │   │   ├── _daily_heat_checks.py
 │       │   │   │   ├── _drawdown_mtm_helpers.py
+│       │   │   │   ├── _portfolio_corr_dual_track.py
 │       │   │   │   ├── _xau_exclusivity.py
 │       │   │   │   ├── base.py
 │       │   │   │   ├── execution_checks.py
@@ -3934,6 +3938,7 @@ Monika/
 │   │   │   ├── test_commit1_calib_lanes.py
 │   │   │   ├── test_commit1_quant_sleeves.py
 │   │   │   ├── test_commit1_safety_locks.py
+│   │   │   ├── test_commit2_quant_wiring_t3.py
 │   │   │   ├── test_data_integrity_app_remediation.py
 │   │   │   ├── test_hitl_mt5_pnl_integrity_regressions.py
 │   │   │   ├── test_incident_2026_12_09_regressions.py
@@ -4066,6 +4071,7 @@ Monika/
 │   │   │   │   ├── test_time_machine.py
 │   │   │   │   └── test_typesafe_provider.py
 │   │   │   ├── risk/
+│   │   │   │   ├── test_commit2_wave2a_contracts.py
 │   │   │   │   ├── test_ev_rr_policy_and_council_contracts.py
 │   │   │   │   ├── test_quant_scorecard_gate.py
 │   │   │   │   └── test_risk_core_full_coverage.py
@@ -4188,6 +4194,7 @@ Monika/
 │   │   │   │   ├── test_approval_hub_persist_order.py
 │   │   │   │   ├── test_bounded_mandate_and_runcard.py
 │   │   │   │   ├── test_calendar_freshness.py
+│   │   │   │   ├── test_commit2_risk_fortress.py
 │   │   │   │   ├── test_commit3_cppi_heat_and_timesfm.py
 │   │   │   │   ├── test_commit7_hyper_fortress_9.py
 │   │   │   │   ├── test_core_invariants.py
@@ -4976,4 +4983,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4477
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4484

@@ -447,20 +447,16 @@ class RiskMarketChecks(RiskEvaluatorBase):
                 if isinstance(edge_cfg, dict) and edge_cfg.get("macro_gate_exempt_strategies") is not None
                 else (risk_cfg.get("macro_gate_exempt_strategies") if isinstance(risk_cfg, dict) else None)
             )
-            default_exempt = (
-                "gap_fade",
-                "connors_rsi2_equity",
-                "asia_brk_metals",
-                "metals_donchian_trend",
-                "cta_d1_trend",
-                "index_ibs_pullback",
-                "london_gold_breakout",
-                MACRO_COUNCIL_SLOT,
-            )
+            from monika.core.risk.sleeve_policy import SLEEVE_POLICIES
+
+            p_strat_norm = p_strat.lower()
+            default_exempt = frozenset(
+                p.strategy_id for p in SLEEVE_POLICIES.values() if p.macro_regime_gate_exempt
+            ) | frozenset({"gap_fade", "asia_brk_metals", "cta_d1_trend", MACRO_COUNCIL_SLOT})
             exempt_strategies: set[str] = set(default_exempt)
             if raw_exempt is not None:
-                exempt_strategies.update(str(s).strip() for s in raw_exempt if str(s).strip())
-            if p_strat and p_strat in exempt_strategies:
+                exempt_strategies.update(str(s).strip().lower() for s in raw_exempt if str(s).strip())
+            if p_strat_norm and p_strat_norm in exempt_strategies:
                 return True, f"Macro gate exempt for strategy {p_strat}"
 
             repo = self._resolve_risk_provider(session)

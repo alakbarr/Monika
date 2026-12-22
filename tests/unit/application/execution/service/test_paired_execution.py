@@ -30,15 +30,15 @@ class DummyExecutor(OrderExecutorMixin):
         self.gate = MagicMock()
 
 
-def make_mock_sizing(lots=0.1):
+def make_mock_sizing(lots=0.1, *, symbol="EURUSD", entry=1.0850, sl=1.0800, tp=1.0950):
     sizing = MagicMock()
-    sizing.symbol = "EURUSD"
+    sizing.symbol = symbol
     sizing.recommended_lots = lots
     sizing.is_valid = True
     sizing.rejection_reasons = []
-    sizing.entry_price = 1.0850
-    sizing.stop_loss = 1.0800
-    sizing.take_profit = 1.0950
+    sizing.entry_price = entry
+    sizing.stop_loss = sl
+    sizing.take_profit = tp
     return sizing
 
 
@@ -118,9 +118,15 @@ async def test_paired_order_success(mock_session, base_analyses, real_db):
         }
     )
 
-    executor.sizer.calculate_with_session = AsyncMock(return_value=make_mock_sizing(0.1))
+    executor.sizer.calculate_with_session = AsyncMock(
+        side_effect=[
+            make_mock_sizing(0.1),
+            make_mock_sizing(0.1, symbol="GBPUSD", entry=1.2500, sl=1.2550, tp=1.2400),
+        ]
+    )
     verdict_mock = MagicMock(approved=True, rejection_reasons=[], checks_passed=["pass"], checks_failed=[])
     executor.gate.check = AsyncMock(return_value=verdict_mock)
+    executor.gate.evaluate_proposal = AsyncMock(return_value=verdict_mock)
     executor._count_open_positions = AsyncMock(return_value=0)
     executor._save_position = AsyncMock()
 
@@ -177,9 +183,15 @@ async def test_paired_order_hedge_failure_rollback(mock_session, base_analyses, 
         }
     )
 
-    executor.sizer.calculate_with_session = AsyncMock(return_value=make_mock_sizing(0.1))
+    executor.sizer.calculate_with_session = AsyncMock(
+        side_effect=[
+            make_mock_sizing(0.1),
+            make_mock_sizing(0.1, symbol="GBPUSD", entry=1.2500, sl=1.2550, tp=1.2400),
+        ]
+    )
     verdict_mock = MagicMock(approved=True, rejection_reasons=[], checks_passed=["pass"], checks_failed=[])
     executor.gate.check = AsyncMock(return_value=verdict_mock)
+    executor.gate.evaluate_proposal = AsyncMock(return_value=verdict_mock)
     executor._count_open_positions = AsyncMock(return_value=0)
 
     with (

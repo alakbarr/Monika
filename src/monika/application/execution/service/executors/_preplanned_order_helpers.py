@@ -19,6 +19,83 @@ if TYPE_CHECKING:
     from monika.application.execution.service.order_executor import ExecutionResult
 
 
+async def evaluate_sizing_via_proposal(
+    gate: Any,
+    *,
+    session: Any,
+    symbol: str,
+    direction: str,
+    sizing: Any,
+    account_equity: float | None = None,
+    analysis: Any | None = None,
+    pair_group_id: str | None = None,
+    is_paper: bool | None = None,
+) -> Any:
+    """Validate execution sizing through the single canonical ``RiskGate.evaluate_proposal()`` entrypoint."""
+    from monika.domain.risk.risk_state_manager import RiskVerdict
+    from monika.domain.risk.trade_proposal import TradeProposal
+
+    if not sizing or not getattr(sizing, "is_valid", False):
+        reasons = list(getattr(sizing, "rejection_reasons", None) or ["Invalid sizing"])
+        return RiskVerdict(
+            approved=False,
+            symbol=symbol,
+            proposed_lots=float(getattr(sizing, "recommended_lots", 0.0) or 0.0) if sizing else 0.0,
+            checks_passed=[],
+            checks_failed=["sizing_valid"],
+            rejection_reasons=reasons,
+        )
+
+    entry_price = float(getattr(sizing, "entry_price", 0.0) or 0.0)
+    stop_loss = float(getattr(sizing, "stop_loss", 0.0) or 0.0)
+    tp_raw = getattr(sizing, "take_profit", None)
+    take_profit = float(tp_raw) if tp_raw else 0.0
+    lot_size = float(getattr(sizing, "recommended_lots", 0.0) or 0.0)
+    raw_meta = getattr(sizing, "metadata", None)
+    meta: dict[str, Any] = dict(raw_meta) if isinstance(raw_meta, dict) else {}
+    if analysis is not None:
+        a_strat = getattr(analysis, "source_strategy_id", None)
+        a_dec = getattr(analysis, "decision_source", None)
+        if a_strat and "source_strategy_id" not in meta:
+            meta["source_strategy_id"] = str(a_strat)
+        if a_dec and "decision_source" not in meta:
+            meta["decision_source"] = str(a_dec)
+    if pair_group_id and "pair_group_id" not in meta:
+        meta["pair_group_id"] = pair_group_id
+
+    try:
+        proposal = TradeProposal.from_analysis(
+            symbol=symbol,
+            decision=direction,
+            entry_price=entry_price,
+            stop_loss=stop_loss,
+            take_profit=take_profit,
+            lot_size=lot_size,
+            allow_open_tp=not bool(take_profit),
+            account_equity=account_equity,
+            metadata=meta,
+            analysis=analysis,
+        )
+    except (TypeError, ValueError) as exc:
+        return RiskVerdict(
+            approved=False,
+            symbol=symbol,
+            proposed_lots=lot_size,
+            checks_passed=[],
+            checks_failed=["trade_proposal_invalid"],
+            rejection_reasons=[f"Invalid TradeProposal (fail-closed): {exc}"],
+        )
+
+    return await gate.evaluate_proposal(
+        session=session,
+        proposal=proposal,
+        account_equity=account_equity,
+        analysis=analysis,
+        is_paper=is_paper,
+        pair_group_id=pair_group_id,
+    )
+
+
 async def evaluate_gate_and_submit_preplanned(
     executor: Any,
     *,
@@ -83,8 +160,8 @@ async def evaluate_gate_and_submit_preplanned(
     )
     if eff_trailing_override_json and not getattr(analysis_for_gate, "_trailing_override_json", None):
         setattr(analysis_for_gate, "_trailing_override_json", str(eff_trailing_override_json))
-
-    verdict = await executor.gate.check(
+    verdict = await evaluate_sizing_via_proposal(
+        executor.gate,
         session=session,
         symbol=symbol,
         direction=decision,
@@ -94,7 +171,6 @@ async def evaluate_gate_and_submit_preplanned(
         pair_group_id=order_plan.get("pair_group_id"),
         is_paper=bool(getattr(executor, "dry_run", True)),
     )
-
     if not verdict.approved:
         elapsed = (_pe.clock.now() - start).total_seconds() * 1000
         res = ExecutionResult(

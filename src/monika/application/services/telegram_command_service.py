@@ -199,31 +199,66 @@ class TelegramCommandService:
             await _trading_store().clear_budget_pause(tx=session)
 
     @staticmethod
-    async def get_suspended_symbols(settings: Dict[str, Any]) -> List[str]:
+    async def get_suspended_symbols(
+        settings: Dict[str, Any],
+        *,
+        strategy_id: Optional[str] = None,
+        track: Optional[str] = None,
+    ) -> List[str]:
         from monika.application.analytics.paper_tracker import PaperTracker
 
         async with _op_store().open_tx() as session:
-            return list(await PaperTracker(settings).get_suspended_symbols(session))
+            tracker = PaperTracker(settings)
+            if strategy_id is None and track is None:
+                return list(await tracker.get_suspended_symbols(session))
+            return list(await tracker.get_suspended_symbols(session, strategy_id=strategy_id, track=track))
 
     @staticmethod
     async def suspend_symbol(
-        *, settings: Dict[str, Any], symbol: str, duration_hours: float, reason: str
+        *,
+        settings: Dict[str, Any],
+        symbol: str,
+        duration_hours: float,
+        reason: str,
+        strategy_id: Optional[str] = None,
+        track: Optional[str] = None,
     ) -> Dict[str, Any]:
         from monika.application.analytics.paper_tracker import PaperTracker
 
         async with _op_store().open_tx() as session:
+            tracker = PaperTracker(settings)
+            if strategy_id is None and track is None:
+                return dict(
+                    await tracker.suspend_symbol(
+                        session=session, symbol=symbol, duration_hours=duration_hours, reason=reason
+                    )
+                )
             return dict(
-                await PaperTracker(settings).suspend_symbol(
-                    session=session, symbol=symbol, duration_hours=duration_hours, reason=reason
+                await tracker.suspend_symbol(
+                    session=session,
+                    symbol=symbol,
+                    duration_hours=duration_hours,
+                    reason=reason,
+                    strategy_id=strategy_id,
+                    track=track,
                 )
             )
 
     @staticmethod
-    async def unsuspend_symbol(*, settings: Dict[str, Any], symbol: str) -> bool:
+    async def unsuspend_symbol(
+        *,
+        settings: Dict[str, Any],
+        symbol: str,
+        strategy_id: Optional[str] = None,
+        track: Optional[str] = None,
+    ) -> bool:
         from monika.application.analytics.paper_tracker import PaperTracker
 
         async with _op_store().open_tx() as session:
-            return bool(await PaperTracker(settings).unsuspend_symbol(session, symbol))
+            tracker = PaperTracker(settings)
+            if strategy_id is None and track is None:
+                return bool(await tracker.unsuspend_symbol(session, symbol))
+            return bool(await tracker.unsuspend_symbol(session, symbol, strategy_id=strategy_id, track=track))
 
     @staticmethod
     async def unsuspend_all(*, settings: Dict[str, Any]) -> List[str]:

@@ -492,6 +492,9 @@ def _clear_provider_pools() -> None:
         FallbackClientWrapper._shared_role_backoff.clear()
         ProviderCircuitBreaker.reset()
         EndpointBlackhole.reset()
+        from monika.domain.risk.evaluators._daily_heat_checks import clear_daily_heat_reservations
+
+        clear_daily_heat_reservations()
 
 
 _ORIG_ASYNCIO_SLEEP = asyncio.sleep

@@ -45,7 +45,7 @@ async def test_paper_trade_monitor_skips_non_dict_in_closed_head_log(monkeypatch
     fake_cal = SimpleNamespace(refit_all_from_observations=lambda: None, save_to_store=AsyncMock())
     monkeypatch.setattr(dc_mod, "get_decision_calibrator", lambda: fake_cal)
     monkeypatch.setattr(dc_mod, "record_closed_trade_decision_outcomes", lambda *_a, **_k: True)
-    eval_pending = AsyncMock(side_effect=lambda _s: shutdown_evt.set())
+    eval_pending = AsyncMock(side_effect=lambda _s, **_k: shutdown_evt.set())
     monkeypatch.setattr(ptm_mod, "evaluate_manual_paper_pending_orders", eval_pending)
 
     agent = SimpleNamespace(settings={}, shutdown_event=shutdown_evt, _warmup_complete=None, cycle_scheduler=None)

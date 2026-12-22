@@ -662,11 +662,25 @@ async def test_connors_rsi2_reads_d1_asset_market_snapshot_and_runner_polls_open
     mock_mt5.get_current_price = AsyncMock(return_value={"bid": 200.00, "ask": 200.04, "last": 200.02})
     sched_stub = SimpleNamespace(_mt5=mock_mt5)
     runner = EdgeStrategyRunner(settings={"trading": {"decision_mode": "hybrid"}}, market_data_scheduler=sched_stub)
+    snap_svc = MarketSnapshotService.get_instance()
+    snap_svc.set_snapshot(
+        "#MSFT",
+        "D1",
+        timestamp=open_utc,
+        open_=198.0,
+        high=201.0,
+        low=197.5,
+        close=199.5,
+        volume=12345.0,
+    )
     count = await runner._poll_equity_open_snapshots(["#MSFT"], open_utc)
     assert count == 2
-    snap_d1 = MarketSnapshotService.get_instance().get_snapshot("#MSFT", "D1")
-    assert snap_d1 is not None and snap_d1.indicators.get("ask") == pytest.approx(200.04)
-    assert MarketSnapshotService.get_instance().get_snapshot("US500", "D1") is not None
+    snap_open = snap_svc.get_snapshot("#MSFT", "OPEN_QUOTE")
+    assert snap_open is not None and snap_open.indicators.get("ask") == pytest.approx(200.04)
+    assert snap_svc.get_snapshot("US500", "OPEN_QUOTE") is not None
+    # Closed D1 candle must NOT be overwritten with volume=0.0
+    snap_d1 = snap_svc.get_snapshot("#MSFT", "D1")
+    assert snap_d1 is not None and snap_d1.volume == pytest.approx(12345.0)
 
 
 @pytest.mark.asyncio

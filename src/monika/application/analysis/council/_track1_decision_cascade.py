@@ -10,6 +10,10 @@ import time
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
+from monika.application.analysis.council._cognitive_track_prompts import (
+    build_domain_track1_questions,
+    resolve_prompt_pack,
+)
 from monika.application.analysis.validators._decision_validator_helpers import extract_binary_prob
 from monika.application.calibration.decision_calibrator import get_decision_calibrator
 from monika.core.primitives import clock
@@ -114,17 +118,11 @@ def build_track1_decision_questions(symbol: str, strategy_id: str, direction: st
             ],
         ),
     }
-    if direction.lower() == "sell" and (strategy_id == "equity_gap_fade_bear_short" or is_equity_cfd_symbol(symbol)):
-        questions["has_short_squeeze_catalyst"] = Noul(
-            instructions=(
-                f"For bearish short setup {symbol} ({strategy_id}), is there an acute short-squeeze catalyst "
-                "(M&A buyout, surprise guidance raise, activist stake, FDA approval, or high-momentum squeeze headline)?"
-            ),
-            criteria={
-                "true": "Verified bullish shock/catalyst creating acute short-squeeze hazard.",
-                "false": "Routine dead-cat bounce / gap-up in weak trend with no squeeze catalyst.",
-            },
-        )
+    domain_qs = build_domain_track1_questions(sym_or_str := symbol, strategy_id, direction=direction)
+    if domain_qs:
+        questions.update(domain_qs)
+    elif direction.lower() == "sell" and is_equity_cfd_symbol(sym_or_str):
+        questions.update(build_domain_track1_questions(sym_or_str, "equity_gap_fade_bear_short", direction="sell"))
     return questions
 
 
@@ -362,14 +360,15 @@ async def run_track1_decision_cascade(
     sym = str(candidate.get("symbol") or "UNKNOWN")
     strat = str(candidate.get("strategy_id") or "")
     direction_str = str(candidate.get("direction") or "buy")
+    pack = resolve_prompt_pack(strat)
+    domain_qs = build_domain_track1_questions(sym, strat, direction=direction_str)
     is_equity_short = direction_str.lower() == "sell" and (
         strat == "equity_gap_fade_bear_short" or is_equity_cfd_symbol(sym)
     )
-    active_binary_keys = (
-        (*_TRACK1_ENSEMBLE_BINARY_KEYS, "has_short_squeeze_catalyst")
-        if is_equity_short
-        else _TRACK1_ENSEMBLE_BINARY_KEYS
-    )
+    extra_keys: list[str] = list(domain_qs.keys())
+    if is_equity_short and "has_short_squeeze_catalyst" not in extra_keys:
+        extra_keys.append("has_short_squeeze_catalyst")
+    active_binary_keys = (*_TRACK1_ENSEMBLE_BINARY_KEYS, *extra_keys)
     primary_model_id = _resolve_client_model_name(dec_client)
     qs = normalize_decisions_questions(
         build_track1_decision_questions(sym, strat, direction=direction_str), allow_indeterminate=True
@@ -378,6 +377,7 @@ async def run_track1_decision_cascade(
     state: dict[str, Any] = {
         "symbol": sym,
         "strategy_id": strat,
+        "prompt_pack_id": pack.prompt_pack_id,
         "direction": str(candidate.get("direction") or "").upper(),
         "macro_regime": (macro_brief or {}).get("macro_regime") or (macro_brief or {}).get("risk_sentiment"),
         "macro_key_drivers": (macro_brief or {}).get("key_drivers"),
@@ -436,6 +436,12 @@ async def run_track1_decision_cascade(
         p_earn if p_earn is not None else 1.0,
         p_sys if p_sys is not None else 1.0,
     )
+    domain_hazard_items = [
+        (dk, calibrated_probs.get(dk)) for dk in pack.domain_hazard_keys if dk != "has_short_squeeze_catalyst"
+    ]
+    for _, dv in domain_hazard_items:
+        if dv is not None:
+            p_hazard = max(p_hazard, float(dv))
     if strat == "equity_gap_fade_bear_short":
         p_hazard = max(p_hazard, p_squeeze_eff)
     p_manip = extract_binary_prob(primary_res, "contains_prompt_manipulation")
@@ -491,9 +497,11 @@ async def run_track1_decision_cascade(
                     ("earnings_shock", p_earn),
                     ("systemic_crash", p_sys),
                     ("short_squeeze_catalyst", p_squeeze_eff if strat == "equity_gap_fade_bear_short" else 0.0),
+                    *((dk.removeprefix("has_"), dv) for dk, dv in domain_hazard_items),
                 )
                 if (pv or 0.0) >= 0.60
             ],
+            "prompt_pack_id": pack.prompt_pack_id,
             "rationale": f"System-1 Track 1 fast veto (hazard={p_hazard:.2f}, manip={p_manip_eff:.2f})",
             "sizing_multiplier": 0.0,
             "shadow_visual_conviction_multiplier": 0.0,
@@ -526,6 +534,7 @@ async def run_track1_decision_cascade(
             "confidence": round(max(0.0, min(1.0, 1.0 - p_hazard)), 4),
             "conviction_tier": "HIGH" if q_score >= 2.75 else "STANDARD",
             "poison_or_defect_flags": [],
+            "prompt_pack_id": pack.prompt_pack_id,
             "rationale": f"System-1 Track 1 fast approve (hazard={p_hazard:.2f}, quality={q_score:.2f})",
             "sizing_multiplier": eff_mult,
             "shadow_visual_conviction_multiplier": shadow_mult,

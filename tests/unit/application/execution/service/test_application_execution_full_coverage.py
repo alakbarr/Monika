@@ -2400,8 +2400,18 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage(bound_
             source_strategy_id=None,
             rationale="Hedge orphan rationale.",
         )
-        with patch.object(
-            oe_mod, "AgentNotifier", return_value=MagicMock(send_critical=AsyncMock(side_effect=RuntimeError("n err")))
+        from dataclasses import replace as _dc_replace
+
+        _sz_hedge_1d = _dc_replace(
+            sizing_ok, symbol="GBPUSD", direction="SELL", entry_price=1.2500, stop_loss=1.2550, take_profit=1.2400
+        )
+        with (
+            patch.object(
+                oe_mod,
+                "AgentNotifier",
+                return_value=MagicMock(send_critical=AsyncMock(side_effect=RuntimeError("n err"))),
+            ),
+            patch.object(svc.sizer, "calculate_with_session", AsyncMock(side_effect=[sizing_ok, _sz_hedge_1d])),
         ):
             from sqlalchemy import delete as _sa_delete
             from monika.application.execution.effect_gate import EffectGate
@@ -2426,9 +2436,12 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage(bound_
         svc.settings["trading"].pop("force_live_override", None)
         p_an_1e = types.SimpleNamespace(**{**p_an.__dict__, "id": 103})
         h_an_1e = types.SimpleNamespace(**{**h_an.__dict__, "id": 104})
-        with patch(
-            "monika.application.analytics.paper_tracker.PaperTracker.open_paper_trade",
-            AsyncMock(side_effect=RuntimeError("pt err")),
+        with (
+            patch(
+                "monika.application.analytics.paper_tracker.PaperTracker.open_paper_trade",
+                AsyncMock(side_effect=RuntimeError("pt err")),
+            ),
+            patch.object(svc.sizer, "calculate_with_session", AsyncMock(side_effect=[sizing_ok, _sz_hedge_1d])),
         ):
             res_pair_ok = await svc.execute_paired_analyses(bound_db, p_an_1e, h_an_1e, "pg_ok_1e", 10000.0)
             assert res_pair_ok["success"] is True
@@ -2450,7 +2463,10 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage(bound_
         )
         p_an_db = types.SimpleNamespace(**{**p_an.__dict__, "id": 105})
         h_an_db = types.SimpleNamespace(**{**h_an.__dict__, "id": 106})
-        with patch.object(oe_mod, "AgentNotifier", return_value=MagicMock(send_critical=AsyncMock())):
+        with (
+            patch.object(oe_mod, "AgentNotifier", return_value=MagicMock(send_critical=AsyncMock())),
+            patch.object(svc.sizer, "calculate_with_session", AsyncMock(side_effect=[sizing_ok, _sz_hedge_1d])),
+        ):
             with pytest.raises(RuntimeError, match="db pair crash"):
                 await svc.execute_paired_analyses(bound_db, p_an_db, h_an_db, "pg_db_1e", 10000.0)
         get_container().register_instance("execution_order_store", SqlAlchemyExecutionOrderStoreRepository())
@@ -3465,8 +3481,13 @@ async def test_application_execution_remaining_143_lines_coverage(
         save_pos_result=RuntimeError("save orphan primary err"),
         log_result_noop=False,
     )
+    from dataclasses import replace as _dc_replace
+
+    _sz_hedge_7 = _dc_replace(
+        sizing_ok, symbol="GBPUSD", direction="SELL", entry_price=1.2500, stop_loss=1.2550, take_profit=1.2400
+    )
     with (
-        patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)),
+        patch.object(svc.sizer, "calculate_with_session", AsyncMock(side_effect=[sizing_ok, _sz_hedge_7])),
         patch.object(oe_mod, "AgentNotifier", return_value=MagicMock(send_critical=AsyncMock())),
     ):
         r_pair_1 = await svc.execute_paired_analyses(bound_db, p_an, h_an, "pg_123456", 10000.0)
@@ -3506,7 +3527,7 @@ async def test_application_execution_remaining_143_lines_coverage(
         return await res if hasattr(res, "__await__") else {"success": True, "ticket": 8102}
 
     svc.effect_gate = types.SimpleNamespace(admit=_admit_abort_on_second)
-    with patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)):
+    with patch.object(svc.sizer, "calculate_with_session", AsyncMock(side_effect=[sizing_ok, _sz_hedge_7])):
         r_pair_2 = await svc.execute_paired_analyses(bound_db, p_an, h_an, "pg_123456", 10000.0)
         assert r_pair_2["success"] is False
         assert p_an.execution_status == "rolled_back"
@@ -3532,7 +3553,7 @@ async def test_application_execution_remaining_143_lines_coverage(
         log_result_noop=False,
         on_emit_order_event=_emit_flip_dry_on_leg2,
     )
-    with patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)):
+    with patch.object(svc.sizer, "calculate_with_session", AsyncMock(side_effect=[sizing_ok, _sz_hedge_7])):
         r_pair_3 = await svc.execute_paired_analyses(bound_db, p_an, h_an, "pg_123456", 10000.0)
         assert r_pair_3["success"] is False
         assert p_an.execution_status == "rolled_back"

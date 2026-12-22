@@ -243,6 +243,9 @@ class RiskGate:
         as_of: datetime | None = None,
         is_backtest: bool = False,
         is_paper: bool | None = None,
+        simulated_positions: list | None = None,
+        simulated_daily_pnl: float | None = None,
+        pair_group_id: str | None = None,
     ) -> RiskVerdict:
         """Financial Fortress entrypoint validating an immutable TradeProposal."""
         eff_session = session
@@ -272,6 +275,9 @@ class RiskGate:
                 as_of=as_of,
                 is_backtest=is_backtest,
                 is_paper=is_paper,
+                simulated_positions=simulated_positions,
+                simulated_daily_pnl=simulated_daily_pnl,
+                pair_group_id=pair_group_id,
             )
         finally:
             if is_top_level_task and eff_session is not None and hasattr(eff_session, "__dict__"):
@@ -286,6 +292,9 @@ class RiskGate:
         as_of: datetime | None = None,
         is_backtest: bool = False,
         is_paper: bool | None = None,
+        simulated_positions: list | None = None,
+        simulated_daily_pnl: float | None = None,
+        pair_group_id: str | None = None,
     ) -> RiskVerdict:
         return await evaluate_trade_proposal(
             self,
@@ -296,6 +305,9 @@ class RiskGate:
             as_of=as_of,
             is_backtest=is_backtest,
             is_paper=is_paper,
+            simulated_positions=simulated_positions,
+            simulated_daily_pnl=simulated_daily_pnl,
+            pair_group_id=pair_group_id,
         )
 
     def evaluate_exit(self, symbol: str, close_lots: float, open_position_volume: float) -> RiskVerdict:
@@ -555,6 +567,7 @@ class RiskGate:
         simulated_positions: list | None = None,
         is_backtest: bool = False,
         is_paper: bool | None = None,
+        reservation_id: str | None = None,
     ) -> tuple[bool, str]:
         return await self.portfolio_checks.check_daily_new_entry_heat(
             session,
@@ -562,6 +575,7 @@ class RiskGate:
             simulated_positions=simulated_positions,
             is_backtest=is_backtest,
             is_paper=is_paper,
+            reservation_id=reservation_id,
         )
 
     async def _check_copula_tail_risk(
@@ -572,6 +586,8 @@ class RiskGate:
         as_of: datetime | None = None,
         is_backtest: bool = False,
         is_paper: bool | None = None,
+        source_strategy_id: str | None = None,
+        decision_source: str | None = None,
     ) -> tuple[bool, str]:
         return await self.portfolio_checks.check_copula_tail_risk(
             session,
@@ -580,6 +596,8 @@ class RiskGate:
             as_of=as_of,
             is_backtest=is_backtest,
             is_paper=is_paper,
+            source_strategy_id=source_strategy_id,
+            decision_source=decision_source,
         )
 
     async def _check_data_freshness(

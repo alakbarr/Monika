@@ -20,6 +20,7 @@ from typing import Any, Optional
 from monika.core.container import resolve_port
 from monika.application.execution.effect_gate import AbortRequested
 from monika.application.execution.service.base import _ExecutionServiceBase
+from monika.application.execution.service.executors._preplanned_order_helpers import evaluate_sizing_via_proposal
 from monika.application.execution.service.submission_gateway import OrderSubmissionGateway
 from monika.domain.entities.order_status import OrderStatus
 from monika.domain.execution.order_creator import OrderCreator
@@ -196,8 +197,8 @@ class PairedOrderComponent(_ExecutionServiceBase):
                 if hasattr(sizing_hedge, "risk_percent") and sizing_hedge.risk_percent is not None:
                     sizing_hedge.risk_percent = float(sizing_hedge.risk_percent) * scale_factor
 
-            # Validate both legs through RiskGate (C-1)
-            verdict_primary = await self.gate.check(
+            verdict_primary = await evaluate_sizing_via_proposal(
+                self.gate,
                 session=session,
                 symbol=primary.symbol,
                 direction=primary.decision,
@@ -213,7 +214,8 @@ class PairedOrderComponent(_ExecutionServiceBase):
                     "reason": f"Primary leg risk gate rejected: {verdict_primary.rejection_reasons}",
                 }
 
-            verdict_hedge = await self.gate.check(
+            verdict_hedge = await evaluate_sizing_via_proposal(
+                self.gate,
                 session=session,
                 symbol=hedge.symbol,
                 direction=hedge.decision,
@@ -225,11 +227,9 @@ class PairedOrderComponent(_ExecutionServiceBase):
             )
             if not verdict_hedge.approved:
                 return {"success": False, "reason": f"Hedge leg risk gate rejected: {verdict_hedge.rejection_reasons}"}
-
             logger.info(
-                f"Notional weighting: {primary.symbol}={sizing_primary.recommended_lots} lots "
-                f"({primary_contract} contract), {hedge.symbol}={hedge_lots} lots "
-                f"({hedge_contract} contract), ratio={primary_notional / hedge_notional:.3f}"
+                f"Notional weighting: {primary.symbol}={sizing_primary.recommended_lots} lots ({primary_contract}), "
+                f"{hedge.symbol}={hedge_lots} lots ({hedge_contract}), ratio={primary_notional / hedge_notional:.3f}"
             )
 
             # Check max_concurrent_positions (pair counts as 2)

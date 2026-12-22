@@ -213,7 +213,7 @@ class EdgeStrategyRunner:
         return (9 * 60 + 30) <= mins <= (9 * 60 + 45)
 
     async def _poll_equity_open_snapshots(self, symbols: list[str], now_utc: datetime) -> int:
-        """Populate (SYMBOL, 'D1') MarketSnapshotService with live NYSE open quotes in bounded batches."""
+        """Populate (SYMBOL, 'OPEN_QUOTE') MarketSnapshotService with live NYSE open quotes without overwriting D1."""
         if not symbols:
             return 0
         mt5_client = (
@@ -248,7 +248,7 @@ class EdgeStrategyRunner:
                     eff_bid = bid if bid > 0 else mid
                     snap_svc.set_snapshot(
                         sym,
-                        "D1",
+                        "OPEN_QUOTE",
                         timestamp=now_utc,
                         open_=mid,
                         high=mid,
@@ -551,8 +551,17 @@ class EdgeStrategyRunner:
             # Phase 1b: On-Demand TimesFM 3-frame market-neutral gate & 50/50 blend slot re-ranking
             pending_routes = await self._apply_timesfm_3frame_gate(session, pending_routes)
 
-            # Phase 2: Dispatch cross-sectionally by descending ranking_score (e.g. SharpeMom60 / TimesFM 50-50 blend) before slot caps
-            pending_routes.sort(key=lambda item: (-item[0], -item[1], item[2]))
+            # Phase 2: Dispatch cross-sectionally by Priority Tier (T1>T2>T3>T4>T5), then descending ranking_score
+            from monika.core.risk.sleeve_policy import get_priority_tier
+
+            pending_routes.sort(
+                key=lambda item: (
+                    min(get_priority_tier(getattr(c, "strategy_id", None)) for c in item[3]),
+                    -item[0],
+                    -item[1],
+                    item[2],
+                )
+            )
             for _, _, sym_out, cands_out, ts_out, reg_out in pending_routes:
                 await arbitrate_and_route_candidates(self, session, sym_out, cands_out, ts_out, reg_out)
 
@@ -566,7 +575,7 @@ class EdgeStrategyRunner:
         mr_cfg = tfm_cfg.get("mean_reversion_gate")
         bench_sym = str((mr_cfg if isinstance(mr_cfg, dict) else {}).get("benchmark_symbol", "US500"))
         snap_svc = MarketSnapshotService.get_instance()
-        for tf_try in ("D1", "M15", "H1"):
+        for tf_try in ("OPEN_QUOTE", "D1", "M15", "H1"):
             snap = snap_svc.get_snapshot(bench_sym, tf_try, max_age_seconds=900.0)
             if snap is not None and math.isfinite(snap.close) and snap.close > 0.0:
                 return (float(snap.close), snap.timestamp)

@@ -380,26 +380,53 @@ class PaperTracker:
     # Suspension & streak delegations
     # -------------------------------------------------------------------------
 
-    async def get_suspended_symbols(self, session: object) -> list[str]:
-        return await paper_suspension.get_suspended_symbols(session)
+    async def get_suspended_symbols(
+        self,
+        session: object,
+        *,
+        strategy_id: Optional[str] = None,
+        track: Optional[str] = None,
+    ) -> list[str]:
+        return await paper_suspension.get_suspended_symbols(session, strategy_id=strategy_id, track=track)
 
     async def check_and_suspend_poor_performers(self, session: object, settings: dict) -> list[str]:
         return await paper_suspension.check_and_suspend_poor_performers(session, settings)
 
     async def suspend_symbol(
-        self, session: object, symbol: str, duration_hours: float = 24.0, reason: str = "manual_command"
+        self,
+        session: object,
+        symbol: str,
+        duration_hours: float = 24.0,
+        reason: str = "manual_command",
+        strategy_id: Optional[str] = None,
+        track: Optional[str] = None,
     ) -> dict:
-        return await paper_suspension.suspend_symbol(session, symbol, duration_hours, reason)
+        return await paper_suspension.suspend_symbol(
+            session, symbol, duration_hours, reason, strategy_id=strategy_id, track=track
+        )
 
-    async def unsuspend_symbol(self, session: object, symbol: str) -> bool:
-        return await paper_suspension.unsuspend_symbol(session, symbol)
+    async def unsuspend_symbol(
+        self,
+        session: object,
+        symbol: str,
+        *,
+        strategy_id: Optional[str] = None,
+        track: Optional[str] = None,
+    ) -> bool:
+        return await paper_suspension.unsuspend_symbol(session, symbol, strategy_id=strategy_id, track=track)
 
     async def unsuspend_all(self, session: object) -> list[str]:
         return await paper_suspension.unsuspend_all(session)
 
-    async def get_streak_status(self, session: object, symbol: str, settings: Optional[dict] = None) -> dict:
+    async def get_streak_status(
+        self,
+        session: object,
+        symbol: str,
+        settings: Optional[dict] = None,
+        strategy_id: Optional[str] = None,
+    ) -> dict:
         eff_settings = settings if settings is not None else getattr(self, "settings", None)
-        return await paper_suspension.get_streak_status(session, symbol, eff_settings)
+        return await paper_suspension.get_streak_status(session, symbol, eff_settings, strategy_id=strategy_id)
 
     async def check_recent_streak(self, session: object, lookback: int = 5) -> dict:
         return await paper_suspension.check_recent_streak(session, lookback)

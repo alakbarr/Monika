@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
 from monika.application.analysis.arbitration._arbitration_constants import _PANIC_DIP_CHOP_EXEMPT
 from monika.application.analysis.arbitration.arbitration_weights import ArbitrationResult
+from monika.core.risk.sleeve_policy import CORE_QUANT_ISOLATED_STRATEGIES, get_sleeve_policy
 from monika.core.risk.timesfm_routing import resolve_timesfm_timeframe
 
 logger = logging.getLogger("TradingAgent.SignalArbitrator")
@@ -166,19 +167,14 @@ async def _arbitration_conflicts__resolve_signal_conflict(
         _explicit_incubating = True
     is_incubating = _explicit_incubating
 
+    q_norm_id = quant_strat_id.strip().lower()
+    q_policy = get_sleeve_policy(q_norm_id)
     is_orthogonal_core = (
         q_pretrade_profile in ("equity_d1_mr", "index_d1_ibs", "metals_m15_brk", "metals_h4_don20", "london_gold_brk")
         or (isinstance(q_meta, dict) and bool(q_meta.get("macro_gate_exempt")))
-        or quant_strat_id
-        in (
-            "london_gold_breakout",
-            "asia_brk_metals",
-            "metals_donchian_trend",
-            "crypto_donchian_h4",
-            "connors_rsi2_equity",
-            "equity_intraday_gap_fade",
-            "index_ibs_pullback",
-        )
+        or q_norm_id in CORE_QUANT_ISOLATED_STRATEGIES
+        or (q_policy is not None and q_policy.is_isolated_core)
+        or q_norm_id == "asia_brk_metals"
     )
     is_validated_orthogonal = False
     if is_orthogonal_core and not _explicit_incubating:

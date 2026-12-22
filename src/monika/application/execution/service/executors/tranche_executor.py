@@ -145,8 +145,13 @@ class TrancheOrderComponent(_ExecutionServiceBase):
             if not is_locked:
                 return {"success": False, "reason": "Concurrent execution locked by another process/worker."}
 
-            # Check RiskGate INSIDE lock (with tranche pair_group_id for multi-leg duplicate bypass)
-            verdict = await self.gate.check(
+            # Check RiskGate INSIDE lock via single evaluate_proposal entry
+            from monika.application.execution.service.executors._preplanned_order_helpers import (
+                evaluate_sizing_via_proposal,
+            )
+
+            verdict = await evaluate_sizing_via_proposal(
+                self.gate,
                 session=session,
                 symbol=symbol,
                 direction=decision,

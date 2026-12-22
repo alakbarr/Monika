@@ -112,9 +112,11 @@ class RiskExecutionChecks(RiskEvaluatorBase):
         provider_factory = get_default_suspended_symbols_provider()
         if provider_factory is not None:
             try:
-                suspended = await provider_factory(getattr(self._host(), "settings", None)).get_suspended_symbols(
-                    session
-                )
+                susp_tracker = provider_factory(getattr(self._host(), "settings", None))
+                try:
+                    suspended = await susp_tracker.get_suspended_symbols(session, strategy_id=source_strategy_id)
+                except TypeError:
+                    suspended = await susp_tracker.get_suspended_symbols(session)
             except Exception as e:
                 logger.error("Failed to fetch suspended symbols for %s; failing closed: %s", symbol, e)
                 return (False, f"Fail-Closed: Unable to verify suspension status for {symbol} due to tracker error")
@@ -262,6 +264,13 @@ class RiskExecutionChecks(RiskEvaluatorBase):
                     f"SELL geometry violation: Take profit ({sizing.take_profit}) >= Entry ({sizing.entry_price})",
                 )
 
+        from monika.domain.risk.evaluators._daily_heat_checks import check_max_single_trade_risk_pct
+
+        cap_ok, cap_reason = check_max_single_trade_risk_pct(
+            getattr(sizing, "risk_percent", None), self._host_settings()
+        )
+        if not cap_ok:
+            return False, cap_reason
         return True, "ok"
 
     async def check_lot_size(self, sizing: SizingResult) -> tuple[bool, str]:

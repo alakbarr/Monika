@@ -216,12 +216,34 @@ async def test_paired_executor_effect_gate_ambiguous_commit_and_dry_rollback(
         svc.mt5 = mt5
         svc.sizer = SimpleNamespace(
             calculate_with_session=AsyncMock(
-                return_value=SimpleNamespace(
-                    is_valid=True, recommended_lots=0.1, risk_amount_usd=100.0, risk_percent=1.0, rejection_reasons=[]
-                )
+                side_effect=[
+                    SimpleNamespace(
+                        is_valid=True,
+                        recommended_lots=0.1,
+                        entry_price=1.1000,
+                        stop_loss=1.0950,
+                        take_profit=1.1100,
+                        risk_amount_usd=100.0,
+                        risk_percent=1.0,
+                        rejection_reasons=[],
+                    ),
+                    SimpleNamespace(
+                        is_valid=True,
+                        recommended_lots=0.1,
+                        entry_price=1.2500,
+                        stop_loss=1.2550,
+                        take_profit=1.2400,
+                        risk_amount_usd=100.0,
+                        risk_percent=1.0,
+                        rejection_reasons=[],
+                    ),
+                ]
             )
         )
-        svc.gate = SimpleNamespace(check=AsyncMock(return_value=SimpleNamespace(approved=True, rejection_reasons=[])))
+        svc.gate = SimpleNamespace(
+            check=AsyncMock(return_value=SimpleNamespace(approved=True, rejection_reasons=[])),
+            evaluate_proposal=AsyncMock(return_value=SimpleNamespace(approved=True, rejection_reasons=[])),
+        )
         svc._count_open_positions = AsyncMock(return_value=0)
         svc._transition_order_state = AsyncMock()
         return svc

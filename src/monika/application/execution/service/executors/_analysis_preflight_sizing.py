@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional, Tuple
 
 import monika.core.primitives.clock as clock
+from monika.application.execution.service.executors._preplanned_order_helpers import evaluate_sizing_via_proposal
 from monika.core.config.risk_defaults import (
     DEFAULT_AUTO_EXECUTE_MIN_CONFIDENCE,
     DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
@@ -506,9 +507,8 @@ async def run_preflight_entry_and_sizing(
             **sizing_kwargs,
         )
 
-        # 4. Validasi Risk (Risk Gate)
-        # ---------------------------------------------------------
-        verdict = await self.gate.check(
+        verdict = await evaluate_sizing_via_proposal(
+            self.gate,
             session=session,
             symbol=symbol,
             direction=decision,

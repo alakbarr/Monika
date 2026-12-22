@@ -44,8 +44,9 @@ async def test_preflight_sizing_non_equity_slot_decay_and_metals_multiplier(
             dry_run=True,
             _get_current_price=AsyncMock(return_value=(1.1000, False, 1.0)),
             sizer=SimpleNamespace(calculate_with_session=AsyncMock(side_effect=_calc_sizing)),
-            gate=SimpleNamespace(check=AsyncMock()),
+            gate=SimpleNamespace(check=AsyncMock(), evaluate_proposal=AsyncMock()),
             mt5=SimpleNamespace(get_symbol_info=AsyncMock(return_value=None)),
+            _log_result=AsyncMock(),
         )
 
     def _make_ana(strat_id: str, sym: str) -> object:

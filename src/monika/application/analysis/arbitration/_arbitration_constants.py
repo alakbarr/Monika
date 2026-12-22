@@ -6,22 +6,12 @@ import logging
 from typing import Any, Mapping
 
 from monika.application.analysis.arbitration.arbitration_weights import ArbitrationResult
+from monika.core.risk.sleeve_policy import CORE_QUANT_ISOLATED_STRATEGIES, SLEEVE_POLICIES, get_sleeve_policy
 
 logger = logging.getLogger("TradingAgent.SignalArbitrator")
 
 _PANIC_DIP_CHOP_EXEMPT: frozenset[str] = frozenset(
-    {"connors_rsi2_equity", "index_ibs_pullback", "equity_intraday_gap_fade"}
-)
-
-_CORE_QUANT_ISOLATED_STRATEGIES: frozenset[str] = frozenset(
-    {
-        "connors_rsi2_equity",
-        "index_ibs_pullback",
-        "metals_donchian_trend",
-        "crypto_donchian_h4",
-        "equity_intraday_gap_fade",
-        "london_gold_breakout",
-    }
+    sid for sid, pol in SLEEVE_POLICIES.items() if pol.prompt_pack_id == "equity_mr"
 )
 
 _COUNCIL_ISOLATED_SOURCES: frozenset[str] = frozenset({"macro_regime_council", "llm_stage2"})
@@ -43,7 +33,10 @@ def should_isolate_quant_from_council(
             or str(llm_decision.get("decision_source") or "").strip().lower() in _COUNCIL_ISOLATED_SOURCES
         )
     src = str(llm_decision.get("decision_source") or "").strip().lower()
-    return src in _COUNCIL_ISOLATED_SOURCES and quant_strat_id.strip().lower() in _CORE_QUANT_ISOLATED_STRATEGIES
+    norm_id = quant_strat_id.strip().lower()
+    pol = get_sleeve_policy(norm_id)
+    is_isolated = norm_id in CORE_QUANT_ISOLATED_STRATEGIES or (pol is not None and pol.is_isolated_core)
+    return src in _COUNCIL_ISOLATED_SOURCES and is_isolated
 
 
 def evaluate_isolated_quant_safety(

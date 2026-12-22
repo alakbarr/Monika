@@ -94,6 +94,9 @@ class _FakeGate:
     async def check(self, **kwargs):
         return _FakeVerdict(approved=True)
 
+    async def evaluate_proposal(self, **kwargs):
+        return _FakeVerdict(approved=True)
+
 
 class _FakeNotifier:
     def __init__(self):

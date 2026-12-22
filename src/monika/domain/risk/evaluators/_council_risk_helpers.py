@@ -18,23 +18,15 @@ from monika.core.risk.ev_rr_policy import (
     validate_spread_to_tp_ratio,
 )
 from monika.core.risk.quant_scorecard import (
-    MACRO_COUNCIL_SLOT,
     extract_macro_council_scorecard,
     is_macro_council_source,
     resolve_effective_strategy_slot,
 )
+from monika.core.risk.sleeve_policy import get_sleeve_policy
 from monika.domain.market.instrument_identity import canonical_symbol, is_equity_cfd_symbol
 
 US_INDEX_OVERLAP_SYMBOLS: frozenset[str] = frozenset({"US100", "USTEC", "US500", "US30"})
 INDEX_IBS_STRATEGY_ID: str = "index_ibs_pullback"
-US_EQUITY_STRATEGY_ID: str = "connors_rsi2_equity"
-EQUITY_INTRADAY_STRATEGY_ID: str = "equity_intraday_gap_fade"
-EQUITY_BEAR_SHORT_STRATEGY_ID: str = "equity_gap_fade_bear_short"
-METALS_DONCHIAN_STRATEGY_ID: str = "metals_donchian_trend"
-LONDON_GOLD_STRATEGY_ID: str = "london_gold_breakout"
-CRYPTO_DONCHIAN_STRATEGY_ID: str = "crypto_donchian_h4"
-CRYPTO_ASYMMETRIC_STRATEGY_ID: str = "crypto_asymmetric_trend"
-FX_CARRY_JPY_STRATEGY_ID: str = "fx_yield_carry_jpy"
 _ISOLATED_LEGS: frozenset[str] = frozenset(
     {"ai_council", "index_ibs", "us_equity", "quant_metals", "trend_crypto", "fx_carry"}
 )
@@ -62,20 +54,13 @@ def classify_engine_leg(
     decision_source: str | None = None,
     symbol: str | None = None,
 ) -> str:
-    """Classify a candidate or open position into its isolated hybrid engine leg."""
+    """Classify a candidate or open position into its isolated hybrid engine leg via SleevePolicy SSOT."""
     if is_macro_council_source(source_strategy_id, decision_source):
         return "ai_council"
     slot = resolve_effective_strategy_slot(source_strategy_id, decision_source)
-    if slot == INDEX_IBS_STRATEGY_ID:
-        return "index_ibs"
-    if slot in (US_EQUITY_STRATEGY_ID, EQUITY_INTRADAY_STRATEGY_ID, EQUITY_BEAR_SHORT_STRATEGY_ID):
-        return "us_equity"
-    if slot in (METALS_DONCHIAN_STRATEGY_ID, LONDON_GOLD_STRATEGY_ID):
-        return "quant_metals"
-    if slot in (CRYPTO_DONCHIAN_STRATEGY_ID, CRYPTO_ASYMMETRIC_STRATEGY_ID):
-        return "trend_crypto"
-    if slot == FX_CARRY_JPY_STRATEGY_ID:
-        return "fx_carry"
+    pol = get_sleeve_policy(slot)
+    if pol is not None:
+        return pol.engine_leg
     if slot is None and symbol and is_equity_cfd_symbol(symbol):
         return "us_equity"
     return "default"
@@ -186,28 +171,30 @@ def check_index_overlap_policy(
     risk_cfg: dict[str, Any] | None = None,
     entries_already_symbol_filtered: bool = False,
 ) -> tuple[bool, str]:
-    """Enforce ``quant_priority_exclusive`` on US100/US500/US30 so Quant IBS never starves."""
+    """Enforce bidirectional exclusive index overlap between ``index_ibs`` and ``ai_council`` legs."""
     cfg = risk_cfg if isinstance(risk_cfg, dict) else {}
     policy = str(cfg.get("index_overlap_policy") or "allow_both").strip().lower()
-    if policy != "quant_priority_exclusive":
+    if policy not in ("quant_priority_exclusive", "bidirectional_exclusive", "mutual_exclusive"):
         return True, "index_overlap_policy_allow_both"
 
     canon_target = canonical_symbol(symbol)
     if canon_target not in US_INDEX_OVERLAP_SYMBOLS:
         return True, "index_overlap_non_us_index"
 
-    if not is_macro_council_source(source_strategy_id, decision_source):
+    req_leg = classify_engine_leg(source_strategy_id, decision_source, symbol=symbol)
+    if req_leg not in ("ai_council", "index_ibs"):
         return True, "index_overlap_quant_priority_granted"
+    blocking_leg = "index_ibs" if req_leg == "ai_council" else "ai_council"
 
     fallback_sym = symbol if entries_already_symbol_filtered else ""
     for entry in entries:
         e_sym, e_strat, e_dec = _extract_entry_fields(entry, default_symbol=fallback_sym)
         if not e_sym or canonical_symbol(e_sym) != canon_target:
             continue
-        if classify_engine_leg(e_strat, e_dec, symbol=e_sym) == "index_ibs":
+        if classify_engine_leg(e_strat, e_dec, symbol=e_sym) == blocking_leg:
             return (
                 False,
-                f"quant_priority_exclusive: active {INDEX_IBS_STRATEGY_ID} exposure on {symbol} blocks {MACRO_COUNCIL_SLOT}",
+                f"{policy}: active {blocking_leg} exposure on {symbol} blocks {req_leg}",
             )
     return True, "index_overlap_clear"
 

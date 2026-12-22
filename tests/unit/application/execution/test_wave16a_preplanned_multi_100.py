@@ -74,12 +74,25 @@ async def test_preplanned_order_helpers_leg_cap_and_intent_commit_branches(
                 return_value=SimpleNamespace(
                     approved=True, checks_passed=["ok"], checks_failed=[], rejection_reasons=[]
                 )
-            )
+            ),
+            evaluate_proposal=AsyncMock(
+                return_value=SimpleNamespace(
+                    approved=True, checks_passed=["ok"], checks_failed=[], rejection_reasons=[]
+                )
+            ),
         ),
         _count_open_positions=AsyncMock(return_value=0),
         _transition_order_state=AsyncMock(),
+        _log_result=AsyncMock(),
     )
-    sizing = SimpleNamespace(recommended_lots=0.1, is_valid=True, rejection_reasons=[])
+    sizing = SimpleNamespace(
+        recommended_lots=0.1,
+        entry_price=1.1000,
+        stop_loss=1.0950,
+        take_profit=1.1100,
+        is_valid=True,
+        rejection_reasons=[],
+    )
     base_kw: dict[str, object] = {
         "session": SimpleNamespace(),
         "symbol": "EURUSD",

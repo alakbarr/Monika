@@ -74,42 +74,49 @@ class RiskIntelligenceChecks(RiskEvaluatorBase):
             or (proposal.get("source_strategy_id") if isinstance(proposal, dict) else "")
             or ""
         ).strip()
-        default_swing_exempt = (
-            "connors_rsi2_equity",
-            "metals_donchian_trend",
-            "london_gold_breakout",
-            "crypto_donchian_h4",
-            "cta_d1_trend",
-            "index_ibs_pullback",
-            MACRO_COUNCIL_SLOT,
+        from monika.core.risk.sleeve_policy import SLEEVE_POLICIES
+
+        p_strat_norm = p_strat.lower()
+        default_swing_exempt = tuple(
+            sorted(
+                {p.strategy_id for p in SLEEVE_POLICIES.values() if p.timesfm_expectancy_exempt}
+                | {"cta_d1_trend", MACRO_COUNCIL_SLOT}
+            )
         )
         cfg_swing_exempt = tfm_cfg.get("expectancy_gate", {}).get("swing_exempt_strategies")
         swing_exempt = (
-            tuple(cfg_swing_exempt) + (MACRO_COUNCIL_SLOT,)
-            if cfg_swing_exempt is not None and MACRO_COUNCIL_SLOT not in cfg_swing_exempt
-            else tuple(cfg_swing_exempt or default_swing_exempt)
+            tuple(str(s).strip().lower() for s in cfg_swing_exempt if str(s).strip())
+            + ((MACRO_COUNCIL_SLOT,) if MACRO_COUNCIL_SLOT not in cfg_swing_exempt else ())
+            if cfg_swing_exempt is not None
+            else default_swing_exempt
         )
-        if p_strat and p_strat in swing_exempt:
+        if p_strat_norm and p_strat_norm in swing_exempt:
             return True, f"TimesFM H1 24h cone bypassed for swing strategy ({p_strat})"
 
         try:
+            from monika.core.risk.timesfm_routing import resolve_timesfm_timeframe
+
+            tf_lookup = resolve_timesfm_timeframe(p_strat)
             q: dict[str, Any] | None = None
             if p_meta:
                 meta_fc = p_meta.get("timesfm_forecast")
                 if isinstance(meta_fc, dict) and not meta_fc.get("is_fallback", False):
                     q = meta_fc.get("quantiles")
+                    meta_tf = meta_fc.get("timeframe")
+                    if isinstance(meta_tf, str) and meta_tf.strip():
+                        tf_lookup = meta_tf.strip().upper()
                 if not q and not p_meta.get("timesfm_is_fallback", False):
                     q = p_meta.get("timesfm_quantiles")
+                    meta_tf = p_meta.get("timesfm_timeframe")
+                    if isinstance(meta_tf, str) and meta_tf.strip():
+                        tf_lookup = meta_tf.strip().upper()
 
             if not q:
                 if is_backtest:
                     return True, "TimesFM expectancy check skipped in backtest mode (no forecast metadata)"
                 repo = self._resolve_risk_provider(session)
                 if repo is not None:
-                    from monika.core.risk.timesfm_routing import resolve_timesfm_timeframe
-
                     max_age = float(tfm_cfg.get("cache_ttl_hours", 8.0))
-                    tf_lookup = resolve_timesfm_timeframe(p_strat)
                     raw_fc = await repo.get_latest_timesfm_forecast(
                         symbol=symbol, timeframe=tf_lookup, max_age_hours=max_age, session=session
                     )
@@ -174,11 +181,24 @@ class RiskIntelligenceChecks(RiskEvaluatorBase):
                     if adr_tp is not None and 0.0 < float(adr_tp) <= 0.6:
                         horizon_hours = 6.0
 
+            hours_per_bar_map = {
+                "M1": 1.0 / 60.0,
+                "M5": 5.0 / 60.0,
+                "M15": 0.25,
+                "M30": 0.5,
+                "H1": 1.0,
+                "H4": 4.0,
+                "D1": 24.0,
+                "W1": 168.0,
+            }
+            hours_per_bar = hours_per_bar_map.get(str(tf_lookup).upper(), 1.0)
+
             def _get_step_val(q_list: list[Any]) -> float:
                 if not q_list or not isinstance(q_list, list):
                     return float("nan")
                 if horizon_hours is not None:
-                    idx = max(0, min(int(round(horizon_hours)) - 1, len(q_list) - 1))
+                    horizon_steps = float(horizon_hours) / hours_per_bar
+                    idx = max(0, min(int(round(horizon_steps)) - 1, len(q_list) - 1))
                     val = float(q_list[idx])
                 else:
                     default_intraday = int(exp_gate_cfg.get("default_horizon_steps", 6))

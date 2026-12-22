@@ -274,6 +274,9 @@ async def test_risk_gate_evaluate_and_proposal_task_scoping_and_forwarding(caplo
         "as_of": ts,
         "is_backtest": False,
         "is_paper": True,
+        "simulated_positions": None,
+        "simulated_daily_pnl": None,
+        "pair_group_id": None,
     }
 
     # Same-task nested proposal preserves session and does NOT pop parent marker
@@ -543,7 +546,14 @@ async def test_risk_gate_delegations_forward_all_args_and_defaults() -> None:
         (
             "check_copula_tail_risk",
             (sess, "EURUSD"),
-            {"simulated_positions": sim_pos, "as_of": ts, "is_backtest": False, "is_paper": False},
+            {
+                "simulated_positions": sim_pos,
+                "as_of": ts,
+                "is_backtest": False,
+                "is_paper": False,
+                "source_strategy_id": None,
+                "decision_source": None,
+            },
         ),
     ]
 
