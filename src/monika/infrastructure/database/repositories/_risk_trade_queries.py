@@ -635,7 +635,8 @@ async def _write_consume_risk_override(
     expected_value: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     stmt = select(SystemConfig).where(SystemConfig.key == "risk_override")
-    if session.bind is not None and session.bind.dialect.name == "postgresql":
+    bind = session.get_bind() if callable(getattr(session, "get_bind", None)) else getattr(session, "bind", None)
+    if bind is not None and bind.dialect.name == "postgresql":
         stmt = stmt.with_for_update()
     cfg = (await session.execute(stmt)).scalar_one_or_none()
     if not cfg or not cfg.value:
@@ -648,11 +649,14 @@ async def _write_consume_risk_override(
         payload = None
     from sqlalchemy import delete as _sa_delete
 
-    await session.execute(
+    del_res = await session.execute(
         _sa_delete(SystemConfig).where(
             SystemConfig.key == "risk_override",
             SystemConfig.value == cfg.value,
         )
     )
     await session.flush()
+    raw_rc = getattr(del_res, "rowcount", None)
+    if isinstance(raw_rc, int) and not isinstance(raw_rc, bool) and raw_rc == 0:
+        return None
     return payload if isinstance(payload, dict) else None
