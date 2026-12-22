@@ -395,6 +395,9 @@ class _FakeExecutionOrderStore2C:
     async def get_brief_summary(self, brief_id: int, **kw: Any) -> Optional[object]:
         return None
 
+    async def get_order_by_id(self, order_id: object, **kw: Any) -> Optional[object]:
+        return None
+
     async def get_paper_trade_counts(self, **kw: Any) -> Any:
         return SimpleNamespace(total=0, closed=0, wins=0)
 

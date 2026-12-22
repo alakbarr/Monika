@@ -3464,6 +3464,7 @@ Monika/
 │   │   │   │   │   └── test_user_intel_cycle_injection.py
 │   │   │   │   ├── strategies/
 │   │   │   │   │   ├── test_alpha_discovery_overhaul.py
+│   │   │   │   │   ├── test_analysis_strategies_gap_closure_100.py
 │   │   │   │   │   ├── test_analysis_strategies_remediation.py
 │   │   │   │   │   ├── test_arbitrator_regime_hardening.py
 │   │   │   │   │   ├── test_causality_integrity.py
@@ -3520,6 +3521,7 @@ Monika/
 │   │   │   │   │   └── test_subagent_spawner.py
 │   │   │   │   ├── tools/
 │   │   │   │   │   ├── test_advanced_quant_tools.py
+│   │   │   │   │   ├── test_analysis_tools_gap_closure_100.py
 │   │   │   │   │   ├── test_analytical_query.py
 │   │   │   │   │   ├── test_bootstrap_composition_root.py
 │   │   │   │   │   ├── test_brief_submission_semantic_guard.py
@@ -3637,7 +3639,8 @@ Monika/
 │   │   │   │   ├── test_stage2_session_concurrency.py
 │   │   │   │   ├── test_team_messaging_tools.py
 │   │   │   │   ├── test_terminal_interactive_tool.py
-│   │   │   │   └── test_tool_presentation.py
+│   │   │   │   ├── test_tool_presentation.py
+│   │   │   │   └── test_wave9_analysis_micro_gaps_100.py
 │   │   │   ├── analytics/
 │   │   │   │   ├── test_analysis_tracker.py
 │   │   │   │   ├── test_analytics_paper_and_charts_full_coverage.py
@@ -3648,6 +3651,7 @@ Monika/
 │   │   │   │   ├── test_edge_tracker.py
 │   │   │   │   ├── test_institutional_chart_and_smc_coherence.py
 │   │   │   │   ├── test_p3c_chart_review_and_vision.py
+│   │   │   │   ├── test_paper_exit_and_ibs_bugfixes.py
 │   │   │   │   ├── test_rust_chart_renderer.py
 │   │   │   │   └── test_strategy_edge_tracker.py
 │   │   │   ├── backtest/
@@ -3718,6 +3722,7 @@ Monika/
 │   │   │   │   │   ├── test_paired_execution.py
 │   │   │   │   │   ├── test_self_healing_executor.py
 │   │   │   │   │   ├── test_service_base.py
+│   │   │   │   │   ├── test_submission_gateway_edge_100.py
 │   │   │   │   │   └── test_tranche_execution.py
 │   │   │   │   ├── test_commit1_execution_hardening.py
 │   │   │   │   ├── test_execution_100pct_coverage.py
@@ -3813,6 +3818,7 @@ Monika/
 │   │   │   │   ├── test_scraper_runner.py
 │   │   │   │   ├── test_synthesis_hypothesis_lineage.py
 │   │   │   │   ├── test_timesfm_v3_wiring.py
+│   │   │   │   ├── test_trailing_stop_exit_helpers_100.py
 │   │   │   │   ├── test_trailing_stop_manager.py
 │   │   │   │   ├── test_trigger_approval_concurrency.py
 │   │   │   │   ├── test_trigger_checker.py
@@ -3865,6 +3871,8 @@ Monika/
 │   │   │   │   ├── test_data_freshness_macro_expansion.py
 │   │   │   │   ├── test_data_validator.py
 │   │   │   │   └── test_validation_full_coverage.py
+│   │   │   ├── test_app_core_interfaces_wave7_100.py
+│   │   │   ├── test_app_wave5_gap_closure_100.py
 │   │   │   ├── test_bulkhead_isolation.py
 │   │   │   ├── test_data_integrity_app_remediation.py
 │   │   │   ├── test_hitl_mt5_pnl_integrity_regressions.py
@@ -3879,7 +3887,8 @@ Monika/
 │   │   │   ├── test_wave1_optimizations.py
 │   │   │   ├── test_wave2_async_db_and_ws.py
 │   │   │   ├── test_wave3_copula_and_ffi.py
-│   │   │   └── test_wave5c_ssot_and_hooks.py
+│   │   │   ├── test_wave5c_ssot_and_hooks.py
+│   │   │   └── test_wave8_medium_gap_closure_100.py
 │   │   ├── core/
 │   │   │   ├── analytics/
 │   │   │   │   ├── test_analytics_full_coverage.py
@@ -4086,6 +4095,7 @@ Monika/
 │   │   │       ├── test_core_invariants.py
 │   │   │       ├── test_daily_rollover_ny_close.py
 │   │   │       ├── test_domain_risk_full_coverage.py
+│   │   │       ├── test_domain_risk_remaining_100.py
 │   │   │       ├── test_domain_risk_wave1b_approval_state_100.py
 │   │   │       ├── test_domain_risk_wave1b_core_100.py
 │   │   │       ├── test_domain_risk_wave1b_evaluators_100.py
@@ -4104,6 +4114,7 @@ Monika/
 │   │   │       ├── test_multi_asset_sizing_evt_hardening.py
 │   │   │       ├── test_pillar1_5_parity_isolation_regressions.py
 │   │   │       ├── test_portfolio_correlation_gate.py
+│   │   │       ├── test_portfolio_optimizer_fallback_100.py
 │   │   │       ├── test_position_math_reconciliation_hypothesis.py
 │   │   │       ├── test_position_sizing.py
 │   │   │       ├── test_property_sizing_hypothesis.py
@@ -4118,6 +4129,7 @@ Monika/
 │   │   │       ├── test_subsystem5_risk_and_dom.py
 │   │   │       ├── test_timesfm_decoupled_risk_gate.py
 │   │   │       ├── test_timesfm_math_and_sizing.py
+│   │   │       ├── test_timesfm_sizing_edge_100.py
 │   │   │       ├── test_trade_proposal.py
 │   │   │       └── test_w3d_fortress_security.py
 │   │   ├── infrastructure/
@@ -4148,6 +4160,7 @@ Monika/
 │   │   │   │   │   ├── test_mt5_ipc_protocol.py
 │   │   │   │   │   ├── test_mt5_market_exec_full_coverage.py
 │   │   │   │   │   ├── test_mt5_ohlcv_sync.py
+│   │   │   │   │   ├── test_mt5_order_ops_edge_100.py
 │   │   │   │   │   ├── test_mt5_process_worker.py
 │   │   │   │   │   ├── test_mt5_profile_and_commit.py
 │   │   │   │   │   ├── test_mt5_singleton_and_main_thread_guards.py
@@ -4163,7 +4176,9 @@ Monika/
 │   │   │   │   ├── test_execution_preflight_contracts.py
 │   │   │   │   ├── test_heartbeat_writer.py
 │   │   │   │   ├── test_ibkr_adapter.py
+│   │   │   │   ├── test_idempotency_guard_edge_100.py
 │   │   │   │   ├── test_idempotency_sqlite_multiprocess.py
+│   │   │   │   ├── test_infrastructure_brokers_remaining_100.py
 │   │   │   │   ├── test_mt5_compat.py
 │   │   │   │   ├── test_mt5_gateway_parity.py
 │   │   │   │   ├── test_mt5_rpc_and_gateway_concurrency.py
@@ -4294,6 +4309,7 @@ Monika/
 │   │   │   │   ├── test_unified_state_and_compression.py
 │   │   │   │   ├── test_user_market_intel.py
 │   │   │   │   ├── test_utility_upgrades.py
+│   │   │   │   ├── test_wave10_risk_override_and_ops_reporting.py
 │   │   │   │   └── test_wave4_runtime_ssot_and_migration.py
 │   │   │   ├── discovery/
 │   │   │   │   └── test_discovery_probes_and_adapter.py
@@ -4355,8 +4371,10 @@ Monika/
 │   │   │   │   ├── test_commit2_timesfm_hardening.py
 │   │   │   │   ├── test_commit4_timesfm_edge_and_dedup.py
 │   │   │   │   ├── test_commit5_timesfm_4expert_and_gates.py
+│   │   │   │   ├── test_infrastructure_ml_remaining_100.py
 │   │   │   │   ├── test_ml_full_coverage.py
 │   │   │   │   ├── test_timesfm_resilience.py
+│   │   │   │   ├── test_timesfm_sota_pipeline_100.py
 │   │   │   │   └── test_timesfm_v3_calibration_and_batch.py
 │   │   │   ├── network/
 │   │   │   │   ├── test_curl_cffi_client.py
@@ -4447,7 +4465,8 @@ Monika/
 │   │   │   │   ├── test_pending_action.py
 │   │   │   │   ├── test_spill_store.py
 │   │   │   │   └── test_storage_full_coverage.py
-│   │   │   └── test_data_integrity_infra_remediation.py
+│   │   │   ├── test_data_integrity_infra_remediation.py
+│   │   │   └── test_infra_wave6_gap_closure_100.py
 │   │   ├── installer/
 │   │   │   ├── test_build_runtime_bundle.py
 │   │   │   ├── test_prepare_android_project.py
@@ -4814,4 +4833,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4315
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4334
