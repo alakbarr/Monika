@@ -4238,7 +4238,8 @@ Monika/
 │   │   │   │   ├── test_rate_throttler.py
 │   │   │   │   ├── test_simulated_broker_concurrency.py
 │   │   │   │   ├── test_system_wiring_audit.py
-│   │   │   │   └── test_wave12_idempotency_and_gateway_100.py
+│   │   │   │   ├── test_wave12_idempotency_and_gateway_100.py
+│   │   │   │   └── test_wave15c_brokers_100.py
 │   │   │   ├── browser/
 │   │   │   │   ├── test_browser_full_coverage.py
 │   │   │   │   └── test_session_browser.py
@@ -4905,4 +4906,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4406
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4407
