@@ -788,7 +788,7 @@ jobs:
             tests/unit/application/test_root_wiring_full_coverage.py `
             tests/unit/application/analysis/tools/test_tool_engine_and_patching.py `
             tests/unit/application/analysis/tools/test_wave3b2b_batch3_root_core_b.py `
-            -n auto --dist worksteal -q -o faulthandler_timeout=20 --durations=15 -m "not live and not network" `
+            -n auto --dist worksteal -q --timeout=90 -o faulthandler_timeout=60 --durations=15 -m "not live and not network" `
             --cov=src/monika --cov-branch --cov-report=term-missing:skip-covered
           if ($LASTEXITCODE -ne 0) {
             Write-Host "Windows pytest shard exited with code $LASTEXITCODE"

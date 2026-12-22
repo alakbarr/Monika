@@ -505,8 +505,24 @@ def test_reset_paper_trades_main_guard(monkeypatch, capsys) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _install_fake_mt5(monkeypatch) -> SimpleNamespace:
+    fake_mt5 = SimpleNamespace(
+        TIMEFRAME_D1=16408,
+        TIMEFRAME_H4=16388,
+        TIMEFRAME_H1=16385,
+        TIMEFRAME_M15=15,
+        initialize=lambda: False,
+        last_error=lambda: (-1, "blocked"),
+        shutdown=lambda: None,
+        copy_rates_from_pos=lambda *args: None,
+    )
+    monkeypatch.setitem(sys.modules, "MetaTrader5", fake_mt5)
+    return fake_mt5
+
+
 @pytest.mark.asyncio
 async def test_sync_deep_history_mt5_all_branches(monkeypatch) -> None:
+    _install_fake_mt5(monkeypatch)
     src_dir = str(REPO_ROOT / "src")
     monkeypatch.setattr(sys, "path", [p for p in sys.path if p != src_dir])
     mod = _load_script(monkeypatch, "sync_deep_history_mt5", extra_dir=SCRIPTS_DIR / "ops")
@@ -580,10 +596,7 @@ async def test_sync_deep_history_mt5_all_branches(monkeypatch) -> None:
 
 
 def test_sync_deep_history_mt5_main_guard(monkeypatch) -> None:
-    import MetaTrader5 as mt5
-
-    monkeypatch.setattr(mt5, "initialize", lambda: False)
-    monkeypatch.setattr(mt5, "last_error", lambda: (-1, "blocked"))
+    _install_fake_mt5(monkeypatch)
     src_dir = str(REPO_ROOT / "src")
     monkeypatch.setattr(sys, "path", [p for p in sys.path if p != src_dir])
     monkeypatch.setattr(sys, "argv", ["sync_deep_history_mt5.py"])
