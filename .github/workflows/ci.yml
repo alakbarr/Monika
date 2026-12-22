@@ -1010,6 +1010,14 @@ jobs:
           print(out)
           killed = len(re.findall(r":\s*killed\b", out))
           survived = len(re.findall(r":\s*survived\b", out))
+          timeout = len(re.findall(r":\s*timeout\b", out))
+          suspicious = len(re.findall(r":\s*suspicious\b", out))
+          skipped = len(re.findall(r":\s*skipped\b", out))
+          not_checked = len(re.findall(r":\s*not checked\b", out))
+          print(
+              f"Status breakdown: killed={killed} survived={survived} "
+              f"timeout={timeout} suspicious={suspicious} skipped={skipped} not_checked={not_checked}"
+          )
           total = killed + survived
           if total == 0:
               raise SystemExit("mutmut produced zero scored mutants")

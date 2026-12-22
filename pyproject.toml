@@ -252,16 +252,27 @@ exclude_also = [
 ]
 
 [tool.mutmut]
-paths_to_mutate = [
+source_paths = [
     "src/monika/domain/risk/risk_gate.py",
     "src/monika/domain/risk/position_sizing.py",
-    "src/monika/domain/execution/order_state_machine.py",
-    "src/monika/application/execution/service/execution_service.py",
+    "src/monika/domain/execution/state_machine.py",
+    "src/monika/application/execution/execution_service.py",
     "src/monika/interfaces/dashboard/routes/trading_endpoints/actions.py",
 ]
-tests_dir = [
+pytest_add_cli_args_test_selection = [
     "tests/unit/domain/risk",
     "tests/unit/domain/execution",
     "tests/unit/application/execution",
     "tests/integration/interfaces/dashboard",
+]
+also_copy = [
+    "config/settings.example.yaml",
+    "config/models.seed.yaml",
+    "config/plugin_catalog.yaml",
+    "config/strategy_evidence_seed.json",
+    "config/workspace_presets.json",
+    "config/historical_macro_milestones.json",
+    "config/TRADING_SOUL.md",
+    "config/MACRO_REALITY.md",
+    "src/monika/infrastructure/database/migrations/versions/0007_custom_strategies.py",
 ]
