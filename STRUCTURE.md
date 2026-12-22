@@ -3778,6 +3778,9 @@ Monika/
 │   │   │   │   ├── test_orchestrator_entrypoints_and_builder.py
 │   │   │   │   ├── test_orchestrator_monitors_and_recovery.py
 │   │   │   │   ├── test_startup_choreography.py
+│   │   │   │   ├── test_wave14e_dtl_cal_and_rec_100.py
+│   │   │   │   ├── test_wave14e_monitors_100.py
+│   │   │   │   ├── test_wave14e_rec_and_monitors_100.py
 │   │   │   │   ├── test_wave1_cold_start_safety.py
 │   │   │   │   ├── test_wave2_broker_and_cb_resilience.py
 │   │   │   │   └── test_wave4_telegram_db_perf_storage.py
@@ -4358,6 +4361,7 @@ Monika/
 │   │   │   │   ├── test_wave12_migrations_wal_emb_100.py
 │   │   │   │   ├── test_wave14c_exec_repo_factory_100.py
 │   │   │   │   ├── test_wave14d_db_and_env_100.py
+│   │   │   │   ├── test_wave14e_repos_and_cost_100.py
 │   │   │   │   └── test_wave4_runtime_ssot_and_migration.py
 │   │   │   ├── discovery/
 │   │   │   │   └── test_discovery_probes_and_adapter.py
@@ -4890,4 +4894,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4391
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4395
