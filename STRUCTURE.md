@@ -4395,6 +4395,7 @@ Monika/
 │   │   │   │   ├── test_wave14g_db_repos_100.py
 │   │   │   │   ├── test_wave15d_device_repo_100.py
 │   │   │   │   ├── test_wave15g_risk_intel_ops_100.py
+│   │   │   │   ├── test_wave16h_repos_and_telemetry_100.py
 │   │   │   │   └── test_wave4_runtime_ssot_and_migration.py
 │   │   │   ├── discovery/
 │   │   │   │   └── test_discovery_probes_and_adapter.py
@@ -4655,7 +4656,8 @@ Monika/
 │   │   │   │   ├── test_telegram_streaming_tools.py
 │   │   │   │   ├── test_voice_handler.py
 │   │   │   │   ├── test_wave12_telegram_edges_100.py
-│   │   │   │   └── test_wave14f_admin_strategies_100.py
+│   │   │   │   ├── test_wave14f_admin_strategies_100.py
+│   │   │   │   └── test_wave16g_brokers_news_tg_100.py
 │   │   │   ├── test_chat_session_reset_regressions.py
 │   │   │   ├── test_hitl_stop_orders_and_channels.py
 │   │   │   └── test_phase4c_runtime_wiring.py
@@ -4932,4 +4934,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4433
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4435
