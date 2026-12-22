@@ -58,7 +58,8 @@ async def test_cognitive_strategy_auditor_track1_none_vetoes(monkeypatch: pytest
                     "needs_system2_debate": 0.05,
                     "has_short_squeeze_catalyst": 0.05,
                 },
-                "setup_quality": 0.85,
+                "setup_quality": 2.5,
+                "_score_spread_confidences": {"setup_quality": 0.9},
             }
         ),
     )
@@ -68,7 +69,7 @@ async def test_cognitive_strategy_auditor_track1_none_vetoes(monkeypatch: pytest
     out = await csa_mod._enforce_e8_track1_fail_closed(
         candidate={"symbol": "AAPL.US", "strategy_id": "equity_gap_fade_bear_short", "direction": "sell"},
         settings={"llm": {"decision_ensemble": {"enabled": False}}},
-        model_gateway=SimpleNamespace(),
+        model_gateway=SimpleNamespace(resolve_client_with_fallback=lambda *_a, **_k: None),
         macro_brief=None,
         telemetry=None,
         sizing_mode="standard",
