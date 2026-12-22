@@ -3950,6 +3950,9 @@ Monika/
 │   │   │   ├── test_wave19d_remaining_tot3_100.py
 │   │   │   ├── test_wave19e_tot2_batch_100.py
 │   │   │   ├── test_wave19f_tot2_sweep_100.py
+│   │   │   ├── test_wave19g_tot3_100.py
+│   │   │   ├── test_wave19h_tot2_100.py
+│   │   │   ├── test_wave19i_tot2_rest_100.py
 │   │   │   ├── test_wave1_optimizations.py
 │   │   │   ├── test_wave2_async_db_and_ws.py
 │   │   │   ├── test_wave3_copula_and_ffi.py
@@ -4953,4 +4956,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4454
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4457

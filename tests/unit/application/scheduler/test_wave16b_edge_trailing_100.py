@@ -40,7 +40,7 @@ async def test_edge_strategy_evaluators_equity_conflict_and_cognitive_audit(
     # 441-443: bad JSON and non-dict JSON on cognitive_audit inside materialize_and_route
     from monika.application.analysis.arbitration import signal_arbitrator as sa_mod
     from monika.core.container import ServiceContainer
-    from monika.domain.ports.scheduler_trade_store_port import SchedulerTradeStorePort
+    from monika.domain.ports.scheduler_risk_store_port import SchedulerRiskStorePort
     from unittest.mock import MagicMock
 
     class _FakeAnalysis:
@@ -50,7 +50,7 @@ async def test_edge_strategy_evaluators_equity_conflict_and_cognitive_audit(
 
     added: list[_FakeAnalysis] = []
     spec_vals = iter(["[]", "{bad-json"])
-    fake_store = MagicMock(spec=SchedulerTradeStorePort)
+    fake_store = MagicMock(spec=SchedulerRiskStorePort)
     fake_store.get_latest_vix_close = AsyncMock(return_value=18.0)
     fake_store.get_latest_llm_analysis_payload = AsyncMock(return_value=None)
     fake_store.build_edge_asset_analysis = lambda **_k: _FakeAnalysis(next(spec_vals))
@@ -73,9 +73,9 @@ async def test_edge_strategy_evaluators_equity_conflict_and_cognitive_audit(
     )
 
     container = ServiceContainer.get_instance()
-    had_st = container.has("scheduler_trade_store")
-    prev_st = container.get("scheduler_trade_store") if had_st else None
-    container.register_instance("scheduler_trade_store", fake_store)
+    had_st = container.has("scheduler_risk_store")
+    prev_st = container.get("scheduler_risk_store") if had_st else None
+    container.register_instance("scheduler_risk_store", fake_store)
 
     class _Sess:
         def add(self, obj: object) -> None:
@@ -104,7 +104,7 @@ async def test_edge_strategy_evaluators_equity_conflict_and_cognitive_audit(
         await ese_mod.materialize_and_route(runner, _Sess(), sig, regime_dict={"regime": "TREND"})
     finally:
         if had_st and prev_st is not None:
-            container.register_instance("scheduler_trade_store", prev_st)
+            container.register_instance("scheduler_risk_store", prev_st)
     assert len(added) == 2
     assert '"cognitive_audit"' in added[0].specialist_biases_json
     assert '"cognitive_audit"' in added[1].specialist_biases_json
