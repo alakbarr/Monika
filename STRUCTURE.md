@@ -4539,7 +4539,8 @@ Monika/
 │   │   │   │   ├── test_theme_packs.py
 │   │   │   │   ├── test_tui_components.py
 │   │   │   │   ├── test_tui_ergonomics.py
-│   │   │   │   └── test_universal_cron.py
+│   │   │   │   ├── test_universal_cron.py
+│   │   │   │   └── test_wave12_cli_strategy_100.py
 │   │   │   ├── dashboard/
 │   │   │   │   ├── test_config_models_and_providers_routes.py
 │   │   │   │   ├── test_dashboard_config_and_observability_coverage.py
@@ -4588,7 +4589,8 @@ Monika/
 │   │   │   │   ├── test_telegram_pairing.py
 │   │   │   │   ├── test_telegram_polling_enabled_guard.py
 │   │   │   │   ├── test_telegram_streaming_tools.py
-│   │   │   │   └── test_voice_handler.py
+│   │   │   │   ├── test_voice_handler.py
+│   │   │   │   └── test_wave12_telegram_edges_100.py
 │   │   │   ├── test_chat_session_reset_regressions.py
 │   │   │   ├── test_hitl_stop_orders_and_channels.py
 │   │   │   └── test_phase4c_runtime_wiring.py
@@ -4865,4 +4867,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4366
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4368
