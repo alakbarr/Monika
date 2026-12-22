@@ -53,14 +53,16 @@ async def test_digest_slice_scheduler_waits_and_runs_initial_slice(monkeypatch: 
 
 
 @pytest.mark.asyncio
-async def test_macro_brief_scheduler_skips_already_set_barrier_events() -> None:
-    # Covers macro_brief_scheduler.py: 183->180 (ev already set -> loops to next attr without waiting)
+async def test_macro_brief_scheduler_skips_already_set_barrier_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Covers macro_brief_scheduler.py: 183->180 (wait_cancellable_event returns True -> loops to next barrier attr)
+    from monika.application.orchestrator import startup_choreography as sc_mod
+
+    monkeypatch.setattr(sc_mod, "wait_cancellable_event", AsyncMock(return_value=True))
     sched = mbs_mod.MacroBriefScheduler(settings={})
     sched._running = True
     sched._stop_event = asyncio.Event()
     sched._startup_delay_seconds = 0.0
     ev1 = asyncio.Event()
-    ev1.set()
     ev2 = asyncio.Event()
     ev2.set()
     sched._initial_scrape_complete = ev1

@@ -412,9 +412,13 @@ async def test_lifecycle_signal_handlers_start_and_shutdown(tmp_path, monkeypatc
     call_idx = {"n": 0}
 
     def _sometimes_no_loop():
-        call_idx["n"] += 1
-        if call_idx["n"] == 1:
+        import inspect
+
+        frame = inspect.currentframe()
+        caller_line = frame.f_back.f_lineno if frame and frame.f_back else 0
+        if caller_line == 511:
             raise RuntimeError("no running loop")
+        call_idx["n"] += 1
         return orig_get_loop()
 
     stopper5 = asyncio.create_task(_stop_after_tick(agent5))

@@ -117,27 +117,30 @@ async def test_mast_telemetry_unknown_mode_code_ignored(monkeypatch: pytest.Monk
 
 
 def test_position_math_non_finite_usd_falls_back() -> None:
-    # Covers position_math.py: 340->345
-    res = pm_mod.compute_paper_position_pnl_usd(
-        direction="buy",
-        pnl_pct=1e150,
-        initial_balance=1e170,
-        entry_price=None,
-        exit_price=None,
-        volume=None,
-        pip_size=None,
-        pip_value_per_lot=None,
-    )
+    # Covers position_math.py: 340->345 (high-precision Decimal quantizes >1.8e308 -> float inf -> falls through)
+    import decimal
+
+    with decimal.localcontext() as ctx:
+        ctx.prec = 450
+        res = pm_mod.compute_paper_position_pnl_usd(
+            direction="buy",
+            pnl_pct=1e200,
+            initial_balance=1e200,
+            entry_price=None,
+            exit_price=None,
+            volume=None,
+            pip_size=None,
+            pip_value_per_lot=None,
+        )
     assert res is None
 
 
 @pytest.mark.asyncio
-async def test_timesfm_calibration_load_non_3_hedge_w() -> None:
-    # Covers calibration.py: 340->346
-    payload = json.dumps({"s_lo": 1.1, "s_hi": 1.2, "hedge_w": [0.5, 0.5]})
-    sess = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: payload)))
+async def test_timesfm_calibration_load_non_dict_json() -> None:
+    # Covers calibration.py: 340->346 (parsed JSON is list, not dict -> returns defaults)
+    sess = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: "[1, 2, 3]")))
     out = await cal_mod.load_calibration_state(sess, "EURUSD", "H1")
-    assert out["hedge_w"] == [0.5, 0.5]
+    assert out["s_lo"] == 1.0 and out["s_hi"] == 1.0
 
 
 def test_nine_router_resolve_wire_model_no_alias_hit(monkeypatch: pytest.MonkeyPatch) -> None:

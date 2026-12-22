@@ -83,6 +83,9 @@ async def test_recovery_mission_error_and_warmup_cancel_exit(monkeypatch: pytest
     container = ServiceContainer.get_instance()
     fake_orch = MagicMock(spec=OrchestratorStorePort)
     fake_orch.open_tx = lambda read_only=False: _DummyTx()
+    fake_orch.get_latest_cycle_and_brief_timestamps = AsyncMock(
+        return_value=SimpleNamespace(last_cycle_at=None, last_brief_generated_at=None)
+    )
     had_o, prev_o = _swap(container, "orchestrator_store", fake_orch)
     try:
         comp = rec_mod.AgentRecoveryComponent.__new__(rec_mod.AgentRecoveryComponent)
