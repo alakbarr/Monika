@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 import json
 import logging
 import math
@@ -400,8 +400,6 @@ def _is_benchmark_series_fresh(spx_ser: pd.Series, today_utc: datetime) -> bool:
     if not isinstance(last_ts, pd.Timestamp):
         return False
     last_d = last_ts.date()
-    if not isinstance(last_d, date):
-        return False
     bdays = int(np.busday_count(last_d.isoformat(), today_utc.date().isoformat()))
     return 0 <= bdays <= _MAX_BENCHMARK_D1_STALE_TRADING_DAYS
 

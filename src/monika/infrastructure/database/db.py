@@ -438,7 +438,8 @@ async def init_db() -> None:
             db_url = eng.url.render_as_string(hide_password=False) if isinstance(eng.url, URL) else str(eng.url)
             alembic_cfg = build_programmatic_alembic_config(sqlalchemy_url=db_url)
             retry_delays = (2.0, 4.0, 8.0, 16.0)
-            for attempt in range(len(retry_delays) + 1):
+            attempt = 0
+            while True:
                 try:
                     await asyncio.to_thread(command.upgrade, alembic_cfg, "head")
                     break
@@ -454,6 +455,7 @@ async def init_db() -> None:
                         delay,
                     )
                     await asyncio.sleep(delay)
+                    attempt += 1
             logger.info("Database schema synchronized to Alembic head successfully.")
             try:
                 from monika.infrastructure.database.legacy_runtime_importer import run_one_time_legacy_runtime_import

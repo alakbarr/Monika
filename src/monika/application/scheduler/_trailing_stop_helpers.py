@@ -438,7 +438,7 @@ async def process_config_partial_tp1(
     if tp1_plan["triggered"]:
         exec_svc = manager.execution_service
         close_fn = getattr(exec_svc, "close_position_by_ticket", None) if exec_svc else None
-        shared_done: Optional[set[int]] = None
+        shared_done: set[int] = done_tickets
         if exec_svc is not None:
             if not hasattr(exec_svc, "_partial_tp1_done_tickets"):
                 exec_svc._partial_tp1_done_tickets = set()
@@ -469,11 +469,7 @@ async def process_config_partial_tp1(
         if tp1_plan["should_partial_close"] and callable(close_fn):
             async with ticket_lock:
                 # RC-31: Re-check shared registry & DB override inside re-entrant ticket_lock.
-                if (
-                    ticket_int in done_tickets
-                    or (shared_done is not None and ticket_int in shared_done)
-                    or is_partial_tp1_persisted(pos)
-                ):
+                if ticket_int in done_tickets or ticket_int in shared_done or is_partial_tp1_persisted(pos):
                     return new_sl, reason
                 try:
                     c_raw = close_fn(
@@ -485,8 +481,7 @@ async def process_config_partial_tp1(
                     c_res = await c_raw if asyncio.iscoroutine(c_raw) else c_raw
                     if isinstance(c_res, dict) and c_res.get("success"):
                         done_tickets.add(ticket_int)
-                        if shared_done is not None:
-                            shared_done.add(ticket_int)
+                        shared_done.add(ticket_int)
                         mark_partial_tp1_persisted(pos, manager=manager)
                 except Exception as pt_err:
                     _tsm.logger.debug(f"[{pos.symbol}] Config Partial TP1 close skipped: {pt_err}")

@@ -270,8 +270,6 @@ def check_observed_state_write(
     target_paths, parse_block = _extract_mutation_target_paths(eff_name, eff_args)
     if parse_block is not None:
         return parse_block
-    if not target_paths:
-        return None
     if obs_gate and hasattr(obs_gate, "check_write_allowed"):
         for tp in target_paths:
             allowed, err_code, err_msg = obs_gate.check_write_allowed(tp, session_id=session_id)
