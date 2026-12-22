@@ -4565,7 +4565,8 @@ Monika/
 │   │   │   ├── test_data_integrity_infra_remediation.py
 │   │   │   ├── test_infra_wave6_gap_closure_100.py
 │   │   │   ├── test_wave12_infra_os_and_repo_100.py
-│   │   │   └── test_wave12_sidecar_idempotency_100.py
+│   │   │   ├── test_wave12_sidecar_idempotency_100.py
+│   │   │   └── test_wave17e_tot3_infra_100.py
 │   │   ├── installer/
 │   │   │   ├── test_build_runtime_bundle.py
 │   │   │   ├── test_prepare_android_project.py
@@ -4938,4 +4939,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4439
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4440
