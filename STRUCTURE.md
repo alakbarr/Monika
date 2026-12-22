@@ -3651,6 +3651,7 @@ Monika/
 │   │   │   │   ├── test_edge_tracker.py
 │   │   │   │   ├── test_institutional_chart_and_smc_coherence.py
 │   │   │   │   ├── test_p3c_chart_review_and_vision.py
+│   │   │   │   ├── test_paper_d1_atr_and_fill_100.py
 │   │   │   │   ├── test_paper_exit_and_ibs_bugfixes.py
 │   │   │   │   ├── test_rust_chart_renderer.py
 │   │   │   │   └── test_strategy_edge_tracker.py
@@ -3720,6 +3721,7 @@ Monika/
 │   │   │   │   │   ├── test_idempotency_guard.py
 │   │   │   │   │   ├── test_lookahead_and_kelly.py
 │   │   │   │   │   ├── test_paired_execution.py
+│   │   │   │   │   ├── test_position_synchronizer_edges_100.py
 │   │   │   │   │   ├── test_self_healing_executor.py
 │   │   │   │   │   ├── test_service_base.py
 │   │   │   │   │   ├── test_submission_gateway_edge_100.py
@@ -4084,54 +4086,55 @@ Monika/
 │   │   │   │   ├── test_market_data_bus.py
 │   │   │   │   ├── test_playbook_screener.py
 │   │   │   │   └── test_usd_strength_proxy.py
-│   │   │   └── risk/
-│   │   │       ├── test_adjudication_and_risk.py
-│   │   │       ├── test_approval_hub.py
-│   │   │       ├── test_approval_hub_persist_order.py
-│   │   │       ├── test_bounded_mandate_and_runcard.py
-│   │   │       ├── test_calendar_freshness.py
-│   │   │       ├── test_commit3_cppi_heat_and_timesfm.py
-│   │   │       ├── test_commit7_hyper_fortress_9.py
-│   │   │       ├── test_core_invariants.py
-│   │   │       ├── test_daily_rollover_ny_close.py
-│   │   │       ├── test_domain_risk_full_coverage.py
-│   │   │       ├── test_domain_risk_remaining_100.py
-│   │   │       ├── test_domain_risk_wave1b_approval_state_100.py
-│   │   │       ├── test_domain_risk_wave1b_core_100.py
-│   │   │       ├── test_domain_risk_wave1b_evaluators_100.py
-│   │   │       ├── test_evidence_gate_fail_closed.py
-│   │   │       ├── test_execution_fortress_hardening.py
-│   │   │       ├── test_execution_safety_guards.py
-│   │   │       ├── test_extended_polish_invariants.py
-│   │   │       ├── test_fortress_defaults.py
-│   │   │       ├── test_fortress_invariants.py
-│   │   │       ├── test_hot_reload.py
-│   │   │       ├── test_invariant_registry.py
-│   │   │       ├── test_invariants_and_replay.py
-│   │   │       ├── test_macro_council_domain_fortress.py
-│   │   │       ├── test_module_import_integrity.py
-│   │   │       ├── test_multi_asset_core_branch_coverage_100.py
-│   │   │       ├── test_multi_asset_sizing_evt_hardening.py
-│   │   │       ├── test_pillar1_5_parity_isolation_regressions.py
-│   │   │       ├── test_portfolio_correlation_gate.py
-│   │   │       ├── test_portfolio_optimizer_fallback_100.py
-│   │   │       ├── test_position_math_reconciliation_hypothesis.py
-│   │   │       ├── test_position_sizing.py
-│   │   │       ├── test_property_sizing_hypothesis.py
-│   │   │       ├── test_risk_gate.py
-│   │   │       ├── test_risk_gate_35_fail_closed.py
-│   │   │       ├── test_risk_gate_macro_regime.py
-│   │   │       ├── test_risk_rule_pipeline.py
-│   │   │       ├── test_risk_sizing_throughput_regression.py
-│   │   │       ├── test_safety_audit_invariants.py
-│   │   │       ├── test_single_risk_gate_di.py
-│   │   │       ├── test_six_pillars_verification.py
-│   │   │       ├── test_subsystem5_risk_and_dom.py
-│   │   │       ├── test_timesfm_decoupled_risk_gate.py
-│   │   │       ├── test_timesfm_math_and_sizing.py
-│   │   │       ├── test_timesfm_sizing_edge_100.py
-│   │   │       ├── test_trade_proposal.py
-│   │   │       └── test_w3d_fortress_security.py
+│   │   │   ├── risk/
+│   │   │   │   ├── test_adjudication_and_risk.py
+│   │   │   │   ├── test_approval_hub.py
+│   │   │   │   ├── test_approval_hub_persist_order.py
+│   │   │   │   ├── test_bounded_mandate_and_runcard.py
+│   │   │   │   ├── test_calendar_freshness.py
+│   │   │   │   ├── test_commit3_cppi_heat_and_timesfm.py
+│   │   │   │   ├── test_commit7_hyper_fortress_9.py
+│   │   │   │   ├── test_core_invariants.py
+│   │   │   │   ├── test_daily_rollover_ny_close.py
+│   │   │   │   ├── test_domain_risk_full_coverage.py
+│   │   │   │   ├── test_domain_risk_remaining_100.py
+│   │   │   │   ├── test_domain_risk_wave1b_approval_state_100.py
+│   │   │   │   ├── test_domain_risk_wave1b_core_100.py
+│   │   │   │   ├── test_domain_risk_wave1b_evaluators_100.py
+│   │   │   │   ├── test_evidence_gate_fail_closed.py
+│   │   │   │   ├── test_execution_fortress_hardening.py
+│   │   │   │   ├── test_execution_safety_guards.py
+│   │   │   │   ├── test_extended_polish_invariants.py
+│   │   │   │   ├── test_fortress_defaults.py
+│   │   │   │   ├── test_fortress_invariants.py
+│   │   │   │   ├── test_hot_reload.py
+│   │   │   │   ├── test_invariant_registry.py
+│   │   │   │   ├── test_invariants_and_replay.py
+│   │   │   │   ├── test_macro_council_domain_fortress.py
+│   │   │   │   ├── test_module_import_integrity.py
+│   │   │   │   ├── test_multi_asset_core_branch_coverage_100.py
+│   │   │   │   ├── test_multi_asset_sizing_evt_hardening.py
+│   │   │   │   ├── test_pillar1_5_parity_isolation_regressions.py
+│   │   │   │   ├── test_portfolio_correlation_gate.py
+│   │   │   │   ├── test_portfolio_optimizer_fallback_100.py
+│   │   │   │   ├── test_position_math_reconciliation_hypothesis.py
+│   │   │   │   ├── test_position_sizing.py
+│   │   │   │   ├── test_property_sizing_hypothesis.py
+│   │   │   │   ├── test_risk_gate.py
+│   │   │   │   ├── test_risk_gate_35_fail_closed.py
+│   │   │   │   ├── test_risk_gate_macro_regime.py
+│   │   │   │   ├── test_risk_rule_pipeline.py
+│   │   │   │   ├── test_risk_sizing_throughput_regression.py
+│   │   │   │   ├── test_safety_audit_invariants.py
+│   │   │   │   ├── test_single_risk_gate_di.py
+│   │   │   │   ├── test_six_pillars_verification.py
+│   │   │   │   ├── test_subsystem5_risk_and_dom.py
+│   │   │   │   ├── test_timesfm_decoupled_risk_gate.py
+│   │   │   │   ├── test_timesfm_math_and_sizing.py
+│   │   │   │   ├── test_timesfm_sizing_edge_100.py
+│   │   │   │   ├── test_trade_proposal.py
+│   │   │   │   └── test_w3d_fortress_security.py
+│   │   │   └── test_domain_python_fallbacks_100.py
 │   │   ├── infrastructure/
 │   │   │   ├── adapters/
 │   │   │   │   ├── test_adapters_part1_full_coverage.py
@@ -4393,6 +4396,7 @@ Monika/
 │   │   │   │   ├── test_commit5_gemini_vision_and_telemetry.py
 │   │   │   │   ├── test_commit6_decision_pacing_and_signals.py
 │   │   │   │   ├── test_config_resolver.py
+│   │   │   │   ├── test_context_limits_and_9router_100.py
 │   │   │   │   ├── test_cost_tracker_and_budget_decoupling.py
 │   │   │   │   ├── test_error_classifier.py
 │   │   │   │   ├── test_event_probability_flow.py
@@ -4833,4 +4837,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4334
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4338
