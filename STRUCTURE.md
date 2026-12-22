@@ -3316,6 +3316,7 @@ Monika/
 │   │   │   │   ├── test_pillar2_6_spill_compaction_regressions.py
 │   │   │   │   ├── test_pillar3_4_grounding_continuity_regressions.py
 │   │   │   │   ├── test_replay_envelope_and_recovery.py
+│   │   │   │   ├── test_wave11b_agent_gaps_100.py
 │   │   │   │   ├── test_wave3c2b_root_orchestration.py
 │   │   │   │   ├── test_wave3c2b_root_small_medium.py
 │   │   │   │   └── test_wave3c2b_startup_checks.py
@@ -3640,6 +3641,7 @@ Monika/
 │   │   │   │   ├── test_team_messaging_tools.py
 │   │   │   │   ├── test_terminal_interactive_tool.py
 │   │   │   │   ├── test_tool_presentation.py
+│   │   │   │   ├── test_wave11b_analysis_top_gaps_100.py
 │   │   │   │   └── test_wave9_analysis_micro_gaps_100.py
 │   │   │   ├── analytics/
 │   │   │   │   ├── test_analysis_tracker.py
@@ -3666,6 +3668,7 @@ Monika/
 │   │   │   │   ├── test_core_remediation_invariants.py
 │   │   │   │   ├── test_execution_invariants.py
 │   │   │   │   ├── test_indicators_and_session_remediation.py
+│   │   │   │   ├── test_london_gold_outcome_wave11b_100.py
 │   │   │   │   ├── test_matrix_alignment_polars.py
 │   │   │   │   ├── test_monte_carlo_block_bootstrap.py
 │   │   │   │   ├── test_outcome_evaluator.py
@@ -3755,6 +3758,7 @@ Monika/
 │   │   │   │   └── test_workflow_authoritative_checkpointer.py
 │   │   │   ├── orchestrator/
 │   │   │   │   ├── test_autonomous_executive_daemon_and_self_healing.py
+│   │   │   │   ├── test_monitors_wave11b_100.py
 │   │   │   │   ├── test_onboarding_standby_and_pid_guard.py
 │   │   │   │   ├── test_orchestrator_entrypoints_and_builder.py
 │   │   │   │   ├── test_orchestrator_monitors_and_recovery.py
@@ -3828,6 +3832,7 @@ Monika/
 │   │   │   │   ├── test_wall_clock.py
 │   │   │   │   └── test_wave3_warmup_and_storm_guards.py
 │   │   │   ├── services/
+│   │   │   │   ├── test_dashboard_risk_approvals_wave11b_100.py
 │   │   │   │   ├── test_f6_crit23_composition_and_savepoint_isolation.py
 │   │   │   │   ├── test_fase2b_agents_memories_skills.py
 │   │   │   │   ├── test_fase3_brief_data_hub.py
@@ -4031,8 +4036,11 @@ Monika/
 │   │   │   │   └── test_tracing.py
 │   │   │   ├── validation/
 │   │   │   │   └── test_validation_full_coverage.py
+│   │   │   ├── test_async_locks_wave11b_100.py
+│   │   │   ├── test_config_migrations_wave11b_100.py
 │   │   │   ├── test_core_root_full_coverage.py
-│   │   │   └── test_paths_portability.py
+│   │   │   ├── test_paths_portability.py
+│   │   │   └── test_workspace_snapshot_wave11b_100.py
 │   │   ├── domain/
 │   │   │   ├── entities/
 │   │   │   │   ├── test_domain_entities_harness_ports_full_coverage.py
@@ -4183,6 +4191,7 @@ Monika/
 │   │   │   │   ├── test_idempotency_sqlite_multiprocess.py
 │   │   │   │   ├── test_infrastructure_brokers_remaining_100.py
 │   │   │   │   ├── test_mt5_compat.py
+│   │   │   │   ├── test_mt5_execution_wave11b_100.py
 │   │   │   │   ├── test_mt5_gateway_parity.py
 │   │   │   │   ├── test_mt5_rpc_and_gateway_concurrency.py
 │   │   │   │   ├── test_platform_compat.py
@@ -4313,6 +4322,7 @@ Monika/
 │   │   │   │   ├── test_user_market_intel.py
 │   │   │   │   ├── test_utility_upgrades.py
 │   │   │   │   ├── test_wave10_risk_override_and_ops_reporting.py
+│   │   │   │   ├── test_wave11b_db_sqlite_100.py
 │   │   │   │   └── test_wave4_runtime_ssot_and_migration.py
 │   │   │   ├── discovery/
 │   │   │   │   └── test_discovery_probes_and_adapter.py
@@ -4377,6 +4387,7 @@ Monika/
 │   │   │   │   ├── test_infrastructure_ml_remaining_100.py
 │   │   │   │   ├── test_ml_full_coverage.py
 │   │   │   │   ├── test_timesfm_resilience.py
+│   │   │   │   ├── test_timesfm_server_wave11b_100.py
 │   │   │   │   ├── test_timesfm_sota_pipeline_100.py
 │   │   │   │   └── test_timesfm_v3_calibration_and_batch.py
 │   │   │   ├── network/
@@ -4419,6 +4430,7 @@ Monika/
 │   │   │   │   ├── test_model_routing_config.py
 │   │   │   │   ├── test_multitier_subscription_routing.py
 │   │   │   │   ├── test_nine_router_provider.py
+│   │   │   │   ├── test_nine_router_wave11b_100.py
 │   │   │   │   ├── test_openai_provider.py
 │   │   │   │   ├── test_opencode_4dialect_matrix.py
 │   │   │   │   ├── test_opencode_acp_mcp_bridge.py
@@ -4837,4 +4849,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4338
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4350
