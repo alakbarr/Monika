@@ -4097,6 +4097,7 @@ Monika/
 │   │   │   ├── test_wave12_core_gaps_100.py
 │   │   │   ├── test_wave14a_store_and_probes_100.py
 │   │   │   ├── test_wave14g_async_locks_100.py
+│   │   │   ├── test_wave17h_tot2_core_domain_100.py
 │   │   │   └── test_workspace_snapshot_wave11b_100.py
 │   │   ├── domain/
 │   │   │   ├── entities/
@@ -4941,4 +4942,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4442
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4443
