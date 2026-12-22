@@ -489,12 +489,12 @@ class PaperFillEvaluator:
             for bar in bars:
                 bt = bar.timestamp.replace(tzinfo=timezone.utc) if bar.timestamp.tzinfo is None else bar.timestamp
                 if trade.direction == "buy":
-                    if bar.low <= trade.stop_loss:
+                    if trade.stop_loss is not None and bar.low <= trade.stop_loss:
                         return await _finalize_bar_close(bt, float(trade.stop_loss), "sl_hit"), sl_modified
                     if trade.take_profit is not None and bar.high >= trade.take_profit:
                         return await _finalize_bar_close(bt, float(trade.take_profit), "tp_hit"), sl_modified
                 else:
-                    if (float(bar.high) + spread) >= trade.stop_loss:
+                    if trade.stop_loss is not None and (float(bar.high) + spread) >= trade.stop_loss:
                         return await _finalize_bar_close(bt, float(trade.stop_loss), "sl_hit"), sl_modified
                     if trade.take_profit is not None and (float(bar.low) + spread) <= trade.take_profit:
                         return await _finalize_bar_close(bt, float(trade.take_profit), "tp_hit"), sl_modified

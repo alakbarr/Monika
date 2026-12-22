@@ -57,20 +57,18 @@ async def apply_d1_atr_trail_paper_exit(
     cur_sl = float(trade.stop_loss) if trade.stop_loss is not None else None
     tp = float(trade.take_profit) if trade.take_profit is not None else None
 
-    if len(closed) >= 2:
-        trs = [
-            max(
-                float(closed[i].high) - float(closed[i].low),
-                abs(float(closed[i].high) - float(closed[i - 1].close)),
-                abs(float(closed[i].low) - float(closed[i - 1].close)),
-            )
-            for i in range(1, len(closed))
-        ]
-        d1_atr = sum(trs[-14:]) / float(min(14, len(trs)))
-    else:
-        d1_atr = 0.0
-
+    trs: list[float] = []
     for idx, bar in enumerate(closed):
+        if idx >= 1:
+            prev_c = float(closed[idx - 1].close)
+            trs.append(
+                max(
+                    float(bar.high) - float(bar.low),
+                    abs(float(bar.high) - prev_c),
+                    abs(float(bar.low) - prev_c),
+                )
+            )
+        d1_atr = (sum(trs[-14:]) / float(min(14, len(trs)))) if trs else 0.0
         bt_utc = (
             bar.timestamp.replace(tzinfo=timezone.utc)
             if bar.timestamp.tzinfo is None
@@ -87,14 +85,14 @@ async def apply_d1_atr_trail_paper_exit(
         if sl_hit or tp_hit:
             px = (cur_sl if sl_hit else tp) if (cur_sl is not None or not sl_hit) else float(bar.close)
             reason = "sl_hit" if sl_hit else "tp_hit"
-            return await finalize_bar_close(bar, float(px or bar.close), reason), sl_modified
+            return await finalize_bar_close(bt_utc, float(px or bar.close), reason), sl_modified
 
         if "max_hold_calendar_days" in override_cfg:
             if (bt_utc.date() - open_utc.date()).days >= int(override_cfg["max_hold_calendar_days"]):
-                return await finalize_bar_close(bar, float(bar.close), "d1_atr_trail_max_hold"), sl_modified
+                return await finalize_bar_close(bt_utc, float(bar.close), "d1_atr_trail_max_hold"), sl_modified
         elif "max_hold_trading_days" in override_cfg:
             if _count_nyse_days(open_utc, bt_utc) >= int(override_cfg["max_hold_trading_days"]):
-                return await finalize_bar_close(bar, float(bar.close), "d1_atr_trail_max_hold"), sl_modified
+                return await finalize_bar_close(bt_utc, float(bar.close), "d1_atr_trail_max_hold"), sl_modified
 
         if d1_atr > 0.0:
             slice_bars = closed[: idx + 1]

@@ -152,6 +152,7 @@ class MT5LiveAdapter(BrokerAdapter):
             return []
 
     async def submit_order(self, order: Any, **kwargs) -> dict:
+        raw_order = order
         order = normalize_order_request(order)
         pip_size = _get_pip_size(order.symbol)
         is_pending_type = (order.order_type or "market").upper() in (
@@ -213,7 +214,7 @@ class MT5LiveAdapter(BrokerAdapter):
             "order_type": order.order_type.lower(),
             "max_spread_multiplier": max_spread_mult,
         }
-        exp_utc = kwargs.get("expiration_utc") or getattr(order, "expiration_utc", None)
+        exp_utc = kwargs.get("expiration_utc") or getattr(raw_order, "expiration_utc", None)
         if exp_utc is not None:
             place_kwargs["expiration_utc"] = exp_utc
         res = await self.mt5.place_order(**place_kwargs)

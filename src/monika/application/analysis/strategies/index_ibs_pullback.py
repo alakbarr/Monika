@@ -128,8 +128,8 @@ class IndexIbsPullbackStrategy(EdgeStrategy):
         rsi2_max = self.cfg.get("rsi2_max", 20.0)
         if rsi2_max is not None:
             rsi2 = self.compute_rsi(closes[-60:], period=2, method="wilder", min_bars=4)
-            if rsi2 > float(rsi2_max):
-                return self._invalid(symbol, f"Index RSI(2)={rsi2:.1f} > threshold {float(rsi2_max):.0f}")
+            if not math.isfinite(rsi2) or rsi2 > float(rsi2_max):
+                return self._invalid(symbol, f"Index RSI(2)={rsi2:.1f} invalid or > threshold {float(rsi2_max):.0f}")
 
         atr14 = EdgeStrategy.compute_atr(closed_d1[-30:], period=14)
         if not math.isfinite(atr14) or atr14 <= 0.0:
