@@ -978,11 +978,23 @@ jobs:
         run: |
           cargo +nightly llvm-cov --branch --fail-under-lines 100 --fail-under-regions 100
 
-  tier0-mutation-gate:
-    name: Tier-0 Financial Fortress Mutation Testing (mutmut >= 90%)
+  tier0-mutation-shard:
+    name: Tier-0 Mutation Shard (${{ matrix.shard }})
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    timeout-minutes: 30
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: risk_gate
+            target: src/monika/domain/risk/risk_gate.py
+          - shard: position_sizing
+            target: src/monika/domain/risk/position_sizing.py
+          - shard: state_machine
+            target: src/monika/domain/execution/state_machine.py
+          - shard: execution_service
+            target: src/monika/application/execution/execution_service.py
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -999,41 +1011,195 @@ jobs:
           pip install -r requirements.txt
           pip install -e ".[dev]"
 
-      - name: Run Tier-0 Mutation Gate (>= 90% Kill Rate)
+      - name: Scope mutmut to shard and run
+        env:
+          SHARD_NAME: ${{ matrix.shard }}
+          SHARD_TARGET: ${{ matrix.target }}
         run: |
           pip uninstall -y monika-trading-agent
           python - << 'PY'
-          import pathlib, tomllib
-          mm = tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))["tool"]["mutmut"]
+          import os, pathlib, re, tomllib
+          target = os.environ["SHARD_TARGET"]
+          cfg_path = pathlib.Path("pyproject.toml")
+          text = cfg_path.read_text(encoding="utf-8")
+          new_text, count = re.subn(
+              r"(?s)(only_mutate\s*=\s*\[).*?(\])",
+              rf'\1\n    "{target}",\n\2',
+              text,
+              count=1,
+          )
+          assert count == 1, f"Expected 1 only_mutate block, replaced {count}"
+          mm = tomllib.loads(new_text)["tool"]["mutmut"]
+          assert mm["only_mutate"] == [target], mm["only_mutate"]
+          cfg_path.write_text(new_text, encoding="utf-8")
           for item in mm.get("also_copy", []):
               dst = pathlib.Path("mutants") / item
               dst.parent.mkdir(parents=True, exist_ok=True)
           PY
-          python -m mutmut run --max-children 2 || true
+          python -m mutmut run --max-children "$(nproc)" || true
+
+      - name: Export shard results and surviving mutant diffs
+        if: always()
+        env:
+          SHARD_NAME: ${{ matrix.shard }}
+          SHARD_TARGET: ${{ matrix.target }}
+        run: |
           python - << 'PY'
-          import pathlib, re, subprocess, sys
-          out = subprocess.check_output([sys.executable, "-m", "mutmut", "results"], text=True, stderr=subprocess.STDOUT)
-          print(out)
-          killed = len(re.findall(r":\s*killed\b", out))
-          survived = len(re.findall(r":\s*survived\b", out))
-          timeout = len(re.findall(r":\s*timeout\b", out))
-          suspicious = len(re.findall(r":\s*suspicious\b", out))
-          skipped = len(re.findall(r":\s*skipped\b", out))
-          not_checked = len(re.findall(r":\s*not checked\b", out))
+          from concurrent.futures import ThreadPoolExecutor
+          import json, os, pathlib, re, subprocess, sys
+
+          shard = os.environ["SHARD_NAME"]
+          target = os.environ["SHARD_TARGET"]
+          out_dir = pathlib.Path("mutmut_artifacts") / shard
+          out_dir.mkdir(parents=True, exist_ok=True)
+
+          help_text = subprocess.run(
+              [sys.executable, "-m", "mutmut", "results", "--help"],
+              capture_output=True, text=True, check=False,
+          ).stdout
+          cmd = [sys.executable, "-m", "mutmut", "results"]
+          if "--all" in help_text:
+              cmd.extend(["--all", "true"])
+          proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+          raw = proc.stdout + ("\n" + proc.stderr if proc.stderr else "")
+          (out_dir / "results_raw.txt").write_text(raw, encoding="utf-8")
+
+          meta_counts: dict[str, int] = {}
+          meta_survived: list[str] = []
+          meta_root = pathlib.Path("mutants")
+          if meta_root.exists():
+              for mf in sorted(meta_root.rglob("*.meta")):
+                  try:
+                      data = json.loads(mf.read_text(encoding="utf-8"))
+                  except Exception:
+                      continue
+                  for key, code in (data.get("exit_code_by_key") or {}).items():
+                      if code == 0:
+                          meta_counts["survived"] = meta_counts.get("survived", 0) + 1
+                          meta_survived.append(key)
+                      elif code == 1:
+                          meta_counts["killed"] = meta_counts.get("killed", 0) + 1
+                      elif code is None:
+                          meta_counts["not_checked"] = meta_counts.get("not_checked", 0) + 1
+                      elif code == 33:
+                          meta_counts["timeout"] = meta_counts.get("timeout", 0) + 1
+                      elif code == -1:
+                          meta_counts["suspicious"] = meta_counts.get("suspicious", 0) + 1
+                      elif code == 37:
+                          meta_counts["skipped"] = meta_counts.get("skipped", 0) + 1
+                      else:
+                          meta_counts["killed"] = meta_counts.get("killed", 0) + 1
+
+          cli_survived = re.findall(r"^\s*([^\s:]+):\s*survived\b", raw, flags=re.MULTILINE)
+          killed = len(re.findall(r":\s*killed\b", raw))
+          survived = len(cli_survived)
+          timeout = len(re.findall(r":\s*timeout\b", raw))
+          suspicious = len(re.findall(r":\s*suspicious\b", raw))
+          skipped = len(re.findall(r":\s*skipped\b", raw))
+          not_checked = len(re.findall(r":\s*not checked\b", raw))
+          no_tests = len(re.findall(r":\s*no tests\b", raw))
+
+          if killed == 0 and meta_counts.get("killed", 0) > 0:
+              killed = meta_counts["killed"]
+          if survived == 0 and meta_counts.get("survived", 0) > 0:
+              survived = meta_counts["survived"]
+          survived_names = cli_survived or meta_survived
+
+          summary = {
+              "shard": shard,
+              "target": target,
+              "results_cmd": cmd,
+              "killed": killed,
+              "survived": survived,
+              "timeout": timeout,
+              "suspicious": suspicious,
+              "skipped": skipped,
+              "no_tests": no_tests,
+              "not_checked": not_checked,
+              "meta_counts": meta_counts,
+              "survived_names": survived_names,
+          }
+          (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+          print(json.dumps({k: v for k, v in summary.items() if k != "survived_names"}, indent=2))
+
+          def _show(name: str) -> str:
+              r = subprocess.run(
+                  [sys.executable, "-m", "mutmut", "show", name],
+                  capture_output=True, text=True, check=False,
+              )
+              return f"=== {name} ===\n{r.stdout}{r.stderr}\n"
+
+          with ThreadPoolExecutor(max_workers=4) as pool:
+              diffs = list(pool.map(_show, survived_names))
+          (out_dir / "survived_diffs.txt").write_text("".join(diffs), encoding="utf-8")
+          PY
+
+      - name: Upload Mutation Shard Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutmut-shard-${{ matrix.shard }}
+          path: mutmut_artifacts/${{ matrix.shard }}
+          retention-days: 7
+
+  tier0-mutation-gate:
+    name: Tier-0 Financial Fortress Mutation Testing (mutmut >= 90%)
+    runs-on: ubuntu-latest
+    needs: [tier0-mutation-shard]
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    timeout-minutes: 10
+    steps:
+      - name: Download Mutation Shard Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mutmut-shard-*
+          path: mutmut_artifacts
+
+      - name: Aggregate Tier-0 Mutation Gate (>= 90% Kill Rate)
+        run: |
+          python - << 'PY'
+          import json, pathlib
+
+          files = sorted(pathlib.Path("mutmut_artifacts").rglob("summary.json"))
+          expected = {"risk_gate", "position_sizing", "state_machine", "execution_service"}
+          seen = set()
+          tot_k = tot_s = tot_to = tot_su = tot_sk = tot_nt = tot_nc = 0
+          for f in files:
+              d = json.loads(f.read_text(encoding="utf-8"))
+              seen.add(d["shard"])
+              k, s = int(d["killed"]), int(d["survived"])
+              t = k + s
+              r = (k / t * 100.0) if t else 0.0
+              print(
+                  f"{d['shard']:18s} killed={k:4d} survived={s:4d} "
+                  f"timeout={d['timeout']} suspicious={d['suspicious']} "
+                  f"skipped={d['skipped']} no_tests={d['no_tests']} "
+                  f"not_checked={d['not_checked']} rate={r:.2f}%"
+              )
+              tot_k += k
+              tot_s += s
+              tot_to += int(d["timeout"])
+              tot_su += int(d["suspicious"])
+              tot_sk += int(d["skipped"])
+              tot_nt += int(d["no_tests"])
+              tot_nc += int(d["not_checked"])
+
+          missing = sorted(expected - seen)
+          if missing:
+              raise SystemExit(f"Missing mutation shard summaries: {missing}")
+          total = tot_k + tot_s
           print(
-              f"Status breakdown: killed={killed} survived={survived} "
-              f"timeout={timeout} suspicious={suspicious} skipped={skipped} not_checked={not_checked}"
+              f"TOTAL              killed={tot_k:4d} survived={tot_s:4d} "
+              f"timeout={tot_to} suspicious={tot_su} skipped={tot_sk} "
+              f"no_tests={tot_nt} not_checked={tot_nc}"
           )
-          total = killed + survived
+          print("Note: actions.py produces 0 mutants under mutmut 3.10.0 (FastAPI route decorators).")
           if total == 0:
-              print("Diagnostics:", {
-                  "mutants_monika_init": pathlib.Path("mutants/src/monika/__init__.py").exists(),
-                  "mutants_pytest_ini": pathlib.Path("mutants/pytest.ini").exists(),
-                  "mutants_root_entries": sorted(p.name for p in pathlib.Path("mutants").iterdir()) if pathlib.Path("mutants").exists() else [],
-              })
               raise SystemExit("mutmut produced zero scored mutants")
-          rate = (killed / total) * 100.0
-          print(f"Tier-0 mutation kill rate: {killed}/{total} ({rate:.2f}%)")
+          if tot_nc > 0:
+              raise SystemExit(f"Incomplete mutation run: {tot_nc} mutants not checked")
+          rate = (tot_k / total) * 100.0
+          print(f"Tier-0 mutation kill rate: {tot_k}/{total} ({rate:.2f}%)")
           if rate < 90.0:
               raise SystemExit(f"Mutation kill rate {rate:.2f}% is below required 90.0%")
           PY
