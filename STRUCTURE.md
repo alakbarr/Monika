@@ -3321,6 +3321,7 @@ Monika/
 │   │   │   │   ├── test_wave13b_chat_ars_cal_100.py
 │   │   │   │   ├── test_wave14d_chat_routing_100.py
 │   │   │   │   ├── test_wave14d_ptm_and_lifecycle_100.py
+│   │   │   │   ├── test_wave14f_prompt_and_verifier_100.py
 │   │   │   │   ├── test_wave3c2b_root_orchestration.py
 │   │   │   │   ├── test_wave3c2b_root_small_medium.py
 │   │   │   │   └── test_wave3c2b_startup_checks.py
@@ -3853,6 +3854,7 @@ Monika/
 │   │   │   │   ├── test_wave13b_mds_reconciler_100.py
 │   │   │   │   ├── test_wave14c_gch_and_mds_100.py
 │   │   │   │   ├── test_wave14d_tsm_100.py
+│   │   │   │   ├── test_wave14f_macro_sched_100.py
 │   │   │   │   └── test_wave3_warmup_and_storm_guards.py
 │   │   │   ├── services/
 │   │   │   │   ├── test_dashboard_risk_approvals_wave11b_100.py
@@ -4514,6 +4516,7 @@ Monika/
 │   │   │   │   ├── test_tool_schema_normalizer.py
 │   │   │   │   ├── test_universal_cache_telemetry.py
 │   │   │   │   ├── test_universal_provider.py
+│   │   │   │   ├── test_wave14f_failover_wrapper_100.py
 │   │   │   │   └── test_zai_provider.py
 │   │   │   ├── sandboxes/
 │   │   │   │   └── test_sandboxes_full_coverage.py
@@ -4617,7 +4620,8 @@ Monika/
 │   │   │   │   ├── test_telegram_polling_enabled_guard.py
 │   │   │   │   ├── test_telegram_streaming_tools.py
 │   │   │   │   ├── test_voice_handler.py
-│   │   │   │   └── test_wave12_telegram_edges_100.py
+│   │   │   │   ├── test_wave12_telegram_edges_100.py
+│   │   │   │   └── test_wave14f_admin_strategies_100.py
 │   │   │   ├── test_chat_session_reset_regressions.py
 │   │   │   ├── test_hitl_stop_orders_and_channels.py
 │   │   │   └── test_phase4c_runtime_wiring.py
@@ -4894,4 +4898,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4395
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4399
