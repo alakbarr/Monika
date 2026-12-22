@@ -4569,7 +4569,8 @@ Monika/
 │   │   │   ├── test_infra_wave6_gap_closure_100.py
 │   │   │   ├── test_wave12_infra_os_and_repo_100.py
 │   │   │   ├── test_wave12_sidecar_idempotency_100.py
-│   │   │   └── test_wave17e_tot3_infra_100.py
+│   │   │   ├── test_wave17e_tot3_infra_100.py
+│   │   │   └── test_wave17i_tot2_infra_100.py
 │   │   ├── installer/
 │   │   │   ├── test_build_runtime_bundle.py
 │   │   │   ├── test_prepare_android_project.py
@@ -4668,7 +4669,8 @@ Monika/
 │   │   │   │   └── test_wave16g_brokers_news_tg_100.py
 │   │   │   ├── test_chat_session_reset_regressions.py
 │   │   │   ├── test_hitl_stop_orders_and_channels.py
-│   │   │   └── test_phase4c_runtime_wiring.py
+│   │   │   ├── test_phase4c_runtime_wiring.py
+│   │   │   └── test_wave17j_tot2_ui_100.py
 │   │   ├── perf/
 │   │   │   └── test_microstructure_perf.py
 │   │   └── scripts/
@@ -4942,4 +4944,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4443
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4445
