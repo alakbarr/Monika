@@ -3317,6 +3317,7 @@ Monika/
 │   │   │   │   ├── test_pillar3_4_grounding_continuity_regressions.py
 │   │   │   │   ├── test_replay_envelope_and_recovery.py
 │   │   │   │   ├── test_wave11b_agent_gaps_100.py
+│   │   │   │   ├── test_wave12_agent_routing_100.py
 │   │   │   │   ├── test_wave3c2b_root_orchestration.py
 │   │   │   │   ├── test_wave3c2b_root_small_medium.py
 │   │   │   │   └── test_wave3c2b_startup_checks.py
@@ -3644,6 +3645,8 @@ Monika/
 │   │   │   │   ├── test_terminal_interactive_tool.py
 │   │   │   │   ├── test_tool_presentation.py
 │   │   │   │   ├── test_wave11b_analysis_top_gaps_100.py
+│   │   │   │   ├── test_wave12_strats_and_council_100.py
+│   │   │   │   ├── test_wave12_tool_handlers_100.py
 │   │   │   │   └── test_wave9_analysis_micro_gaps_100.py
 │   │   │   ├── analytics/
 │   │   │   │   ├── test_analysis_tracker.py
@@ -4149,7 +4152,8 @@ Monika/
 │   │   │   │   ├── test_trade_proposal.py
 │   │   │   │   └── test_w3d_fortress_security.py
 │   │   │   ├── test_domain_python_fallbacks_100.py
-│   │   │   └── test_wave12_domain_fallbacks_100.py
+│   │   │   ├── test_wave12_domain_fallbacks_100.py
+│   │   │   └── test_wave12_risk_edges_100.py
 │   │   ├── infrastructure/
 │   │   │   ├── adapters/
 │   │   │   │   ├── test_adapters_part1_full_coverage.py
@@ -4205,7 +4209,8 @@ Monika/
 │   │   │   │   ├── test_platform_compat.py
 │   │   │   │   ├── test_rate_throttler.py
 │   │   │   │   ├── test_simulated_broker_concurrency.py
-│   │   │   │   └── test_system_wiring_audit.py
+│   │   │   │   ├── test_system_wiring_audit.py
+│   │   │   │   └── test_wave12_idempotency_and_gateway_100.py
 │   │   │   ├── browser/
 │   │   │   │   ├── test_browser_full_coverage.py
 │   │   │   │   └── test_session_browser.py
@@ -4331,6 +4336,7 @@ Monika/
 │   │   │   │   ├── test_utility_upgrades.py
 │   │   │   │   ├── test_wave10_risk_override_and_ops_reporting.py
 │   │   │   │   ├── test_wave11b_db_sqlite_100.py
+│   │   │   │   ├── test_wave12_db_repos_100.py
 │   │   │   │   └── test_wave4_runtime_ssot_and_migration.py
 │   │   │   ├── discovery/
 │   │   │   │   └── test_discovery_probes_and_adapter.py
@@ -4491,7 +4497,8 @@ Monika/
 │   │   │   │   └── test_storage_full_coverage.py
 │   │   │   ├── test_data_integrity_infra_remediation.py
 │   │   │   ├── test_infra_wave6_gap_closure_100.py
-│   │   │   └── test_wave12_infra_os_and_repo_100.py
+│   │   │   ├── test_wave12_infra_os_and_repo_100.py
+│   │   │   └── test_wave12_sidecar_idempotency_100.py
 │   │   ├── installer/
 │   │   │   ├── test_build_runtime_bundle.py
 │   │   │   ├── test_prepare_android_project.py
@@ -4858,4 +4865,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4359
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4366
