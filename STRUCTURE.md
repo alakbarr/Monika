@@ -4337,6 +4337,7 @@ Monika/
 │   │   │   │   ├── test_wave10_risk_override_and_ops_reporting.py
 │   │   │   │   ├── test_wave11b_db_sqlite_100.py
 │   │   │   │   ├── test_wave12_db_repos_100.py
+│   │   │   │   ├── test_wave12_migrations_wal_emb_100.py
 │   │   │   │   └── test_wave4_runtime_ssot_and_migration.py
 │   │   │   ├── discovery/
 │   │   │   │   └── test_discovery_probes_and_adapter.py
@@ -4867,4 +4868,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4368
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4369
