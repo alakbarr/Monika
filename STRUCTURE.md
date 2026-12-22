@@ -4045,6 +4045,7 @@ Monika/
 │   │   │   ├── test_core_root_full_coverage.py
 │   │   │   ├── test_paths_portability.py
 │   │   │   ├── test_profile_applicator_wave11b_100.py
+│   │   │   ├── test_wave12_core_gaps_100.py
 │   │   │   └── test_workspace_snapshot_wave11b_100.py
 │   │   ├── domain/
 │   │   │   ├── entities/
@@ -4147,7 +4148,8 @@ Monika/
 │   │   │   │   ├── test_timesfm_sizing_edge_100.py
 │   │   │   │   ├── test_trade_proposal.py
 │   │   │   │   └── test_w3d_fortress_security.py
-│   │   │   └── test_domain_python_fallbacks_100.py
+│   │   │   ├── test_domain_python_fallbacks_100.py
+│   │   │   └── test_wave12_domain_fallbacks_100.py
 │   │   ├── infrastructure/
 │   │   │   ├── adapters/
 │   │   │   │   ├── test_adapters_part1_full_coverage.py
@@ -4488,7 +4490,8 @@ Monika/
 │   │   │   │   ├── test_spill_store.py
 │   │   │   │   └── test_storage_full_coverage.py
 │   │   │   ├── test_data_integrity_infra_remediation.py
-│   │   │   └── test_infra_wave6_gap_closure_100.py
+│   │   │   ├── test_infra_wave6_gap_closure_100.py
+│   │   │   └── test_wave12_infra_os_and_repo_100.py
 │   │   ├── installer/
 │   │   │   ├── test_build_runtime_bundle.py
 │   │   │   ├── test_prepare_android_project.py
@@ -4855,4 +4858,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4356
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4359
