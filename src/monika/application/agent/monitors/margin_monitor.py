@@ -29,7 +29,7 @@ async def run_margin_monitor(agent: Any, alert_threshold_pct: float = 200.0, pol
     Emits warning notifications via AgentNotifier when margin level falls below alert threshold.
     """
     notifier = AgentNotifier()
-    last_alert_time: float = 0.0
+    last_alert_time: Optional[float] = None
     ALERT_COOLDOWN_SECONDS: float = 300.0  # Alert max once every 5 minutes
 
     if hasattr(agent, "_recovery_complete") and agent._recovery_complete:
@@ -88,7 +88,7 @@ async def run_margin_monitor(agent: Any, alert_threshold_pct: float = 200.0, pol
                         )
                         if is_invalid_or_zero or ml_val < alert_threshold_pct:
                             now_ts = asyncio.get_event_loop().time()
-                            if now_ts - last_alert_time >= ALERT_COOLDOWN_SECONDS:
+                            if last_alert_time is None or now_ts - last_alert_time >= ALERT_COOLDOWN_SECONDS:
                                 last_alert_time = now_ts
                                 msg = (
                                     "<b>● CRITICAL · MARGIN LEVEL ALERT (MarginGuardian)</b>\n\n"

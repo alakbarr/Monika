@@ -34,18 +34,18 @@ async def test_margin_monitor_emits_warning_under_threshold():
     mock_exec_service.mt5 = None
     mock_agent.execution_service = mock_exec_service
 
-    with patch("monika.application.agent.monitors.margin_monitor.AgentNotifier") as MockNotifier:
+    with (
+        patch("monika.application.agent.monitors.margin_monitor.AgentNotifier") as MockNotifier,
+        patch.object(asyncio.get_running_loop(), "time", return_value=10.0),
+    ):
         mock_notifier_instance = AsyncMock()
+        mock_notifier_instance.send_warning.side_effect = lambda _msg: shutdown_event.set()
         MockNotifier.return_value = mock_notifier_instance
 
-        async def _stop_after_poll():
-            await asyncio.wait_for(polled.wait(), timeout=1.0)
-            await asyncio.sleep(0)
-            shutdown_event.set()
-
-        stopper = asyncio.create_task(_stop_after_poll())
-        await run_margin_monitor(mock_agent, alert_threshold_pct=200.0, poll_interval=0.001)
-        await stopper
+        await asyncio.wait_for(
+            run_margin_monitor(mock_agent, alert_threshold_pct=200.0, poll_interval=0.001),
+            timeout=2.0,
+        )
 
         assert mock_notifier_instance.send_warning.called
         call_msg = mock_notifier_instance.send_warning.call_args[0][0]
