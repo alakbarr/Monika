@@ -253,6 +253,9 @@ exclude_also = [
 
 [tool.mutmut]
 source_paths = [
+    "src/monika",
+]
+only_mutate = [
     "src/monika/domain/risk/risk_gate.py",
     "src/monika/domain/risk/position_sizing.py",
     "src/monika/domain/execution/state_machine.py",
@@ -274,5 +277,4 @@ also_copy = [
     "config/historical_macro_milestones.json",
     "config/TRADING_SOUL.md",
     "config/MACRO_REALITY.md",
-    "src/monika/infrastructure/database/migrations/versions/0007_custom_strategies.py",
 ]
