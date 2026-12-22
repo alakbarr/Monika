@@ -180,16 +180,16 @@ def test_order_blocks_python_fallback_unbroken_and_empty_swings(monkeypatch: pyt
 @pytest.mark.asyncio
 async def test_lifecycle_win32_sigbreak_and_no_running_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     # Covers lifecycle.py: 161 (sig_list.append(sigbreak)), 512-513 (except RuntimeError: curr_loop = None)
-    import signal as _sig_mod
-
     comp = lc_mod.AgentLifecycleComponent.__new__(lc_mod.AgentLifecycleComponent)
     comp.shutdown_event = asyncio.Event()
     registered: list[object] = []
+    fake_sigbreak = SimpleNamespace(name="SIGBREAK")
     monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(lc_mod.signal, "SIGBREAK", fake_sigbreak, raising=False)
     monkeypatch.setattr(lc_mod.signal, "signal", lambda s, _h: registered.append(s))
     monkeypatch.setattr(asyncio, "get_running_loop", lambda: (_ for _ in ()).throw(RuntimeError("no loop")))
     comp._register_signals()
-    assert _sig_mod.SIGBREAK in registered
+    assert fake_sigbreak in registered
 
     # Also hit 512-513 by executing just the universal_cron block via start() stopped immediately
     cron_seen: list[object] = []
