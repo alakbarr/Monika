@@ -3937,6 +3937,9 @@ Monika/
 │   │   │   ├── test_phase4_security_turnstop_compaction_missions_scorer.py
 │   │   │   ├── test_root_wiring_full_coverage.py
 │   │   │   ├── test_wave0_cold_start_and_caching.py
+│   │   │   ├── test_wave17b_tot4_100.py
+│   │   │   ├── test_wave17c_tot3_100.py
+│   │   │   ├── test_wave17d_tot3_app_100.py
 │   │   │   ├── test_wave1_optimizations.py
 │   │   │   ├── test_wave2_async_db_and_ws.py
 │   │   │   ├── test_wave3_copula_and_ffi.py
@@ -4080,7 +4083,8 @@ Monika/
 │   │   │   │   ├── test_telemetry_full_coverage.py
 │   │   │   │   ├── test_token_budgeter.py
 │   │   │   │   ├── test_trace_search.py
-│   │   │   │   └── test_tracing.py
+│   │   │   │   ├── test_tracing.py
+│   │   │   │   └── test_wave17a_reports_and_mig0006_100.py
 │   │   │   ├── validation/
 │   │   │   │   └── test_validation_full_coverage.py
 │   │   │   ├── test_async_locks_wave11b_100.py
@@ -4934,4 +4938,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4435
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4439
