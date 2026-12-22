@@ -3757,6 +3757,7 @@ Monika/
 │   │   │   │   ├── test_commit1_execution_hardening.py
 │   │   │   │   ├── test_execution_100pct_coverage.py
 │   │   │   │   ├── test_execution_service_adapter_wiring.py
+│   │   │   │   ├── test_execution_service_mutation_hardening.py
 │   │   │   │   ├── test_wave14d_exec_managers_100.py
 │   │   │   │   ├── test_wave15b_be_and_exec_100.py
 │   │   │   │   ├── test_wave15d_exec_100.py
@@ -4133,6 +4134,7 @@ Monika/
 │   │   │   │   ├── test_order_emulator.py
 │   │   │   │   ├── test_order_emulator_concurrency.py
 │   │   │   │   ├── test_partial_tp1_exit_engine.py
+│   │   │   │   ├── test_state_machine_mutation_hardening.py
 │   │   │   │   └── test_verification_engine.py
 │   │   │   ├── harness/
 │   │   │   │   ├── test_surface.py
@@ -4206,10 +4208,12 @@ Monika/
 │   │   │   │   ├── test_portfolio_optimizer_fallback_100.py
 │   │   │   │   ├── test_position_math_reconciliation_hypothesis.py
 │   │   │   │   ├── test_position_sizing.py
+│   │   │   │   ├── test_position_sizing_mutation_hardening.py
 │   │   │   │   ├── test_property_sizing_hypothesis.py
 │   │   │   │   ├── test_risk_gate.py
 │   │   │   │   ├── test_risk_gate_35_fail_closed.py
 │   │   │   │   ├── test_risk_gate_macro_regime.py
+│   │   │   │   ├── test_risk_gate_mutation_hardening.py
 │   │   │   │   ├── test_risk_rule_pipeline.py
 │   │   │   │   ├── test_risk_sizing_throughput_regression.py
 │   │   │   │   ├── test_safety_audit_invariants.py
@@ -4965,4 +4969,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4466
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4470

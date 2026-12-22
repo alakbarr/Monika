@@ -601,3 +601,307 @@ async def test_position_sizer_additional_boundaries_non_cent_and_defaults() -> N
             judge_tier_multiplier=1.5,
         )
     assert m_bj.call_args.args[1] == pytest.approx(0.60)
+
+
+async def test_position_sizer_deep_mutation_sweep(caplog: Any) -> None:
+    """Kill remaining PositionSizer summary, init, invalid, sync, async, ATR, and helper mutants."""
+    # Multi-reason summary separator, default init risk_percent=1.0, trading.risk precedence, UTC tz
+    multi_bad = _make_valid_sizing(rr_ratio=None, is_valid=False)
+    multi_bad.rejection_reasons = ["r1", "r2"]
+    assert "REJECTED(r1, r2)" in multi_bad.summary()
+
+    s_empty = PositionSizer()
+    assert s_empty.risk_percent == 1.0
+    assert s_empty._current_risk_percent() == 1.0
+    s_nested = PositionSizer(settings={"trading": {"risk": {"risk_percent_per_trade": 1.4}}})
+    assert s_nested.risk_percent == 1.4
+    assert s_nested._current_risk_percent() == 1.4
+    assert PositionSizer._resolve_max_risk_cap({"max_risk_amount_usd": 1.0}) == 1.0
+    PositionSizer.update_usdjpy_cache(150.0)
+    assert PositionSizer._usdjpy_rate_cache["ts"].tzinfo is UTC
+
+    inv = PositionSizer._invalid("EURUSD", "buy", 1.1, 1.09, 1.12, 1000.0, 1.0, ["x"])
+    assert (
+        inv.risk_amount_usd,
+        inv.sl_distance_price,
+        inv.sl_distance_pips,
+        inv.pip_value_per_lot,
+        inv.raw_lots,
+        inv.recommended_lots,
+        inv.rr_ratio,
+    ) == (0, 0, 0, 0, 0, 0, None)
+
+    spec = _eurusd_spec(max_lot=10.0, min_lot=0.05)
+
+    # calculate_with_session: parse errors, eq=1.0 boundary, normalize_cent=False, cent eq=1001, skip_live_eq, calc_margin guards
+    cfg_paper = {
+        "paper_trading": {"enabled": True},
+        "trading": {"risk": {"is_cent_account": True, "risk_percent_per_trade": 1.0}},
+    }
+    mt5_skip = SimpleNamespace(
+        get_account_info=AsyncMock(return_value={"equity": 9999.0}),
+        calc_margin=AsyncMock(return_value={"required_margin_usd": None}),
+    )
+    sp = PositionSizer(settings=cfg_paper, mt5_client=mt5_skip)
+
+    bad_entry: Any = "not_num"
+    bad_sl: Any = "not_num"
+    bad_tp: Any = "not_num"
+    r_parse = await sp.calculate_with_session(
+        object(), "EURUSD", "INVALID", bad_entry, stop_loss=bad_sl, take_profit=bad_tp, account_equity="bad"
+    )
+    assert r_parse.entry_price == 0.0
+    assert r_parse.stop_loss == 0.0
+    assert math.isnan(r_parse.take_profit or 0.0)
+    assert r_parse.account_equity == 0.0
+
+    r_none_sl = await sp.calculate_with_session(object(), "EURUSD", "INVALID", 1.1, stop_loss=None, account_equity=1.0)
+    assert r_none_sl.stop_loss == 0.0
+    assert r_none_sl.account_equity == 1.0
+
+    captured: list[dict[str, Any]] = []
+
+    def _rec_core(_s: Any, _cls: Any, **kw: Any) -> SizingResult:
+        captured.append(kw)
+        return _make_valid_sizing(symbol=kw["symbol"], is_valid=kw.get("is_valid_flag", True))
+
+    with (
+        patch("monika.domain.risk.position_sizing.resolve_bounded_risk_percent", return_value=(1.0, 2.0)) as m_b,
+        patch("monika.domain.risk.position_sizing.resolve_ai_risk_multiplier", return_value=1.0) as m_ai,
+        patch(
+            "monika.domain.risk.position_sizing.resolve_session_risk_and_cppi",
+            new_callable=AsyncMock,
+            return_value=(1.0, 2.0, False, 1.0, {}),
+        ),
+        patch(
+            "monika.domain.risk.position_sizing.resolve_instrument_spec_dynamic",
+            new_callable=AsyncMock,
+            return_value=spec,
+        ),
+        patch("monika.domain.risk.position_sizing.calculate_core_sizing", side_effect=_rec_core),
+    ):
+        await sp.calculate_with_session(
+            object(), "EURUSD", "buy", 1.1, stop_loss=1.09, account_equity=2000.0, normalize_cent=False
+        )
+        await sp.calculate_with_session(object(), "EURUSD", "buy", 1.1, stop_loss=1.09, account_equity=1001.0)
+        mt5_skip.get_account_info.assert_not_awaited()
+        await sp.calculate_with_session(
+            object(), "EURUSD", "buy", 1.1, stop_loss=1.09, account_equity=1.0, is_paper=False
+        )
+        await sp.calculate_with_session(
+            object(),
+            "EURUSD",
+            "buy",
+            1.1,
+            stop_loss=1.09,
+            account_equity=None,
+            account_info={"normalized_equity": 1.0},
+            is_paper=False,
+        )
+    assert captured[0]["account_equity"] == 2000.0
+    assert captured[1]["mt5_margin_usd"] is None
+    assert captured[2]["account_equity"] == pytest.approx(10.01)
+    assert captured[4]["account_equity"] == 1.0
+    assert captured[6]["account_equity"] == 1.0
+    assert m_b.call_args.kwargs["enforce_ceiling"] is False
+    assert m_ai.call_args.kwargs["is_ai_discretionary"] is False
+    assert m_ai.call_args.kwargs["source_strategy_id"] is None
+    assert m_ai.call_args.kwargs["decision_source"] is None
+
+    # prelim invalid -> calc_margin NOT awaited
+    mt5_no_cm = SimpleNamespace(calc_margin=AsyncMock(return_value={"required_margin_usd": 50.0}))
+    sp_inv = PositionSizer(settings=cfg_paper, mt5_client=mt5_no_cm)
+    with (
+        patch(
+            "monika.domain.risk.position_sizing.resolve_session_risk_and_cppi",
+            new_callable=AsyncMock,
+            return_value=(1.0, None, False, 1.0, {}),
+        ),
+        patch(
+            "monika.domain.risk.position_sizing.resolve_instrument_spec_dynamic",
+            new_callable=AsyncMock,
+            return_value=spec,
+        ),
+        patch(
+            "monika.domain.risk.position_sizing.calculate_core_sizing",
+            return_value=_make_valid_sizing(is_valid=False),
+        ),
+    ):
+        await sp_inv.calculate_with_session(object(), "EURUSD", "buy", 1.1, stop_loss=1.09, account_equity=5000.0)
+    mt5_no_cm.calc_margin.assert_not_awaited()
+
+    # prelim valid with 0 lots -> calc_margin NOT awaited
+    zero_lot = _make_valid_sizing(is_valid=True)
+    zero_lot.recommended_lots = 0.0
+    with (
+        patch(
+            "monika.domain.risk.position_sizing.resolve_session_risk_and_cppi",
+            new_callable=AsyncMock,
+            return_value=(1.0, None, False, 1.0, {}),
+        ),
+        patch(
+            "monika.domain.risk.position_sizing.resolve_instrument_spec_dynamic",
+            new_callable=AsyncMock,
+            return_value=spec,
+        ),
+        patch("monika.domain.risk.position_sizing.calculate_core_sizing", return_value=zero_lot),
+    ):
+        await sp_inv.calculate_with_session(object(), "EURUSD", "buy", 1.1, stop_loss=1.09, account_equity=5000.0)
+    mt5_no_cm.calc_margin.assert_not_awaited()
+
+    # Sync calculate(): exact warnings, defaults, normalize_cent=False, equity=1.0, non-numeric entry/sl/tp, risk_pct *= ai_mult
+    caplog.clear()
+    sync_captured: list[dict[str, Any]] = []
+    with (
+        caplog.at_level(logging.DEBUG, logger="monika.domain.risk.position_sizing"),
+        patch("monika.domain.risk.position_sizing.resolve_bounded_risk_percent", return_value=(1.5, 2.0)) as m_sb,
+        patch("monika.domain.risk.position_sizing.resolve_ai_risk_multiplier", return_value=0.5) as m_sai,
+        patch("monika.domain.risk.position_sizing.apply_vix_multiplier", side_effect=lambda rp, *_a, **_k: rp),
+        patch("monika.domain.risk.position_sizing.resolve_instrument_spec_sync", return_value=spec),
+        patch(
+            "monika.domain.risk.position_sizing.calculate_core_sizing",
+            side_effect=lambda _s, _c, **kw: (sync_captured.append(kw), _make_valid_sizing())[1],
+        ),
+    ):
+        sp.calculate(
+            "EURUSD",
+            "buy",
+            bad_entry,
+            bad_sl,
+            bad_tp,
+            1.0,
+            normalize_cent=False,
+        )
+        sp.calculate("EURUSD", "buy", 1.1, 1.09, 1.12, 2000.0, normalize_cent=False, is_backtest=True)
+        sp.calculate("EURUSD", "buy", 1.1, 1.09, 1.12, 0.0, is_backtest=True)
+        sp.calculate("EURUSD", "buy", 1.1, 1.09, 1.12, float("nan"), is_backtest=True)
+    msgs = [r.getMessage() for r in caplog.records]
+    assert any(
+        "[PositionSizer] calculate() (sync) called outside backtest mode — "
+        "ADX regime multiplier NOT applied (dynamic session multipliers: "
+        "VIX defensive default, TimesFM, EVT, streak, churn, dynamic DB pip value skipped). "
+        "Use calculate_with_session() for production trading." == m
+        for m in msgs
+    )
+    assert any(
+        "[PositionSizer] calculate() (sync) called in backtest/offline mode — "
+        "ADX regime multiplier NOT applied (dynamic session multipliers: "
+        "VIX defensive default, TimesFM, EVT, streak, churn, dynamic DB pip value skipped)." == m
+        for m in msgs
+    )
+    assert m_sb.call_args.kwargs["enforce_ceiling"] is False
+    assert m_sai.call_args.kwargs["is_ai_discretionary"] is False
+    assert m_sai.call_args.kwargs["source_strategy_id"] is None
+    assert m_sai.call_args.kwargs["decision_source"] is None
+    assert sync_captured[0]["symbol"] == "EURUSD"
+    assert sync_captured[0]["direction"] == "buy"
+    assert sync_captured[0]["entry_price"] == 0.0
+    assert sync_captured[0]["stop_loss"] == 0.0
+    assert sync_captured[0]["take_profit"] is None
+    assert sync_captured[0]["account_equity"] == 1.0
+    assert sync_captured[0]["risk_pct"] == pytest.approx(0.75)  # 1.5 * 0.5
+    assert sync_captured[1]["account_equity"] == 2000.0
+    assert sync_captured[1]["take_profit"] == 1.12
+    assert sync_captured[2]["account_equity"] == 0.0
+    assert sync_captured[3]["account_equity"] == 0.0
+
+    # Sync calculate() with exact risk_pct == risk_ceiling does not mutate & is_cent_account=False default
+    sp_noc = PositionSizer(settings={"trading": {"risk": {"risk_percent_per_trade": 1.0}}})
+    with (
+        patch("monika.domain.risk.position_sizing.resolve_bounded_risk_percent", return_value=(1.0, 1.0)),
+        patch("monika.domain.risk.position_sizing.resolve_ai_risk_multiplier", return_value=1.0),
+        patch("monika.domain.risk.position_sizing.apply_vix_multiplier", return_value=1.0),
+        patch("monika.domain.risk.position_sizing.resolve_instrument_spec_sync", return_value=spec),
+        patch(
+            "monika.domain.risk.position_sizing.calculate_core_sizing",
+            side_effect=lambda _s, _c, **kw: (sync_captured.append(kw), _make_valid_sizing())[1],
+        ),
+    ):
+        sp_noc.calculate("EURUSD", "buy", 1.1, 1.09, 1.12, 2000.0, is_backtest=True)
+    assert sync_captured[-1]["is_cent"] is False
+    assert sync_captured[-1]["account_equity"] == 2000.0
+
+    # calculate_by_atr: max_lot_per_symbol enforced before spec.max_lot, exact min_lot allowed, zero pip_size/pip_value
+    sp_cap = PositionSizer(
+        settings={"trading": {"risk": {"risk_percent_per_trade": 1.0, "max_lot_per_symbol": 0.3, "max_lot_size": 5.0}}}
+    )
+    with patch(
+        "monika.domain.risk.position_sizing.resolve_instrument_spec_sync",
+        return_value=_eurusd_spec(max_lot=10.0, min_lot=0.05),
+    ):
+        assert sp_cap.calculate_by_atr("EURUSD", 10000.0, 0.001, atr_multiplier=1.0) == 0.3
+        assert sp_cap.calculate_by_atr("EURUSD", 10000.0, 0.001, risk_percent=1.0, atr_multiplier=1.0) == 0.3
+    sp_nocap = PositionSizer(settings={"trading": {"risk": {"risk_percent_per_trade": 1.0}}})
+    # Exact min_lot boundary: eq=500, risk=1% -> $5; atr=0.001 (10 pips), mult=1 -> $100/lot -> 0.05 == min_lot
+    with patch(
+        "monika.domain.risk.position_sizing.resolve_instrument_spec_sync",
+        return_value=_eurusd_spec(max_lot=10.0, min_lot=0.05),
+    ):
+        assert sp_nocap.calculate_by_atr("EURUSD", 500.0, 0.001, risk_percent=1.0, atr_multiplier=1.0) == 0.05
+    zero_pip_spec = InstrumentSpec(
+        symbol="EURUSD",
+        pip_size=0.0,
+        pip_value_usd=10.0,
+        contract_size=100000.0,
+        min_lot=0.01,
+        max_lot=10.0,
+        lot_step=0.01,
+    )
+    zero_val_spec = InstrumentSpec(
+        symbol="EURUSD",
+        pip_size=0.0001,
+        pip_value_usd=0.0,
+        contract_size=100000.0,
+        min_lot=0.01,
+        max_lot=10.0,
+        lot_step=0.01,
+    )
+    with patch("monika.domain.risk.position_sizing.resolve_instrument_spec_sync", return_value=zero_pip_spec):
+        assert sp_nocap.calculate_by_atr("EURUSD", 10000.0, 0.001) == 0.0
+    with patch("monika.domain.risk.position_sizing.resolve_instrument_spec_sync", return_value=zero_val_spec):
+        assert sp_nocap.calculate_by_atr("EURUSD", 10000.0, 0.001) == 0.0
+
+    # calculate_lot_size: default PositionSizer wiring, avg_atr precedence over atr, exact _invalid fields, entry/sl=1.0 boundary
+    sentinel_mt5 = object()
+    inv_objs: list[SizingResult] = []
+    calc_calls: list[tuple[PositionSizer, dict[str, Any]]] = []
+
+    async def _cap_cws(self_s: PositionSizer, **kw: Any) -> SizingResult:
+        calc_calls.append((self_s, kw))
+        return _make_valid_sizing(symbol=kw["symbol"])
+
+    with (
+        patch(
+            "monika.domain.risk.position_sizing.sizing_result_to_dict",
+            side_effect=lambda r: (inv_objs.append(r), {"is_valid": r.is_valid})[1],
+        ),
+        patch.object(PositionSizer, "calculate_with_session", new=_cap_cws),
+    ):
+        await calculate_lot_size("EURUSD", 1.1, 1.09, risk_pct=1.7, direction="buy", avg_atr=0.0, atr=0.005)
+        await calculate_lot_size(
+            "EURUSD",
+            1.1,
+            1.09,
+            risk_pct=1.7,
+            direction=None,
+            avg_atr=0.002,
+            atr=0.005,
+            settings={"trading": {"risk": {"risk_percent_per_trade": 2.0}}},
+            mt5_client=sentinel_mt5,
+        )
+        await calculate_lot_size("EURUSD", 1.0, 0.5, direction=None, mt5_client=sentinel_mt5)
+        await calculate_lot_size("EURUSD", 0.5, 1.0, direction=None, mt5_client=sentinel_mt5)
+        await calculate_lot_size("EURUSD", 0.0, 1.0, direction=None, mt5_client=sentinel_mt5)
+        await calculate_lot_size("EURUSD", 1.0, 0.0, direction=None, mt5_client=sentinel_mt5)
+    assert inv_objs[0].symbol == "EURUSD"
+    assert inv_objs[0].entry_price == 1.1
+    assert inv_objs[0].stop_loss == 1.09
+    assert inv_objs[0].risk_percent == 1.7
+    assert inv_objs[0].direction == "buy"
+    assert calc_calls[0][0]._mt5 is sentinel_mt5
+    assert calc_calls[0][0].risk_percent == 2.0
+    assert calc_calls[0][1]["avg_atr"] == 0.002
+    assert calc_calls[1][1]["direction"] == "buy"
+    assert calc_calls[2][1]["direction"] == "sell"
+    assert inv_objs[4].account_equity == 0.0
+    assert inv_objs[5].account_equity == 0.0

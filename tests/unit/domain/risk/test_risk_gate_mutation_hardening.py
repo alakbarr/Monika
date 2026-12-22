@@ -604,3 +604,60 @@ async def test_risk_gate_delegations_forward_all_args_and_defaults() -> None:
             {"as_of": ts, "simulated_positions": sim_pos, "is_paper": False},
         ),
     ]
+
+
+async def test_risk_gate_remaining_mutation_boundaries(caplog: Any) -> None:
+    """Kill remaining RiskGate init, default-flag, None-session, and formatted debug-log mutants."""
+    g_def = RiskGate(settings={})
+    assert g_def.dynamic_correlation_matrix.correlation_threshold == float(_rd.DEFAULT_CORRELATION_THRESHOLD)
+    assert g_def.execution_checks._host() is g_def
+    assert g_def.portfolio_checks._host() is g_def
+    assert g_def.market_checks._host() is g_def
+    assert g_def.intelligence_checks._host() is g_def
+
+    g_thr = RiskGate(settings={"trading": {"risk": {"correlation_threshold": 0.42}}})
+    assert g_thr.dynamic_correlation_matrix.correlation_threshold == 0.42
+
+    gate, evs = _make_gate_with_recorders({"paper_trading": {"enabled": True}})
+    sizing = _make_sizing()
+    proposal = SimpleNamespace(symbol="EURUSD")
+
+    with (
+        patch("monika.domain.risk.risk_gate.run_entry_evaluation", new_callable=AsyncMock, return_value="ok") as m_re,
+        patch(
+            "monika.domain.risk.risk_gate.evaluate_trade_proposal", new_callable=AsyncMock, return_value="ok"
+        ) as m_ep,
+    ):
+        await gate.evaluate(None, "EURUSD", "buy", sizing)
+        assert m_re.call_args.kwargs["session"] is None
+        await gate._evaluate_internal(None, "EURUSD", "buy", sizing)
+        assert m_re.call_args.kwargs["is_backtest"] is False
+
+        await gate.evaluate_proposal(None, proposal, is_backtest=True)
+        assert m_ep.call_args.kwargs["session"] is None
+        assert m_ep.call_args.kwargs["is_backtest"] is True
+        await gate._evaluate_proposal_internal(None, proposal)
+        assert m_ep.call_args.kwargs["is_backtest"] is False
+
+    await gate._check_flash_crash_cooldown("EURUSD")
+    assert evs["market"].calls[-1] == ("check_flash_crash_cooldown", ("EURUSD",), {"is_backtest": False})
+
+    class _RODict(dict):
+        def __setitem__(self, key: str, value: Any) -> None:
+            raise TypeError("ro_err_msg")
+
+    class _ROSession:
+        pass
+
+    ro_sess = _ROSession()
+    object.__setattr__(ro_sess, "__dict__", _RODict())
+    caplog.clear()
+    with (
+        caplog.at_level(logging.DEBUG, logger="monika.domain.risk.risk_gate"),
+        patch("monika.domain.risk.risk_gate.run_entry_evaluation", new_callable=AsyncMock, return_value="ok"),
+        patch("monika.domain.risk.risk_gate.evaluate_trade_proposal", new_callable=AsyncMock, return_value="ok"),
+    ):
+        await gate.evaluate(ro_sess, "EURUSD", "buy", sizing)
+        await gate.evaluate_proposal(ro_sess, proposal)
+    msgs = [r.getMessage() for r in caplog.records]
+    assert msgs.count("Unable to cache _risk_eval_task on session: ro_err_msg") == 2
