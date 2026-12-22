@@ -543,7 +543,7 @@ confidence_calibration:
   check_interval_cycles: 10
   min_trades_for_calibration: 20
   decision_model_calibration_enabled: true
-  decision_min_samples: 20
+  decision_min_samples: 50
 data_quality:
   max_brief_age_execution_hours: 12.0
   max_brief_age_analysis_hours: 12.0

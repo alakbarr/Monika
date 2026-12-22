@@ -107,7 +107,15 @@ async def test_london_gold_timezone_causal_d1_gate_no_stale_asia_and_override() 
 
     # 4. Valid London bullish breakout emits exact metadata (NO macro_gate_exempt, NO exempt_friday_close)
     h1_ok = _make_h1_bars(utc_08, include_today_asia=True, bullish_breakout=True)
-    with patch.object(strat, "get_historical_candles", AsyncMock(side_effect=[good_d1, h1_ok])):
+    dxy_rows = [{"date": (utc_08 - timedelta(days=i)).isoformat(), "close": 100.0} for i in range(55)]
+    fake_macro = SimpleNamespace(get_latest_dxy=AsyncMock(return_value=dxy_rows))
+    with (
+        patch.object(strat, "get_historical_candles", AsyncMock(side_effect=[good_d1, h1_ok])),
+        patch(
+            "monika.application.analysis.strategies.london_gold_breakout.get_macro_data_port",
+            return_value=fake_macro,
+        ),
+    ):
         sig_ok = await strat.evaluate(None, "XAUUSD", as_of=wib_15)
     assert sig_ok.valid is True and sig_ok.direction == "buy"
     assert sig_ok.max_hold_minutes == 14 * 60

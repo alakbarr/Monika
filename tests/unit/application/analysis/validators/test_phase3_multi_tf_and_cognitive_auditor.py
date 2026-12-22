@@ -242,6 +242,7 @@ async def test_zoma_sr_derivation_soft_sizing_multi_tf_and_rpm_pacing() -> None:
                 "zoma_visual_auditor": {
                     "batch_size": 1,
                     "visual_conviction_sizing_mode": "soft_sizing",
+                    "visual_conviction_auto_promote_approved": True,
                     "max_calls_per_minute": 60000.0,
                 }
             }

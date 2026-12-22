@@ -23,10 +23,11 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import logging
 import math
+import time
 from typing import Any, Literal, Optional
 from zoneinfo import ZoneInfo
 
@@ -323,6 +324,8 @@ async def _run_track1_decision_cascade(
     telemetry: Optional[Mapping[str, Any]],
     sizing_mode: str,
     recent_symbol_news: Optional[Sequence[Mapping[str, Any]]] = None,
+    as_of: Optional[datetime] = None,
+    enforce_nyse_deadline: bool = False,
 ) -> Optional[dict[str, Any]]:
     return await _run_track1_decision_cascade_impl(
         candidate=candidate,
@@ -333,6 +336,8 @@ async def _run_track1_decision_cascade(
         sizing_mode=sizing_mode,
         recent_symbol_news=recent_symbol_news,
         should_probe_fn=_should_probe_cascade_role,
+        as_of=as_of,
+        enforce_nyse_deadline=enforce_nyse_deadline,
     )
 
 
@@ -456,10 +461,11 @@ async def _enforce_e8_track1_fail_closed(
         }
 
     et_pre = (clock.ensure_utc(as_of) or clock.now()).astimezone(_NY_TZ)
-    if (et_pre.hour, et_pre.minute) > (9, 38):
+    if (et_pre.hour, et_pre.minute, et_pre.second) > (9, 37, 30):
         return _veto("cutoff_exceeded_pre_audit")
     if model_gateway is None:
         return _veto("no_model_gateway")
+    t0_mono = time.monotonic()
     t1_res = await _run_track1_decision_cascade(
         candidate=candidate,
         settings=settings,
@@ -468,9 +474,14 @@ async def _enforce_e8_track1_fail_closed(
         telemetry=telemetry,
         sizing_mode=sizing_mode,
         recent_symbol_news=recent_symbol_news,
+        as_of=as_of,
+        enforce_nyse_deadline=True,
     )
-    et_post = (clock.ensure_utc(as_of) or clock.now()).astimezone(_NY_TZ)
-    if (et_post.hour, et_post.minute) > (9, 38):
+    elapsed_mono = max(0.0, time.monotonic() - t0_mono)
+    post_base = clock.ensure_utc(as_of)
+    post_utc = (post_base + timedelta(seconds=elapsed_mono)) if post_base is not None else clock.now()
+    et_post = post_utc.astimezone(_NY_TZ)
+    if (et_post.hour, et_post.minute, et_post.second) > (9, 37, 30):
         return _veto("cutoff_exceeded_post_audit")
     if t1_res is None:
         return _veto("track1_unavailable_or_uncertain")

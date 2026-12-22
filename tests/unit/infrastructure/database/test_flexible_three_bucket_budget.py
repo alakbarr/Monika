@@ -136,10 +136,10 @@ async def test_cost_tracker_three_bucket_sql_isolation_and_hydration(db_session)
     assert hydrated["autonomous"] is False
     assert CostTracker.is_budget_paused_cached("autonomous") is False
 
-    # Now user disables master budget -> ALL 3 buckets unpause automatically
+    # Now user disables master budget -> ALL 4 buckets unpause automatically
     settings_unlimited = {"cost_tracking": {"enforce": False}}
     hydrated_unlim = await CostTracker.hydrate_pause_cache(db_session, settings_unlimited)
-    assert hydrated_unlim == {"trading": False, "general": False, "autonomous": False}
+    assert hydrated_unlim == {"trading": False, "quant_audit": False, "general": False, "autonomous": False}
 
     # Clear pause on autonomous explicitly
     await CostTracker.clear_budget_pause(db_session, bucket="autonomous")

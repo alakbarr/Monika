@@ -7,7 +7,11 @@ import logging
 import sys
 from typing import Any, Optional
 
-from monika.infrastructure.providers.circuit_breaker import HOT_PATH_ROLES
+from monika.infrastructure.providers.circuit_breaker import (
+    HOT_PATH_ROLES,
+    QUANT_PRIORITY_ROLES,
+    get_quant_deadline_seconds,
+)
 
 logger = logging.getLogger("TradingAgent.LLMFactory")
 
@@ -55,13 +59,18 @@ def _safe_clone(val: Any) -> Any:
         return val
 
 
+def is_quant_audit_role(task_role: str | None) -> bool:
+    """Return True when task_role belongs to the isolated Quant Cognitive Audit lane."""
+    return (task_role or "").strip().lower() in QUANT_PRIORITY_ROLES
+
+
 def resolve_budget_bucket(task_role: str, subsystem: Optional[str] = None) -> str:
     try:
         from monika.infrastructure.database._cost_tracker_buckets import resolve_bucket_for_usage
 
         return resolve_bucket_for_usage(task_role=task_role, subsystem=subsystem)
     except Exception:
-        return "trading"
+        return "quant_audit" if is_quant_audit_role(task_role) else "trading"
 
 
 def is_budget_paused_now(bypass_budget: bool, bucket: str = "trading") -> bool:
@@ -90,6 +99,9 @@ def compute_per_model_timeout(
     cfg_pm_timeout = (role_config or {}).get("per_model_timeout_seconds")
     if cfg_pm_timeout is not None:
         return float(cfg_pm_timeout)
+    quant_deadline = get_quant_deadline_seconds(task_role)
+    if quant_deadline is not None:
+        return quant_deadline
     if method_name in ["run_agent", "run_agent_from_messages"]:
         max_turns = float((role_config or {}).get("max_tool_turns") or 15)
         return max(300.0, max_turns * 45.0)

@@ -74,8 +74,70 @@ class PositionGuardian:
         # Only act on events with impact level in this list (normalized to lowercase)
         self.impact_levels = [str(x).strip().lower() for x in guardian_cfg.get("impact_levels", ["high"])]
         self._alerted_position_events: set[tuple[Any, Any]] = set()
+        self._alerted_position_events_ts: dict[tuple[Any, Any], float] = {}
+        self._alerted_events_ttl_seconds: float = 86400.0
+        self._alerted_events_loaded: bool = False
         self._orphan_retries: dict[int, tuple[int, float]] = {}
         self._kill_switch_triggered: bool = False
+
+    def _prune_alerted_events(self, now_ts: float) -> None:
+        cutoff = now_ts - self._alerted_events_ttl_seconds
+        expired = [k for k, ts in self._alerted_position_events_ts.items() if ts < cutoff]
+        for k in expired:
+            self._alerted_position_events_ts.pop(k, None)
+            self._alerted_position_events.discard(k)
+
+    async def _hydrate_alerted_events(self) -> None:
+        if self._alerted_events_loaded:
+            return
+        self._alerted_events_loaded = True
+        try:
+            from monika.core.container import resolve_port
+            from monika.core.serialization import fast_json
+            from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
+
+            rt_store = resolve_port("agent_runtime_store", AgentRuntimeStorePort)
+            raw = await rt_store.get_system_config_value("position_guardian_alerted_events")
+            if not raw:
+                return
+            payload = fast_json.loads(raw)
+            if not isinstance(payload, list):
+                return
+            now_ts = clock.now().timestamp()
+            cutoff = now_ts - self._alerted_events_ttl_seconds
+            for entry in payload:
+                if isinstance(entry, list) and len(entry) == 3:
+                    ts = float(entry[2])
+                    if ts >= cutoff:
+                        key = (entry[0], entry[1])
+                        self._alerted_position_events_ts[key] = ts
+                        self._alerted_position_events.add(key)
+        except Exception as exc:
+            logger.debug("PositionGuardian alerted events hydrate skipped: %s", exc)
+
+    async def _record_alerted_event(self, event_key: tuple[Any, Any]) -> None:
+        now_ts = clock.now().timestamp()
+        self._prune_alerted_events(now_ts)
+        if len(self._alerted_position_events) > 500:
+            for k in list(self._alerted_position_events)[: len(self._alerted_position_events) - 250]:
+                self._alerted_position_events.discard(k)
+                self._alerted_position_events_ts.pop(k, None)
+        self._alerted_position_events.add(event_key)
+        self._alerted_position_events_ts[event_key] = now_ts
+        try:
+            from monika.core.container import resolve_port
+            from monika.core.serialization import fast_json
+            from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
+
+            rt_store = resolve_port("agent_runtime_store", AgentRuntimeStorePort)
+            serialized = [[k[0], k[1], ts] for k, ts in self._alerted_position_events_ts.items()]
+            await rt_store.upsert_system_config(
+                key="position_guardian_alerted_events",
+                value=fast_json.dumps(serialized),
+                commit_label="position_guardian_alerted_events",
+            )
+        except Exception as exc:
+            logger.debug("PositionGuardian alerted events persist skipped: %s", exc)
 
     async def _check_kill_switch_active(self, session: Any) -> tuple[bool, bool]:
         """
@@ -217,8 +279,26 @@ class PositionGuardian:
             actions_taken = []
 
             # Fast-path Decision Model Threat Assessment for active positions (batched when >= 2 positions)
+            _strategy_managed_ids = frozenset(
+                {
+                    "connors_rsi2_equity",
+                    "equity_intraday_gap_fade",
+                    "equity_gap_fade_bear_short",
+                    "fx_yield_carry_jpy",
+                    "crypto_asymmetric_trend",
+                    "index_ibs_pullback",
+                    "cta_d1_trend",
+                    "asia_brk_metals",
+                    "metals_donchian_trend",
+                    "crypto_donchian_h4",
+                    "london_gold_breakout",
+                    "macro_regime_council",
+                }
+            )
             eligible_pairs: list[tuple[Any, Optional[float]]] = []
             for pos in open_positions:
+                if getattr(pos, "source_strategy_id", None) in _strategy_managed_ids:
+                    continue
                 raw_ov = getattr(pos, "trailing_override_json", None)
                 if isinstance(raw_ov, str) and raw_ov:
                     try:
@@ -386,18 +466,13 @@ class PositionGuardian:
                 f"[PositionGuardian] Tranche scale-out: Leg 1 closed for {runner_leg.symbol}. "
                 f"Moving Leg 2 (ticket={runner_leg.mt5_ticket}) SL to Breakeven {be_price}."
             )
-            ticket_lock = None
-            if hasattr(self.execution_service, "get_ticket_lock"):
-                try:
-                    raw_lock = self.execution_service.get_ticket_lock(runner_leg.mt5_ticket)
-                    if hasattr(raw_lock, "__aenter__") and hasattr(raw_lock, "__aexit__"):
-                        ticket_lock = raw_lock
-                    elif asyncio.iscoroutine(raw_lock):
-                        raw_lock.close()
-                except Exception as exc:
-                    logger.debug("PositionGuardian ticket lock acquisition skipped: %s", exc)
+            from monika.application.execution.service._ticket_lock_bridge import acquire_ticket_lock
 
-            async with ticket_lock if ticket_lock is not None else asyncio.Lock():
+            async with acquire_ticket_lock(
+                self.execution_service,
+                int(runner_leg.mt5_ticket),
+                is_paper=bool(getattr(runner_leg, "is_paper", False)),
+            ):
                 try:
                     res = await self.execution_service.modify_position_sl_tp(
                         ticket=runner_leg.mt5_ticket,
@@ -450,6 +525,8 @@ class PositionGuardian:
             f"Impact: {event.impact.upper()}\n\n"
         )
 
+        await self._hydrate_alerted_events()
+        self._prune_alerted_events(clock.now().timestamp())
         event_key = (position.mt5_ticket or position.id, event.id or event.event_name)
         if event_key in self._alerted_position_events:
             return {
@@ -473,10 +550,7 @@ class PositionGuardian:
                     )
                     if isinstance(close_res, dict) and close_res.get("success", False):
                         action_type = "closed"
-                        if len(self._alerted_position_events) > 500:
-                            for k in list(self._alerted_position_events)[: len(self._alerted_position_events) - 250]:
-                                self._alerted_position_events.discard(k)
-                        self._alerted_position_events.add(event_key)
+                        await self._record_alerted_event(event_key)
                     else:
                         action_type = "close_failed"
                 except Exception as e:
@@ -485,10 +559,7 @@ class PositionGuardian:
             else:
                 action_type = "no_execution_service"
         else:  # alert_only
-            if len(self._alerted_position_events) > 500:
-                for k in list(self._alerted_position_events)[: len(self._alerted_position_events) - 250]:
-                    self._alerted_position_events.discard(k)
-            self._alerted_position_events.add(event_key)
+            await self._record_alerted_event(event_key)
             msg += (
                 f"Action: <b>ALERT ONLY</b> — Manual action recommended.\nConsider closing or widening SL before news."
             )

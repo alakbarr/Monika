@@ -247,6 +247,9 @@ async def reconcile_positions(
     reconciler: Any,
     session: Any,
     terminal_positions: List[dict],
+    *,
+    prefetched_deals: Optional[Dict[int, List[Any]]] = None,
+    prefetched_equity: Optional[float] = None,
 ) -> PositionReconcileStats:
     """Reconcile open positions in DB against active terminal positions."""
     from monika.application.scheduler import order_reconciler as _or_mod
@@ -291,66 +294,21 @@ async def reconcile_positions(
             )
             if closing_active:
                 continue
-            db_pos.status = "closed"
-            db_pos.closed_at = _or_mod.clock.now()
-            stats["positions_closed"] += 1
-
-            deals = []
             now_utc = _or_mod.clock.now()
             if now_utc.tzinfo is None:
                 now_utc = now_utc.replace(tzinfo=timezone.utc)
-            try:
-                if reconciler.broker_adapter and hasattr(reconciler.broker_adapter, "get_deal_history"):
-                    deals = await asyncio.wait_for(reconciler.broker_adapter.get_deal_history(ticket), timeout=10.0)
-                elif reconciler.broker_adapter and hasattr(reconciler.broker_adapter, "get_deals"):
-                    deals = await asyncio.wait_for(reconciler.broker_adapter.get_deals(ticket), timeout=10.0)
-                elif reconciler.mt5_client and hasattr(reconciler.mt5_client, "_run"):
-                    from monika.core.container import resolve_port
+            if prefetched_deals is not None and int(ticket) in prefetched_deals:
+                deals = prefetched_deals[int(ticket)]
+            else:
+                deals = await _or_mod.fetch_close_deals_with_retry(
+                    reconciler,
+                    int(ticket),
+                    symbol=getattr(db_pos, "symbol", None),
+                    opened_at=getattr(db_pos, "opened_at", None),
+                    now_utc=now_utc,
+                )
 
-                    deals = await asyncio.wait_for(
-                        resolve_port("broker_gateway_port", _or_mod.BrokerGatewayPort).fetch_terminal_deal_history(
-                            reconciler.mt5_client, ticket
-                        ),
-                        timeout=10.0,
-                    )
-            except Exception:
-                deals = []
-
-            if not deals and getattr(db_pos, "symbol", None):
-                try:
-                    from datetime import timedelta
-
-                    open_ref = getattr(db_pos, "opened_at", None) or db_pos.closed_at
-                    if open_ref is not None and open_ref.tzinfo is None:
-                        open_ref = open_ref.replace(tzinfo=timezone.utc)
-                    since_dt = open_ref - timedelta(days=1) if open_ref is not None else None
-                    until_dt = now_utc + timedelta(hours=1)
-                    raw_sym_deals = None
-                    if reconciler.broker_adapter and hasattr(reconciler.broker_adapter, "get_deal_history"):
-                        raw_sym_deals = await asyncio.wait_for(
-                            reconciler.broker_adapter.get_deal_history(
-                                symbol=db_pos.symbol, date_from=since_dt, date_to=until_dt
-                            ),
-                            timeout=10.0,
-                        )
-                    elif reconciler.mt5_client and hasattr(reconciler.mt5_client, "get_deal_history"):
-                        raw_sym_deals = await asyncio.wait_for(
-                            reconciler.mt5_client.get_deal_history(
-                                symbol=db_pos.symbol, date_from=since_dt, date_to=until_dt
-                            ),
-                            timeout=10.0,
-                        )
-                    if raw_sym_deals:
-                        deals = [
-                            d
-                            for d in raw_sym_deals
-                            if getattr(d, "position_id", None) == ticket
-                            or getattr(d, "order", None) == ticket
-                            or (isinstance(d, dict) and (d.get("position_id") == ticket or d.get("order") == ticket))
-                        ]
-                except Exception as wide_err:
-                    logger.debug("OrderReconciler wide-window deal fallback skipped for #%s: %s", ticket, wide_err)
-
+            db_pos.closed_at = now_utc
             if deals:
                 from monika.domain.risk.position_math import (
                     extract_mt5_close_deal_utc,
@@ -386,20 +344,22 @@ async def reconcile_positions(
                 if hasattr(db_pos, "exit_reason"):
                     db_pos.exit_reason = "external_terminal_close"
 
-            equity = None
-            try:
-                if reconciler.broker_adapter and hasattr(reconciler.broker_adapter, "get_account_info"):
-                    acct = await reconciler.broker_adapter.get_account_info()
-                    equity = acct.get("equity") if acct else None
-                elif reconciler.mt5_client and hasattr(reconciler.mt5_client, "get_account_info"):
-                    acct = await reconciler.mt5_client.get_account_info()
-                    equity = acct.get("equity") if acct else None
-            except Exception as exc:
-                logger.debug("OrderReconciler helper equity lookup skipped: %s", exc)
+            if prefetched_deals is not None:
+                equity = prefetched_equity
+            else:
+                equity = await _or_mod.fetch_broker_equity(reconciler)
 
             closing_active = hasattr(reconciler.execution_service, "_closing_tickets") and db_pos.mt5_ticket in getattr(
                 reconciler.execution_service, "_closing_tickets", set()
             )
+            db_pos.status = "closed"
+            stats["positions_closed"] += 1
+            if getattr(db_pos, "accounting_status", None) != "ok" or db_pos.pnl is None:
+                _or_mod.logger.warning(
+                    "[OrderReconciler] Missing settled close deal for ticket #%s after retries; closing as unreconciled_missing_deal (learning & PnL gated).",
+                    ticket,
+                )
+
             # RC-32: Atomically claim open->closed transition before updating RiskState PnL/drawdown
             claimed_close = True
             if getattr(db_pos, "id", None) is not None and not closing_active:
@@ -693,12 +653,44 @@ async def reconcile_once(reconciler: Any, session: Optional[Any] = None) -> Reco
             )
             return {"skipped": True, "reason": "terminal_unavailable"}
 
+        # Prefetch broker deals & account equity OUTSIDE the DB write transaction.
+        term_tickets: set[int] = set()
+        for p in terminal_positions:
+            t_raw = p.get("ticket")
+            if t_raw is not None:
+                try:
+                    term_tickets.add(int(t_raw))
+                except ValueError, TypeError:
+                    continue
+        prefetched_deals: Dict[int, List[Any]] = {}
+        prefetched_equity: Optional[float] = None
+        missing_live: list[tuple[int, Optional[str], Any]] = []
+        store = _or_mod._trade_store()
+        if session is None:
+            async with _or_mod.get_session(read_only=True) as ro_sess:
+                for dp in await store.list_positions_by_status(statuses=["open"], is_paper=False, tx=ro_sess):
+                    dt = getattr(dp, "mt5_ticket", None)
+                    if dt is not None and not getattr(dp, "is_paper", False) and int(dt) not in term_tickets:
+                        missing_live.append((int(dt), getattr(dp, "symbol", None), getattr(dp, "opened_at", None)))
+        if missing_live:
+            now_ref = _or_mod.clock.now()
+            for m_ticket, m_sym, m_opened in missing_live:
+                prefetched_deals[m_ticket] = await _or_mod.fetch_close_deals_with_retry(
+                    reconciler, m_ticket, symbol=m_sym, opened_at=m_opened, now_utc=now_ref
+                )
+            prefetched_equity = await _or_mod.fetch_broker_equity(reconciler)
+
         async def _reconcile_under_lock(tx_session: Any, *, commit: bool) -> ReconcilePassStats:
             async with _or_mod.transactional_advisory_lock(tx_session, "order_reconciler_pass") as acquired:
                 if not acquired:
                     return {"skipped": True, "reason": "advisory_lock_unavailable"}
                 order_stats = await reconciler.reconcile_orders(tx_session, terminal_orders, terminal_positions)
-                pos_stats = await reconciler.reconcile_positions(tx_session, terminal_positions)
+                pos_stats = await reconciler.reconcile_positions(
+                    tx_session,
+                    terminal_positions,
+                    prefetched_deals=prefetched_deals if missing_live else None,
+                    prefetched_equity=prefetched_equity if missing_live else None,
+                )
                 if commit:
                     await tx_session.commit()
                 else:

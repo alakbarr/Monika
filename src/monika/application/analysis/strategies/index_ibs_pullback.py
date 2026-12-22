@@ -211,6 +211,7 @@ class IndexIbsPullbackStrategy(EdgeStrategy):
                 "intermarket_macro_gate_passed": True,
                 "macro_gate_telemetry": gate_telemetry,
                 "pretrade_profile": "index_d1_ibs",
+                "regime": "index_ibs_pullback",
                 "atr": round(atr14, 4),
                 "ibs": round(ibs, 4),
                 "ranking_score": round(1.0 - ibs, 6),

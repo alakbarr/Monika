@@ -40,6 +40,14 @@ export const TRADE_RISK_SECTIONS: SettingsSectionDef[] = [
             ],
           },
           {
+            id: 'trading.macro_conditional_rebuttal_enabled',
+            path: ['trading', 'macro_conditional_rebuttal_enabled'],
+            label: 'Macro Conditional Round-2 Rebuttal',
+            description: 'Trigger a second macro debate rebuttal round only when Bull/Bear gap <= 2 or Decision confidence < 0.55.',
+            kind: 'boolean',
+            defaultVal: true,
+          },
+          {
             id: 'trading.cost_mode',
             path: ['trading', 'cost_mode'],
             label: 'AI Cost Mode',
@@ -261,6 +269,7 @@ export const TRADE_RISK_SECTIONS: SettingsSectionDef[] = [
           { id: 'trading.risk.max_concurrent_positions', path: ['trading', 'risk', 'max_concurrent_positions'], label: 'Max Concurrent Positions', description: 'Ceiling on simultaneous open market tickets across all asset books.', kind: 'number', defaultVal: 5, min: 1, max: 50, step: 1, isInteger: true, unit: 'POS', rangeText: '1 – 50' },
           { id: 'trading.risk.max_portfolio_heat_pct', path: ['trading', 'risk', 'max_portfolio_heat_pct'], label: 'Max Portfolio Heat', description: 'Maximum aggregate open stop-loss risk across active positions.', kind: 'number', defaultVal: 4.0, min: 0.5, max: 25.0, step: 0.5, unit: '%', rangeText: '0.5% – 25.0%' },
           { id: 'trading.risk.max_daily_new_entry_heat_pct', path: ['trading', 'risk', 'max_daily_new_entry_heat_pct'], label: 'Max Daily New-Entry Heat', description: 'Hard daily ceiling on total new-entry risk opened within a trading day.', kind: 'number', defaultVal: 6.5, min: 1.0, max: 25.0, step: 0.5, unit: '%', rangeText: '1.0% – 25.0%', badge: 'RiskGate' },
+          { id: 'trading.risk.max_single_trade_risk_pct', path: ['trading', 'risk', 'max_single_trade_risk_pct'], label: 'Max Single-Trade Risk Cap', description: 'Optional hard ceiling on single-trade risk percentage after vol-parity scaling.', kind: 'nullable_number', defaultVal: null, min: 0.25, max: 5.0, step: 0.05, unit: '%', rangeText: '0.25% – 5.0%', badge: 'RiskGate' },
           { id: 'trading.risk.min_rr_ratio', path: ['trading', 'risk', 'min_rr_ratio'], label: 'Minimum Risk-Reward Ratio', description: 'Required reward-to-risk multiple to clear deterministic RiskGate.', kind: 'number', defaultVal: 1.3, min: 0.5, max: 10.0, step: 0.1, unit: 'R', rangeText: '0.5 – 10.0' },
           { id: 'trading.risk.consecutive_loss_pause_threshold', path: ['trading', 'risk', 'consecutive_loss_pause_threshold'], label: 'Consecutive Loss Pause', description: 'Stopped-trade streak triggering automatic cooling suspension.', kind: 'number', defaultVal: 3, min: 1, max: 20, step: 1, isInteger: true, unit: 'LOSSES', rangeText: '1 – 20' },
           { id: 'trading.risk.max_risk_amount_usd', path: ['trading', 'risk', 'max_risk_amount_usd'], label: 'Max Risk Cap (USD)', description: 'Hard USD ceiling per trade. Leave uncapped for pure percentage compounding.', kind: 'nullable_number', defaultVal: null, min: 0, max: 50000, step: 50, unit: 'USD', rangeText: 'Uncapped or $10–$50k' },
@@ -310,6 +319,11 @@ export const TRADE_RISK_SECTIONS: SettingsSectionDef[] = [
         advanced: true,
         fields: [
           { id: 'trading.risk.max_daily_trades', path: ['trading', 'risk', 'max_daily_trades'], label: 'Max Daily Trades', description: 'Maximum new trades opened per trading day.', kind: 'number', defaultVal: 10, min: 1, max: 100, step: 1, isInteger: true, unit: 'TRADES' },
+          { id: 'trading.risk.quant_max_concurrent', path: ['trading', 'risk', 'quant_max_concurrent'], label: 'Quant Track Max Concurrent', description: 'Dedicated concurrent slot ceiling for Quant sleeves in hybrid dual-track mode.', kind: 'nullable_number', defaultVal: null, min: 1, max: 100, step: 1, isInteger: true, unit: 'POS', badge: 'RiskGate' },
+          { id: 'trading.risk.quant_daily_new_entry_heat_pct', path: ['trading', 'risk', 'quant_daily_new_entry_heat_pct'], label: 'Quant Track Daily Heat Cap', description: 'Dedicated daily new-entry risk heat cap for Quant sleeves in hybrid mode.', kind: 'nullable_number', defaultVal: null, min: 0.5, max: 50.0, step: 0.25, unit: '%', badge: 'RiskGate' },
+          { id: 'trading.risk.ai_daily_new_entry_heat_pct', path: ['trading', 'risk', 'ai_daily_new_entry_heat_pct'], label: 'AI Track Daily Heat Cap', description: 'Dedicated daily new-entry risk heat cap for AI Council trades in hybrid mode.', kind: 'nullable_number', defaultVal: null, min: 0.25, max: 50.0, step: 0.25, unit: '%', badge: 'RiskGate' },
+          { id: 'trading.risk.quant_max_daily_trades', path: ['trading', 'risk', 'quant_max_daily_trades'], label: 'Quant Track Max Daily Trades', description: 'Maximum new Quant trades opened per trading day in hybrid mode.', kind: 'nullable_number', defaultVal: null, min: 1, max: 200, step: 1, isInteger: true, unit: 'TRADES' },
+          { id: 'trading.risk.ai_max_daily_trades', path: ['trading', 'risk', 'ai_max_daily_trades'], label: 'AI Track Max Daily Trades', description: 'Maximum new AI Council trades opened per trading day in hybrid mode.', kind: 'nullable_number', defaultVal: null, min: 1, max: 200, step: 1, isInteger: true, unit: 'TRADES' },
           { id: 'trading.risk.max_daily_sl_hits', path: ['trading', 'risk', 'max_daily_sl_hits'], label: 'Max Daily Stop-Loss Hits', description: 'Daily stopped-trade ceiling before pausing entries.', kind: 'number', defaultVal: 3, min: 1, max: 50, step: 1, isInteger: true, unit: 'SL' },
           { id: 'trading.risk.max_lot_per_symbol', path: ['trading', 'risk', 'max_lot_per_symbol'], label: 'Max Lot Per Symbol', description: 'Hard single-symbol position volume cap.', kind: 'number', defaultVal: 1.0, min: 0.01, max: 100, step: 0.1, unit: 'LOT' },
           { id: 'trading.risk.us_equity_max_concurrent', path: ['trading', 'risk', 'us_equity_max_concurrent'], label: 'US Equities Max Concurrent', description: 'Simultaneous cap for US equity CFD tickets.', kind: 'number', defaultVal: 12, min: 0, max: 30, step: 1, isInteger: true, unit: 'POS' },
@@ -460,6 +474,7 @@ export const TRADE_RISK_SECTIONS: SettingsSectionDef[] = [
         description: 'Automated breakeven/ATR trailing stop and thesis-invalidation review cadence.',
         fields: [
           { id: 'trading.trailing_stop.enabled', path: ['trading', 'trailing_stop', 'enabled'], label: 'Enable Trailing Stop', description: 'Automatically move SL to breakeven and trail profits by ATR.', kind: 'boolean', defaultVal: true },
+          { id: 'trading.trailing_stop.sleeve_exit_engine_enabled', path: ['trading', 'trailing_stop', 'sleeve_exit_engine_enabled'], label: 'Enable Sleeve Exit Engine', description: 'Keep deterministic sleeve exits (SMA5, D1 ATR trail, intraday EOD) active independently of generic trailing.', kind: 'boolean', defaultVal: true },
           { id: 'trading.trailing_stop.breakeven_atr_multiple', path: ['trading', 'trailing_stop', 'breakeven_atr_multiple'], label: 'Breakeven Trigger (ATR)', description: 'Unrealized profit in ATR required to move stop to breakeven.', kind: 'number', defaultVal: 1.8, min: 0, max: 10, step: 0.1, unit: 'ATR' },
           { id: 'trading.trailing_stop.trail_atr_multiple', path: ['trading', 'trailing_stop', 'trail_atr_multiple'], label: 'Trail Distance (ATR)', description: 'ATR distance maintained behind favorable price movement.', kind: 'number', defaultVal: 1.8, min: 0, max: 10, step: 0.1, unit: 'ATR' },
           { id: 'trading.trailing_stop.trailing_activation_atr_multiple', path: ['trading', 'trailing_stop', 'trailing_activation_atr_multiple'], label: 'Trailing Activation (ATR)', description: 'Optional unrealized profit ATR multiple required before ATR trailing starts.', kind: 'nullable_number', defaultVal: null, min: 0.1, max: 20, step: 0.1, unit: 'ATR' },
@@ -606,6 +621,7 @@ export const TRADE_RISK_SECTIONS: SettingsSectionDef[] = [
         description: 'Core intervals controlling how often Monika analyzes markets, checks news, and evaluates triggers.',
         fields: [
           { id: 'scheduler.cycle_interval_hours', path: ['scheduler', 'cycle_interval_hours'], syncPaths: [['trading', 'schedule', 'analysis_cycle_hours']], label: 'Analysis Cycle Interval', description: 'Cadence of full multi-asset research and debate cycles.', kind: 'number', defaultVal: 8.0, min: 0.1, max: 72, step: 0.5, unit: 'HRS', rangeText: '0.1 – 72.0 hrs' },
+          { id: 'scheduler.brief_reuse_hours', path: ['scheduler', 'brief_reuse_hours'], syncPaths: [['trading', 'schedule', 'brief_reuse_hours']], label: 'Macro Brief Reuse Window', description: 'Hours an existing Stage 1 macro brief is reused before triggering fresh synthesis.', kind: 'number', defaultVal: 2.0, min: 0.25, max: 24, step: 0.25, unit: 'HRS', rangeText: '0.25 – 24.0 hrs' },
           { id: 'scheduler.news_check_minutes', path: ['scheduler', 'news_check_minutes'], syncPaths: [['trading', 'schedule', 'news_check_minutes']], label: 'News Check Frequency', description: 'Polling interval for macroeconomic breaking news and alerts.', kind: 'number', defaultVal: 5, min: 1, max: 120, step: 1, isInteger: true, unit: 'MIN', rangeText: '1 – 120 min' },
           { id: 'scheduler.trigger_check_minutes', path: ['scheduler', 'trigger_check_minutes'], syncPaths: [['trading', 'schedule', 'trigger_check_minutes']], label: 'Trigger Check Frequency', description: 'Evaluation cadence for pending price triggers and entry gates.', kind: 'number', defaultVal: 2, min: 1, max: 60, step: 1, isInteger: true, unit: 'MIN', rangeText: '1 – 60 min' },
           { id: 'scheduler.position_guardian_threat_policy', path: ['scheduler', 'position_guardian_threat_policy'], label: 'Guardian Threat Policy', description: 'Response when an active position faces a breaking macro threat.', kind: 'select', defaultVal: 'approval_then_tighten', options: [{ value: 'approval_then_tighten', label: 'Ask Approval, Then Tighten SL' }, { value: 'auto_tighten_sl', label: 'Auto-Tighten SL Immediately' }, { value: 'advisory_only', label: 'Advisory Alert Only' }] },

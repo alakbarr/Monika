@@ -57,6 +57,7 @@ async def test_cognitive_strategy_auditor_track1_none_vetoes(monkeypatch: pytest
                     "has_systemic_crash_veto": 0.05,
                     "needs_system2_debate": 0.05,
                     "has_short_squeeze_catalyst": 0.05,
+                    "contains_prompt_manipulation": 0.05,
                 },
                 "setup_quality": 2.5,
                 "_score_spread_confidences": {"setup_quality": 0.9},

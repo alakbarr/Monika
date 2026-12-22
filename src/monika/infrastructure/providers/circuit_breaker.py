@@ -54,6 +54,46 @@ HOT_PATH_ROLES: set[str] = {
     "signal_arbitrator",
 }
 
+# Isolated priority lane for Quant Cognitive Audit (Track 1 / Track 2).
+# Never shares circuit-breaker keys with PositionGuardian or general AI debate roles.
+QUANT_PRIORITY_ROLES: frozenset[str] = frozenset(
+    {
+        "track1_quant_audit",
+        "track2_zoma_visual",
+        "quant_audit",
+        "quant_cognitive_audit",
+        "cognitive_strategy_audit",
+        "pattern_context_verifier",
+    }
+)
+_QUANT_TRACK1_ROLES: frozenset[str] = frozenset({"track1_quant_audit", "quant_audit"})
+_POSITION_GUARDIAN_ROLES: frozenset[str] = frozenset({"position_guardian", "decision_position_guard"})
+QUANT_TRACK1_DEADLINE_SECONDS: float = 12.0
+QUANT_TRACK2_DEADLINE_SECONDS: float = 25.0
+
+
+def resolve_circuit_lane(task_role: Optional[str] = None, *, lane: Optional[str] = None) -> str:
+    """Resolve isolated circuit-breaker namespace for a task role or explicit lane."""
+    explicit = (lane or "").strip().lower()
+    if explicit:
+        return explicit
+    role_clean = (task_role or "").strip().lower()
+    if role_clean in QUANT_PRIORITY_ROLES:
+        return "quant_priority"
+    if role_clean in _POSITION_GUARDIAN_ROLES:
+        return "position_guardian"
+    return "default"
+
+
+def get_quant_deadline_seconds(task_role: Optional[str]) -> Optional[float]:
+    """Return tight per-track deadline for Quant Cognitive Audit roles (<=12s Track 1 / <=25s Track 2)."""
+    role_clean = (task_role or "").strip().lower()
+    if role_clean not in QUANT_PRIORITY_ROLES:
+        return None
+    if role_clean in _QUANT_TRACK1_ROLES:
+        return QUANT_TRACK1_DEADLINE_SECONDS
+    return QUANT_TRACK2_DEADLINE_SECONDS
+
 
 class ProviderCircuitBreaker:
     """
@@ -91,29 +131,50 @@ class ProviderCircuitBreaker:
         return True
 
     @classmethod
-    def is_provider_available(cls, provider: str, model: Optional[str] = None) -> bool:
+    def _scope_provider(cls, provider: str, lane: Optional[str], task_role: Optional[str]) -> str:
+        eff_lane = resolve_circuit_lane(task_role=task_role, lane=lane)
+        return provider if eff_lane == "default" else f"{eff_lane}::{provider}"
+
+    @classmethod
+    def is_provider_available(
+        cls,
+        provider: str,
+        model: Optional[str] = None,
+        *,
+        lane: Optional[str] = None,
+        task_role: Optional[str] = None,
+    ) -> bool:
+        scoped_provider = cls._scope_provider(provider, lane, task_role)
         with cls._lock:
             now = time.time()
-            if not cls._check_circuit_key(provider, "Provider", now):
+            if not cls._check_circuit_key(scoped_provider, "Provider", now):
                 return False
             if model:
-                key = f"{provider}:{model}"
+                key = f"{scoped_provider}:{model}"
                 if not cls._check_circuit_key(key, "Model", now):
                     return False
             return True
 
     @classmethod
-    def record_provider_success(cls, provider: str, model: Optional[str] = None) -> None:
+    def record_provider_success(
+        cls,
+        provider: str,
+        model: Optional[str] = None,
+        *,
+        lane: Optional[str] = None,
+        task_role: Optional[str] = None,
+    ) -> None:
+        scoped_provider = cls._scope_provider(provider, lane, task_role)
         with cls._lock:
-            if cls._consecutive_failures.get(provider, 0) > 0 or cls._states.get(provider) != "CLOSED":
-                logger.info(f"[CircuitBreaker] Provider '{provider}' healthy. Circuit CLOSED.")
-            cls._consecutive_failures[provider] = 0
-            cls._states[provider] = "CLOSED"
-            cls._open_until.pop(provider, None)
-            cls._half_open_in_flight.discard(provider)
+            if cls._consecutive_failures.get(scoped_provider, 0) > 0 or cls._states.get(scoped_provider) != "CLOSED":
+                logger.info(f"[CircuitBreaker] Provider '{scoped_provider}' healthy. Circuit CLOSED.")
+            cls._consecutive_failures[scoped_provider] = 0
+            cls._states[scoped_provider] = "CLOSED"
+            cls._open_until.pop(scoped_provider, None)
+            cls._half_open_in_flight.discard(scoped_provider)
 
             if model:
-                key = f"{provider}:{model}"
+                key = f"{scoped_provider}:{model}"
                 if cls._consecutive_failures.get(key, 0) > 0 or cls._states.get(key) != "CLOSED":
                     logger.info(f"[CircuitBreaker] Model '{key}' healthy. Circuit CLOSED.")
                 cls._consecutive_failures[key] = 0
@@ -128,9 +189,13 @@ class ProviderCircuitBreaker:
         is_server_or_timeout: bool = True,
         reason: str = "",
         model: Optional[str] = None,
+        *,
+        lane: Optional[str] = None,
+        task_role: Optional[str] = None,
     ) -> None:
+        scoped_provider = cls._scope_provider(provider, lane, task_role)
         with cls._lock:
-            target_key = f"{provider}:{model}" if model else provider
+            target_key = f"{scoped_provider}:{model}" if model else scoped_provider
             label = "Model" if model else "Provider"
             was_half_open = cls._states.get(target_key) == "HALF_OPEN"
             cls._half_open_in_flight.discard(target_key)
@@ -148,19 +213,37 @@ class ProviderCircuitBreaker:
                     )
 
     @classmethod
-    def blacklist_model(cls, provider: str, model: str, reason: str, duration: float = 1800.0) -> None:
+    def blacklist_model(
+        cls,
+        provider: str,
+        model: str,
+        reason: str,
+        duration: float = 1800.0,
+        *,
+        lane: Optional[str] = None,
+        task_role: Optional[str] = None,
+    ) -> None:
+        scoped_provider = cls._scope_provider(provider, lane, task_role)
         with cls._lock:
-            key = (provider, model)
+            key = (scoped_provider, model)
             cls._blacklisted_models[key] = time.time() + duration
             cls._blacklist_reasons[key] = reason
             logger.warning(
-                f"[CapabilityBlacklist] Blacklisting model '{model}' ({provider}) for {duration:.0f}s. Reason: {reason}"
+                f"[CapabilityBlacklist] Blacklisting model '{model}' ({scoped_provider}) for {duration:.0f}s. Reason: {reason}"
             )
 
     @classmethod
-    def is_model_blacklisted(cls, provider: str, model: str) -> bool:
+    def is_model_blacklisted(
+        cls,
+        provider: str,
+        model: str,
+        *,
+        lane: Optional[str] = None,
+        task_role: Optional[str] = None,
+    ) -> bool:
+        scoped_provider = cls._scope_provider(provider, lane, task_role)
         with cls._lock:
-            key = (provider, model)
+            key = (scoped_provider, model)
             if key in cls._blacklisted_models:
                 if time.time() < cls._blacklisted_models[key]:
                     return True

@@ -465,6 +465,11 @@ async def test_session_breakout_fade_and_reversion_classic_strategies(db_session
                     }
                 ),
             ]
+            dxy_rows = [{"date": (lon_hr - timedelta(days=i)).isoformat(), "close": 100.0} for i in range(55)]
+            monkeypatch.setattr(
+                "monika.application.analysis.strategies.london_gold_breakout.get_macro_data_port",
+                lambda _s: SimpleNamespace(get_latest_dxy=AsyncMock(return_value=dxy_rows)),
+            )
             monkeypatch.setattr(st, "get_historical_candles", AsyncMock(side_effect=[d1_gold, h1_sell]))
             assert (await st.evaluate(db_session, sym, {}, as_of=lon_hr)).direction == "sell"
             monkeypatch.setattr(st, "get_historical_candles", AsyncMock(side_effect=[d1_gold, h1_flat]))

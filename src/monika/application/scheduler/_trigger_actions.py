@@ -217,77 +217,93 @@ async def dispatch_fired_trigger_actions(
         cycle_lock = getattr(checker._cycle_scheduler, "_cycle_lock", None) if checker._cycle_scheduler else None
 
         async def _execute_trigger_reanalysis():
-            async with _tc.get_session() as session:
-                analysis_res = await per_asset.run_one(session, symbol, bypass_prescreen=True, skip_cooldown=True)
-                reanalyzed.append(symbol)
+            from monika.application.agent.turn_lease_manager import SymbolTurnLeaseManager
 
-                dec = analysis_res.get("decision", "").lower() if isinstance(analysis_res, dict) else ""
-                if dec in ("buy", "sell") and analysis_res.get("analysis_id"):
-                    auto_exec = bool((checker.settings or {}).get("trading", {}).get("auto_execute", False))
-                    if auto_exec:
-                        try:
-                            from monika.application.graph.reactive_graph import get_reactive_graph
+            lease_mgr = SymbolTurnLeaseManager.get_instance()
+            holder_id = f"trigger_{trigger.id}"
+            async with lease_mgr.hold_lease(symbol, holder_id=holder_id, track_mode="ai") as acquired:
+                if not acquired:
+                    await lease_mgr.coalesce_event(
+                        symbol,
+                        event_text=f"Price trigger {trigger.id} fired for {symbol}.",
+                        sender=holder_id,
+                        track_mode="ai",
+                    )
+                    logger.info(f"[TriggerChecker] Skipping duplicate reanalysis for {symbol}; active AI lease held.")
+                    return
+                async with _tc.get_session() as session:
+                    analysis_res = await per_asset.run_one(session, symbol, bypass_prescreen=True, skip_cooldown=True)
+                    reanalyzed.append(symbol)
 
-                            reactive_graph = get_reactive_graph()
-                            curr_price = analysis_res.get("current_price") or analysis_res.get("entry_price")
-                            reactive_state = {
-                                "symbols": [symbol],
-                                "event_type": "price_trigger",
-                                "event_data": {
-                                    "trigger_id": trigger.id,
-                                    "analysis_id": analysis_res.get("analysis_id"),
-                                    "symbol": symbol,
-                                    "current_price": curr_price,
-                                },
-                                "actionable_trades": [(symbol, analysis_res)],
-                                "market_regime": "normal",
-                                "summary": {},
-                                "errors": [],
-                                "should_pause": False,
-                            }
-                            config = {"configurable": {"scheduler": checker._cycle_scheduler or checker}}
+                    dec = analysis_res.get("decision", "").lower() if isinstance(analysis_res, dict) else ""
+                    if dec in ("buy", "sell") and analysis_res.get("analysis_id"):
+                        auto_exec = bool((checker.settings or {}).get("trading", {}).get("auto_execute", False))
+                        if auto_exec:
+                            try:
+                                from monika.application.graph.reactive_graph import get_reactive_graph
+
+                                reactive_graph = get_reactive_graph()
+                                curr_price = analysis_res.get("current_price") or analysis_res.get("entry_price")
+                                reactive_state = {
+                                    "symbols": [symbol],
+                                    "event_type": "price_trigger",
+                                    "event_data": {
+                                        "trigger_id": trigger.id,
+                                        "analysis_id": analysis_res.get("analysis_id"),
+                                        "symbol": symbol,
+                                        "current_price": curr_price,
+                                    },
+                                    "actionable_trades": [(symbol, analysis_res)],
+                                    "market_regime": "normal",
+                                    "summary": {},
+                                    "errors": [],
+                                    "should_pause": False,
+                                }
+                                config = {"configurable": {"scheduler": checker._cycle_scheduler or checker}}
+                                logger.info(
+                                    f"Routing trigger re-analysis for {symbol} through LangGraph ReactiveStateGraph..."
+                                )
+                                await reactive_graph.ainvoke(reactive_state, config=config)
+                            except Exception as e:
+                                logger.error(
+                                    f"LangGraph reactive trigger execution failed for {symbol}: {e}",
+                                    exc_info=True,
+                                )
+                        else:
                             logger.info(
-                                f"Routing trigger re-analysis for {symbol} through LangGraph ReactiveStateGraph..."
+                                f"auto_execute=false — sending trade proposal for {symbol} (analysis #{analysis_res.get('analysis_id')}) from trigger re-analysis"
                             )
-                            await reactive_graph.ainvoke(reactive_state, config=config)
-                        except Exception as e:
-                            logger.error(
-                                f"LangGraph reactive trigger execution failed for {symbol}: {e}",
-                                exc_info=True,
-                            )
-                    else:
-                        logger.info(
-                            f"auto_execute=false — sending trade proposal for {symbol} (analysis #{analysis_res.get('analysis_id')}) from trigger re-analysis"
-                        )
-                    try:
-                        from monika.core.container import resolve_port
-
-                        notif_port = resolve_port("notification_port", NotificationPort)
-                        notifier: Any = notif_port.create_notifier()
-                        notifier_cls: Any = notif_port.get_notifier_factory()
-                        ana_id = analysis_res.get("analysis_id")
-                        dec = analysis_res.get("decision", "").upper()
-                        conf = analysis_res.get("confidence", 0.0)
-                        sl = analysis_res.get("stop_loss", "N/A")
-                        tp = analysis_res.get("take_profit", "N/A")
-
-                        keyboard = None
                         try:
-                            keyboard = notifier_cls.build_trade_proposal_keyboard(str(ana_id))
-                        except Exception as kb_err:
-                            logger.debug(f"Could not build inline keyboard for trade proposal: {kb_err}")
+                            from monika.core.container import resolve_port
 
-                        await notifier.send_proposal(
-                            f"[TARGET] <b>Trade Proposal from Trigger</b>\n\n"
-                            f"<b>Symbol:</b> {symbol}\n"
-                            f"<b>Action:</b> {dec}\n"
-                            f"<b>Confidence:</b> {conf:.2f}\n"
-                            f"<b>SL:</b> {sl} | <b>TP:</b> {tp}\n\n"
-                            f"Gunakan tombol di bawah untuk memutuskan.",
-                            reply_markup=keyboard,
-                        )
-                    except Exception as notify_err:
-                        logger.error(f"Failed to send trade proposal notification for trigger {symbol}: {notify_err}")
+                            notif_port = resolve_port("notification_port", NotificationPort)
+                            notifier: Any = notif_port.create_notifier()
+                            notifier_cls: Any = notif_port.get_notifier_factory()
+                            ana_id = analysis_res.get("analysis_id")
+                            dec = analysis_res.get("decision", "").upper()
+                            conf = analysis_res.get("confidence", 0.0)
+                            sl = analysis_res.get("stop_loss", "N/A")
+                            tp = analysis_res.get("take_profit", "N/A")
+
+                            keyboard = None
+                            try:
+                                keyboard = notifier_cls.build_trade_proposal_keyboard(str(ana_id))
+                            except Exception as kb_err:
+                                logger.debug(f"Could not build inline keyboard for trade proposal: {kb_err}")
+
+                            await notifier.send_proposal(
+                                f"[TARGET] <b>Trade Proposal from Trigger</b>\n\n"
+                                f"<b>Symbol:</b> {symbol}\n"
+                                f"<b>Action:</b> {dec}\n"
+                                f"<b>Confidence:</b> {conf:.2f}\n"
+                                f"<b>SL:</b> {sl} | <b>TP:</b> {tp}\n\n"
+                                f"Gunakan tombol di bawah untuk memutuskan.",
+                                reply_markup=keyboard,
+                            )
+                        except Exception as notify_err:
+                            logger.error(
+                                f"Failed to send trade proposal notification for trigger {symbol}: {notify_err}"
+                            )
 
         if cycle_lock:
             async with cycle_lock:

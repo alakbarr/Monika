@@ -68,6 +68,7 @@ class TrailingStopManager:
         self.state_cache = state_cache or get_position_state_cache()
         trail_cfg = settings.get("trading", {}).get("trailing_stop") or settings.get("trailing_stop", {})
         self.enabled = trail_cfg.get("enabled", True)
+        self.sleeve_exit_engine_enabled = bool(trail_cfg.get("sleeve_exit_engine_enabled", True))
         self.breakeven_atr_multiple = float(trail_cfg.get("breakeven_atr_multiple", 1.8))
         self.trail_atr_multiple = float(trail_cfg.get("trail_atr_multiple", 1.8))
         self.check_timeframe = trail_cfg.get("timeframe", "H1")
@@ -102,9 +103,23 @@ class TrailingStopManager:
         from monika.core.risk.trailing_math import FIXED_HORIZON_MODE, parse_trailing_override
 
         ai_engine = str(self.settings.get("trading", {}).get("ai_engine") or "").strip().lower()
-        fixed_horizon_only = (not self.enabled) and ai_engine == "macro_regime_council"
-        if (not self.enabled and not fixed_horizon_only) or not self.execution_service:
+        sleeve_only = (not self.enabled) and self.sleeve_exit_engine_enabled
+        fixed_horizon_only = (not self.enabled) and (not sleeve_only) and ai_engine == "macro_regime_council"
+        if (not self.enabled and not sleeve_only and not fixed_horizon_only) or not self.execution_service:
             return {"skipped": True, "reason": "disabled_or_no_execution_service"}
+        _sleeve_exit_modes = frozenset(
+            {
+                FIXED_HORIZON_MODE,
+                "equity_sma5_d1",
+                "equity_intraday_eod",
+                "d1_atr_trail",
+                "metals_m15_be65",
+                "metals_h4_ema20_trail",
+                "crypto_donchian_h4",
+                LONDON_GOLD_INTRADAY_MODE,
+                "ai_r_ratchet",
+            }
+        )
 
         now = clock.now()
         weekday = now.weekday()
@@ -189,7 +204,11 @@ class TrailingStopManager:
 
                 adjustments = []
                 for pos in open_positions:
-                    if fixed_horizon_only:
+                    if sleeve_only:
+                        pos_ov = parse_trailing_override(getattr(pos, "trailing_override_json", None))
+                        if str(pos_ov.get("mode") or "").strip().lower() not in _sleeve_exit_modes:
+                            continue
+                    elif fixed_horizon_only:
                         pos_ov = parse_trailing_override(getattr(pos, "trailing_override_json", None))
                         if pos_ov.get("mode") != FIXED_HORIZON_MODE:
                             continue

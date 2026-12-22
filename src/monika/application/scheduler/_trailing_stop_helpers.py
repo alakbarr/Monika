@@ -446,10 +446,16 @@ async def process_config_partial_tp1(
         from monika.core.primitives.async_locks import get_shared_ticket_lock
 
         ticket_int = int(pos.mt5_ticket)
+        pos_is_paper = bool(getattr(pos, "is_paper", False))
         ticket_lock: Any = None
         if exec_svc is not None and hasattr(exec_svc, "get_ticket_lock"):
             try:
-                raw_ticket_lock = exec_svc.get_ticket_lock(ticket_int)
+                getter = exec_svc.get_ticket_lock
+                sig = inspect.signature(getter)
+                accepts_paper = "is_paper" in sig.parameters or any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                )
+                raw_ticket_lock = getter(ticket_int, is_paper=pos_is_paper) if accepts_paper else getter(ticket_int)
             except Exception as lock_err:
                 logger.warning(
                     "[TrailingStopManager] Could not acquire ticket lock for partial TP1 #%s: %s",
@@ -459,13 +465,13 @@ async def process_config_partial_tp1(
                 return new_sl, reason
             if inspect.iscoroutine(raw_ticket_lock):
                 raw_ticket_lock.close()
-                ticket_lock = get_shared_ticket_lock(ticket_int)
+                ticket_lock = get_shared_ticket_lock(ticket_int, is_paper=pos_is_paper)
             elif hasattr(raw_ticket_lock, "__aenter__") and hasattr(raw_ticket_lock, "__aexit__"):
                 ticket_lock = raw_ticket_lock
             else:
-                ticket_lock = get_shared_ticket_lock(ticket_int)
+                ticket_lock = get_shared_ticket_lock(ticket_int, is_paper=pos_is_paper)
         else:
-            ticket_lock = get_shared_ticket_lock(ticket_int)
+            ticket_lock = get_shared_ticket_lock(ticket_int, is_paper=pos_is_paper)
         if tp1_plan["should_partial_close"] and callable(close_fn):
             async with ticket_lock:
                 # RC-31: Re-check shared registry & DB override inside re-entrant ticket_lock.
@@ -525,9 +531,15 @@ def _get_execution_lock(manager: Any, pos: Any) -> Any:
     from monika.core.primitives.async_locks import get_shared_ticket_lock
 
     ticket_key = int(getattr(pos, "mt5_ticket", None) or getattr(pos, "id", 0) or 0)
+    pos_is_paper = bool(getattr(pos, "is_paper", False))
     if hasattr(manager.execution_service, "get_ticket_lock"):
         try:
-            raw_lock = manager.execution_service.get_ticket_lock(ticket_key)
+            getter = manager.execution_service.get_ticket_lock
+            sig = inspect.signature(getter)
+            accepts_paper = "is_paper" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            )
+            raw_lock = getter(ticket_key, is_paper=pos_is_paper) if accepts_paper else getter(ticket_key)
             if hasattr(raw_lock, "__aenter__") and hasattr(raw_lock, "__aexit__"):
                 return raw_lock
             if asyncio.iscoroutine(raw_lock):
@@ -535,7 +547,7 @@ def _get_execution_lock(manager: Any, pos: Any) -> Any:
         except Exception as exc:
             logger.debug("TrailingStop ticket lock acquisition skipped: %s", exc)
     emulator_lock = getattr(manager.order_emulator, "_lock", None)
-    return emulator_lock if emulator_lock is not None else get_shared_ticket_lock(ticket_key)
+    return emulator_lock if emulator_lock is not None else get_shared_ticket_lock(ticket_key, is_paper=pos_is_paper)
 
 
 async def _sync_paper_trade_sl(_tsm: Any, manager: Any, session: Any, pos: Any, new_sl: float) -> None:

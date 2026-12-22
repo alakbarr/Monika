@@ -468,12 +468,21 @@ class OrderReconciler:
         self,
         session: Any,
         terminal_positions: List[dict],
+        *,
+        prefetched_deals: Optional[Dict[int, List[Any]]] = None,
+        prefetched_equity: Optional[float] = None,
     ) -> PositionReconcileStats:
         """
         Reconcile open positions in DB against active terminal positions.
         Detects position closures, external SL/TP/volume adjustments, and adopts untracked positions.
         """
-        return await _reconcile_positions_helper(self, session, terminal_positions)
+        return await _reconcile_positions_helper(
+            self,
+            session,
+            terminal_positions,
+            prefetched_deals=prefetched_deals,
+            prefetched_equity=prefetched_equity,
+        )
 
     async def reconcile_once(self, session: Optional[Any] = None) -> ReconcilePassStats:
         """
@@ -520,4 +529,104 @@ class OrderReconciler:
         logger.info("[OrderReconciler] Background loop stop requested")
 
 
-__all__ = ["OrderReconciler"]
+async def _fetch_deals_once(
+    reconciler: Any,
+    ticket: int,
+    symbol: Optional[str],
+    opened_at: Any,
+    now_utc: datetime,
+) -> List[Any]:
+    """Fetch broker closing deals for ``ticket`` once (with wide-window symbol fallback)."""
+    deals: List[Any] = []
+    try:
+        if reconciler.broker_adapter and hasattr(reconciler.broker_adapter, "get_deal_history"):
+            deals = list(await asyncio.wait_for(reconciler.broker_adapter.get_deal_history(ticket), timeout=10.0) or [])
+        elif reconciler.broker_adapter and hasattr(reconciler.broker_adapter, "get_deals"):
+            deals = list(await asyncio.wait_for(reconciler.broker_adapter.get_deals(ticket), timeout=10.0) or [])
+        elif reconciler.mt5_client and hasattr(reconciler.mt5_client, "_run"):
+            from monika.core.container import resolve_port
+
+            deals = list(
+                await asyncio.wait_for(
+                    resolve_port("broker_gateway_port", BrokerGatewayPort).fetch_terminal_deal_history(
+                        reconciler.mt5_client, ticket
+                    ),
+                    timeout=10.0,
+                )
+                or []
+            )
+    except Exception:
+        deals = []
+
+    if not deals and symbol:
+        try:
+            from datetime import timedelta
+
+            open_ref = opened_at or now_utc
+            if open_ref is not None and open_ref.tzinfo is None:
+                open_ref = open_ref.replace(tzinfo=timezone.utc)
+            since_dt = open_ref - timedelta(days=1) if open_ref is not None else None
+            until_dt = now_utc + timedelta(hours=1)
+            raw_sym_deals = None
+            if reconciler.broker_adapter and hasattr(reconciler.broker_adapter, "get_deal_history"):
+                raw_sym_deals = await asyncio.wait_for(
+                    reconciler.broker_adapter.get_deal_history(symbol=symbol, date_from=since_dt, date_to=until_dt),
+                    timeout=10.0,
+                )
+            elif reconciler.mt5_client and hasattr(reconciler.mt5_client, "get_deal_history"):
+                raw_sym_deals = await asyncio.wait_for(
+                    reconciler.mt5_client.get_deal_history(symbol=symbol, date_from=since_dt, date_to=until_dt),
+                    timeout=10.0,
+                )
+            if raw_sym_deals:
+                deals = [
+                    d
+                    for d in raw_sym_deals
+                    if getattr(d, "position_id", None) == ticket
+                    or getattr(d, "order", None) == ticket
+                    or (isinstance(d, dict) and (d.get("position_id") == ticket or d.get("order") == ticket))
+                ]
+        except Exception as wide_err:
+            logger.debug("OrderReconciler wide-window deal fallback skipped for #%s: %s", ticket, wide_err)
+    return deals
+
+
+async def fetch_close_deals_with_retry(
+    reconciler: Any,
+    ticket: int,
+    symbol: Optional[str] = None,
+    opened_at: Any = None,
+    *,
+    now_utc: Optional[datetime] = None,
+    max_attempts: int = 3,
+    retry_delay_seconds: float = 0.05,
+) -> List[Any]:
+    """Fetch broker closing deals outside DB write transactions, retrying up to ``max_attempts`` when empty."""
+    ref_now = now_utc or clock.now()
+    if ref_now.tzinfo is None:
+        ref_now = ref_now.replace(tzinfo=timezone.utc)
+    attempts = max(1, int(max_attempts))
+    for attempt in range(attempts):
+        deals = await _fetch_deals_once(reconciler, ticket, symbol, opened_at, ref_now)
+        if deals:
+            return deals
+        if attempt + 1 < attempts and retry_delay_seconds > 0.0:
+            await asyncio.sleep(retry_delay_seconds)
+    return []
+
+
+async def fetch_broker_equity(reconciler: Any) -> Optional[float]:
+    """Fetch broker account equity outside DB write transactions."""
+    try:
+        if reconciler.broker_adapter and hasattr(reconciler.broker_adapter, "get_account_info"):
+            acct = await reconciler.broker_adapter.get_account_info()
+            return acct.get("equity") if acct else None
+        if reconciler.mt5_client and hasattr(reconciler.mt5_client, "get_account_info"):
+            acct = await reconciler.mt5_client.get_account_info()
+            return acct.get("equity") if acct else None
+    except Exception as exc:
+        logger.debug("OrderReconciler equity lookup skipped: %s", exc)
+    return None
+
+
+__all__ = ["OrderReconciler", "fetch_broker_equity", "fetch_close_deals_with_retry"]

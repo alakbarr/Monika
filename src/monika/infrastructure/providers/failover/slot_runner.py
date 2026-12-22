@@ -108,6 +108,7 @@ async def handle_timeout_failure(
     safe_kwargs: dict[str, Any],
     timeout_err: Exception,
 ) -> tuple[bool, Any, Any, dict[str, Any]]:
+    eff_task_role = str(safe_kwargs.get("task_role") or wrapper.task_role)
     if (
         getattr(client, "supports_non_streaming", True)
         and provider.lower() != "gemini"
@@ -117,14 +118,23 @@ async def handle_timeout_failure(
     ):
         try:
             logger.info(
-                f"[{wrapper.task_role}] Stream timeout on {slot_name}/{model}, attempting 1x non-streaming fallback..."
+                f"[{eff_task_role}] Stream timeout on {slot_name}/{model}, attempting 1x non-streaming fallback..."
             )
             ns_kwargs = dict(safe_kwargs)
             ns_kwargs["stream"] = False
             ns_coro: Any = method(*safe_args, **ns_kwargs)
             ns_res = await asyncio.wait_for(ns_coro, timeout=25.0)
             if ns_res is not None:
-                record_slot_success(wrapper, client, slot_name, model, provider, method_name, timeout_err)
+                record_slot_success(
+                    wrapper,
+                    client,
+                    slot_name,
+                    model,
+                    provider,
+                    method_name,
+                    timeout_err,
+                    task_role=eff_task_role,
+                )
                 return True, ns_res, None, {}
         except Exception as ns_err:
             logger.debug(f"Non-streaming fallback failed: {ns_err}")
@@ -139,7 +149,9 @@ async def handle_timeout_failure(
     )
     last_error = f"Model {model} ({slot_name}) timed out in {method_name}{detail}"
     logger.warning(f"{last_error}. Trying next fallback...")
-    ProviderCircuitBreaker.record_provider_failure(provider, is_server_or_timeout=True, reason="timeout", model=model)
+    ProviderCircuitBreaker.record_provider_failure(
+        provider, is_server_or_timeout=True, reason="timeout", model=model, task_role=eff_task_role
+    )
     apply_slot_cooldown_backoff(wrapper, slot_name, model=model)
     last_failed_dict = {
         "slot": slot_name,
@@ -148,6 +160,68 @@ async def handle_timeout_failure(
         "detail": detail,
     }
     return False, None, last_error, last_failed_dict
+
+
+def _record_slot_circuit_and_blacklist(
+    wrapper: Any,
+    client: Any,
+    provider: str,
+    model: str,
+    reason: Any,
+    exc: Exception,
+    detail: str,
+    eff_task_role: str,
+) -> bool:
+    """Update lane-isolated circuit breaker, skipper, and model blacklist; return ``is_pool_exhausted``."""
+    from monika.infrastructure.providers.provider_failover_classifier import FailoverReason
+
+    is_server_or_timeout = reason in (
+        FailoverReason.SERVER_ERROR,
+        FailoverReason.NETWORK_TIMEOUT,
+        FailoverReason.NETWORK_CONNECTION,
+    )
+    is_pool_exhausted = bool(getattr(exc, "all_keys_exhausted", False))
+    if not is_pool_exhausted:
+        ProviderCircuitBreaker.record_provider_failure(
+            provider,
+            is_server_or_timeout=is_server_or_timeout,
+            reason=reason.value,
+            model=model,
+            task_role=eff_task_role,
+        )
+    failure_scope = scope_for_failover_reason(reason)
+    if failure_scope is not None:
+        is_billing_only = reason in (
+            FailoverReason.BILLING,
+            FailoverReason.BILLING_EXHAUSTED,
+            FailoverReason.BILLING_EXHAUSTION,
+            FailoverReason.HARD_QUOTA_EXHAUSTED,
+        )
+        wrapper._candidate_skipper.record_failure(
+            wrapper._identity_for_slot(provider, model, client),
+            failure_scope,
+            billing_only=is_billing_only,
+        )
+    if reason in (
+        FailoverReason.AUTH_PERMANENT,
+        FailoverReason.BILLING,
+        FailoverReason.BILLING_EXHAUSTED,
+        FailoverReason.BILLING_EXHAUSTION,
+        FailoverReason.HARD_QUOTA_EXHAUSTED,
+        FailoverReason.MODEL_ENTITLEMENT,
+        FailoverReason.MODEL_NOT_FOUND,
+    ):
+        cd_time = 7200.0 if reason.is_hard_quota_exhausted else 1800.0
+        ProviderCircuitBreaker.blacklist_model(
+            provider, model, reason=reason.value, duration=cd_time, task_role=eff_task_role
+        )
+        if reason == FailoverReason.MODEL_NOT_FOUND:
+            _schedule_debounced_404_alert(wrapper, provider, model, detail)
+        elif reason == FailoverReason.AUTH_PERMANENT and (
+            "validation_required" in detail.lower() or "verification" in detail.lower()
+        ):
+            _schedule_debounced_verification_alert(wrapper, provider, model, detail)
+    return is_pool_exhausted
 
 
 async def handle_slot_exception(
@@ -247,12 +321,15 @@ async def handle_slot_exception(
                 kwargs["max_tokens"] = min(kwargs["max_tokens"], ceiling)
             return True, slot_retries, None, None
 
+    eff_task_role = str(kwargs.get("task_role") or wrapper.task_role)
     if reason.is_hard_quota_exhausted:
         logger.error(
-            f"[{wrapper.task_role}] Hard quota / credits exhausted for {provider}/{model}. "
+            f"[{eff_task_role}] Hard quota / credits exhausted for {provider}/{model}. "
             f"Blacklisting model for 7200s and failing over immediately."
         )
-        ProviderCircuitBreaker.blacklist_model(provider, model, reason=reason.value, duration=7200.0)
+        ProviderCircuitBreaker.blacklist_model(
+            provider, model, reason=reason.value, duration=7200.0, task_role=eff_task_role
+        )
         wrapper._slot_cooldowns[slot_name] = time.time() + 7200.0
         cd_models = getattr(wrapper, "_slot_cooldown_models", None)
         if isinstance(cd_models, dict):
@@ -319,46 +396,9 @@ async def handle_slot_exception(
                 await asyncio.sleep(backoff)
             return True, slot_retries, None, None
 
-    is_server_or_timeout = reason in (
-        FailoverReason.SERVER_ERROR,
-        FailoverReason.NETWORK_TIMEOUT,
-        FailoverReason.NETWORK_CONNECTION,
+    is_pool_exhausted = _record_slot_circuit_and_blacklist(
+        wrapper, client, provider, model, reason, exc, detail, eff_task_role
     )
-    is_pool_exhausted = bool(getattr(exc, "all_keys_exhausted", False))
-    if not is_pool_exhausted:
-        ProviderCircuitBreaker.record_provider_failure(
-            provider, is_server_or_timeout=is_server_or_timeout, reason=reason.value, model=model
-        )
-    failure_scope = scope_for_failover_reason(reason)
-    if failure_scope is not None:
-        is_billing_only = reason in (
-            FailoverReason.BILLING,
-            FailoverReason.BILLING_EXHAUSTED,
-            FailoverReason.BILLING_EXHAUSTION,
-            FailoverReason.HARD_QUOTA_EXHAUSTED,
-        )
-        wrapper._candidate_skipper.record_failure(
-            wrapper._identity_for_slot(provider, model, client),
-            failure_scope,
-            billing_only=is_billing_only,
-        )
-    if reason in (
-        FailoverReason.AUTH_PERMANENT,
-        FailoverReason.BILLING,
-        FailoverReason.BILLING_EXHAUSTED,
-        FailoverReason.BILLING_EXHAUSTION,
-        FailoverReason.HARD_QUOTA_EXHAUSTED,
-        FailoverReason.MODEL_ENTITLEMENT,
-        FailoverReason.MODEL_NOT_FOUND,
-    ):
-        cd_time = 7200.0 if reason.is_hard_quota_exhausted else 1800.0
-        ProviderCircuitBreaker.blacklist_model(provider, model, reason=reason.value, duration=cd_time)
-        if reason == FailoverReason.MODEL_NOT_FOUND:
-            _schedule_debounced_404_alert(wrapper, provider, model, detail)
-        elif reason == FailoverReason.AUTH_PERMANENT and (
-            "validation_required" in detail.lower() or "verification" in detail.lower()
-        ):
-            _schedule_debounced_verification_alert(wrapper, provider, model, detail)
 
     if reason == FailoverReason.NETWORK_CONNECTION or "connection refused" in err_msg:
         EndpointBlackhole.blackhole_endpoint(model, ttl_seconds=30.0)
@@ -458,8 +498,14 @@ async def execute_with_fallback(wrapper: Any, method_name: str, *args: Any, **kw
 
     bypass_budget = kwargs.pop("_bypass_budget_check", False)
     explicit_timeout = kwargs.pop("_per_model_timeout", None)
-    is_budget_paused = wrapper._is_budget_paused_now(bypass_budget, bucket=wrapper._budget_bucket)
-    per_model_timeout = compute_per_model_timeout(wrapper.task_role, wrapper.role_config, method_name, explicit_timeout)
+    eff_task_role = str(kwargs.get("task_role") or wrapper.task_role)
+    eff_bucket = (
+        wrapper._resolve_budget_bucket(eff_task_role)
+        if eff_task_role != wrapper.task_role and hasattr(wrapper, "_resolve_budget_bucket")
+        else wrapper._budget_bucket
+    )
+    is_budget_paused = wrapper._is_budget_paused_now(bypass_budget, bucket=eff_bucket)
+    per_model_timeout = compute_per_model_timeout(eff_task_role, wrapper.role_config, method_name, explicit_timeout)
     models_to_try = resolve_candidate_models(wrapper)
 
     last_error: Any = None
@@ -495,7 +541,11 @@ async def execute_with_fallback(wrapper: Any, method_name: str, *args: Any, **kw
         )
         if not client:
             ProviderCircuitBreaker.record_provider_failure(
-                provider, is_server_or_timeout=False, reason="slot_client_unavailable", model=model
+                provider,
+                is_server_or_timeout=False,
+                reason="slot_client_unavailable",
+                model=model,
+                task_role=eff_task_role,
             )
             slot_err_msg = f"[{wrapper.task_role}] Slot {slot_name} client unavailable for {provider}/{model}"
             last_error = last_error or RuntimeError(slot_err_msg)
@@ -587,7 +637,15 @@ async def execute_with_fallback(wrapper: Any, method_name: str, *args: Any, **kw
                     result["model_used"] = model
 
                 record_slot_success(
-                    wrapper, client, slot_name, model, provider, method_name, last_error, prior_errors=prior_errors
+                    wrapper,
+                    client,
+                    slot_name,
+                    model,
+                    provider,
+                    method_name,
+                    last_error,
+                    prior_errors=prior_errors,
+                    task_role=eff_task_role,
                 )
                 await emit_plugin_hook(
                     "post_llm_call",

@@ -292,7 +292,8 @@ def _resolve_zoma_config(settings: Optional[Mapping[str, Any]]) -> dict[str, Any
     raw = analysis_cfg.get("zoma_visual_auditor") if isinstance(analysis_cfg, Mapping) else None
     cfg = raw if isinstance(raw, Mapping) else {}
     mode_raw = str(cfg.get("visual_conviction_sizing_mode", "shadow_telemetry") or "shadow_telemetry").strip().lower()
-    sizing_mode = "soft_sizing" if mode_raw == "soft_sizing" else "shadow_telemetry"
+    auto_promote_ok = bool(cfg.get("visual_conviction_auto_promote_approved", False))
+    sizing_mode = "soft_sizing" if (mode_raw == "soft_sizing" and auto_promote_ok) else "shadow_telemetry"
     raw_res = str(cfg.get("image_resolution", "medium") or "medium").strip().lower()
     img_resolution = raw_res if raw_res in ("low", "medium", "high") else "medium"
     raw_rpm = _finite_float(cfg.get("max_calls_per_minute"))

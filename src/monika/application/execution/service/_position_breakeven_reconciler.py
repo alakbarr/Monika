@@ -101,12 +101,14 @@ async def apply_immediate_breakeven(
                 if entry > 0
                 else entry
             )
-            ticket_lock = (
-                synchronizer.get_ticket_lock(int(ticket_id))
-                if (ticket_id is not None and hasattr(synchronizer, "get_ticket_lock"))
+            from monika.application.execution.service._ticket_lock_bridge import acquire_ticket_lock
+
+            be_lock_cm = (
+                acquire_ticket_lock(synchronizer, int(ticket_id), is_paper=bool(getattr(pos, "is_paper", False)))
+                if ticket_id is not None
                 else asyncio.Lock()
             )
-            async with ticket_lock:
+            async with be_lock_cm:
                 if hasattr(synchronizer, "_closing_tickets") and ticket_id in synchronizer._closing_tickets:
                     skipped.append({"ticket": ticket_id, "symbol": pos.symbol, "reason": "Position close in progress"})
                     continue

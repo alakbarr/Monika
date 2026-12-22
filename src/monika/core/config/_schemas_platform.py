@@ -211,7 +211,7 @@ class ConfidenceCalibrationConfig(SubscriptableConfig):
     check_interval_cycles: int = Field(default=10, ge=1)
     min_trades_for_calibration: int = Field(default=20, ge=1)
     decision_model_calibration_enabled: bool = True
-    decision_min_samples: int = Field(default=20, ge=1)
+    decision_min_samples: int = Field(default=50, ge=1)
 
 
 class DataQualityConfig(SubscriptableConfig):

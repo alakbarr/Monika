@@ -313,6 +313,7 @@ Monika/
 │       │   │   │   │   ├── specialist_synthesis.py
 │       │   │   │   │   └── verifiers.py
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _fundamental_brief_lock.py
 │       │   │   │   ├── fundamental_debate.py
 │       │   │   │   ├── fundamental_fallback.py
 │       │   │   │   ├── fundamental_stage.py
@@ -784,6 +785,7 @@ Monika/
 │       │   │   │   ├── _emergency_kill_helpers.py
 │       │   │   │   ├── _emergency_paper_close.py
 │       │   │   │   ├── _position_breakeven_reconciler.py
+│       │   │   │   ├── _ticket_lock_bridge.py
 │       │   │   │   ├── base.py
 │       │   │   │   ├── emergency_manager.py
 │       │   │   │   ├── fortress_pipeline.py
@@ -904,6 +906,7 @@ Monika/
 │       │   │   ├── _cycle_reporting.py
 │       │   │   ├── _decision_context_builders.py
 │       │   │   ├── _edge_calendar_and_expiry.py
+│       │   │   ├── _edge_runner_phases.py
 │       │   │   ├── _edge_strategy_evaluators.py
 │       │   │   ├── _graph_cycle_helpers.py
 │       │   │   ├── _graph_cycle_maintenance.py
@@ -3928,6 +3931,9 @@ Monika/
 │   │   │   ├── test_app_core_interfaces_wave7_100.py
 │   │   │   ├── test_app_wave5_gap_closure_100.py
 │   │   │   ├── test_bulkhead_isolation.py
+│   │   │   ├── test_commit1_calib_lanes.py
+│   │   │   ├── test_commit1_quant_sleeves.py
+│   │   │   ├── test_commit1_safety_locks.py
 │   │   │   ├── test_data_integrity_app_remediation.py
 │   │   │   ├── test_hitl_mt5_pnl_integrity_regressions.py
 │   │   │   ├── test_incident_2026_12_09_regressions.py
@@ -3992,6 +3998,7 @@ Monika/
 │   │   │   │   ├── test_fast_yaml_and_migrations.py
 │   │   │   │   ├── test_file_lock.py
 │   │   │   │   ├── test_hybrid_core_primitives.py
+│   │   │   │   ├── test_hybrid_v5_contracts.py
 │   │   │   │   ├── test_key_validator.py
 │   │   │   │   ├── test_migrations.py
 │   │   │   │   ├── test_mission_contracts_and_profile_specs.py
@@ -4969,4 +4976,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4470
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4477

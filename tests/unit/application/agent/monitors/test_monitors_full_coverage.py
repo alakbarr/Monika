@@ -475,7 +475,12 @@ async def test_drawdown_monitor_all_paths(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(drawdown_monitor, "datetime", _FakeDT)
 
     agent2 = _make_shutdown_agent(cycles=20)
-    agent2.settings = {"trading": {"risk": {"max_daily_drawdown_percent": 4.0}}}
+    agent2.settings = {
+        "trading": {
+            "paper_trading": {"enabled": False},
+            "risk": {"max_daily_drawdown_percent": 4.0},
+        }
+    }
     agent2.execution_service = None
     step = {"n": 0}
 

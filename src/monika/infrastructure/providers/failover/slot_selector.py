@@ -205,11 +205,12 @@ def resolve_slot_provider_if_usable(
             logger.debug(f"[{wrapper.task_role}] Skipping {slot_name} '{model}' — {skip_err}")
             return None, skip_err
 
-    if not ProviderCircuitBreaker.is_provider_available(provider, model=model):
-        logger.info(f"[{wrapper.task_role}] Skipping {slot_name} '{model}' — provider '{provider}' circuit is OPEN")
+    eff_task_role = str(kwargs.get("task_role") or wrapper.task_role)
+    if not ProviderCircuitBreaker.is_provider_available(provider, model=model, task_role=eff_task_role):
+        logger.info(f"[{eff_task_role}] Skipping {slot_name} '{model}' — provider '{provider}' circuit is OPEN")
         return None, None
-    if ProviderCircuitBreaker.is_model_blacklisted(provider, model):
-        logger.info(f"[{wrapper.task_role}] Skipping {slot_name} '{model}' — model is blacklisted")
+    if ProviderCircuitBreaker.is_model_blacklisted(provider, model, task_role=eff_task_role):
+        logger.info(f"[{eff_task_role}] Skipping {slot_name} '{model}' — model is blacklisted")
         return None, None
     if EndpointBlackhole.is_blackholed(model) or EndpointBlackhole.is_blackholed(provider):
         logger.info(f"[{wrapper.task_role}] Skipping {slot_name} '{model}' — endpoint/model is blackholed")
@@ -364,11 +365,14 @@ def record_slot_success(
     method_name: str,
     last_error: Any,
     prior_errors: Optional[list[str]] = None,
+    *,
+    task_role: Optional[str] = None,
 ) -> None:
+    eff_task_role = str(task_role or wrapper.task_role)
     wrapper.model = model
     wrapper._active_slot = slot_name
     wrapper.thinking_level = getattr(client, "thinking_level", wrapper.thinking_level)
-    ProviderCircuitBreaker.record_provider_success(provider, model=model)
+    ProviderCircuitBreaker.record_provider_success(provider, model=model, task_role=eff_task_role)
     wrapper._candidate_skipper.record_success(wrapper._identity_for_slot(provider, model, client))
     wrapper._slot_backoff_count[slot_name] = 0
     wrapper._slot_cooldowns.pop(slot_name, None)

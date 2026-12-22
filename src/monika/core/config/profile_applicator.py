@@ -151,6 +151,27 @@ _DECISION_MICRO_ROLES = frozenset(
         "decision_exit_prescreen",
     }
 )
+NATIVE_DECISION_MODEL_CHAIN: tuple[str, ...] = (
+    "gemini-decision-2",
+    "gemini-decision-1",
+    "opencode/jev-1.13-free",
+)
+
+
+def _is_native_decision_model(model_id: Any) -> bool:
+    if not isinstance(model_id, str):
+        return False
+    lower = model_id.strip().lower()
+    if not lower:
+        return False
+    return (
+        lower.startswith("gemini-decision-")
+        or lower.startswith("google/gemini-decision-")
+        or lower.startswith("opencode/jev-")
+        or lower.startswith("typesafe/jev-")
+        or lower.startswith("jev-")
+    )
+
 
 # Built-in provider name heuristics ONLY for cross-router/direct prefix matching when a provider has no custom models
 _PROVIDER_PREFIX_HINTS: dict[str, tuple[str, ...]] = {
@@ -498,15 +519,6 @@ class ProfileApplicator:
             snap, [p for p in ("gemini", "openai", "groq", *fast_order) if normalized_provs.get(p)], "transcription"
         )
 
-        # Preserve specific dedicated Groq fast/heavy defaults when only groq is enabled
-        decision_primary = fast_primary
-        decision_fallback = fast_fallback
-        if normalized_provs.get("gemini"):
-            # Decision roles use the fast Gemini lite model by default when Gemini is available
-            gem_fast_p, gem_fast_fb = _select_provider_pair(snap, ["gemini"], "fast")
-            decision_primary = "gemini-3.1-flash-lite" if "gemini-3.1-flash-lite" in snap.model_index else gem_fast_p
-            decision_fallback = gem_fast_fb or fast_fallback
-
         task_roles_config: dict[str, Any] = {}
         for role in ALL_TASK_ROLES:
             if role == "chat_fast":
@@ -544,7 +556,26 @@ class ProfileApplicator:
                 tokens = 8192 if role in {"repo_researcher", "cua_desktop_operator"} else 4096
                 temp = 0.1 if "debate" in role else 0.0
             elif role in _DECISION_MICRO_ROLES:
-                p_mod, fb_mod, tokens, temp = decision_primary, decision_fallback, 1024, 0.0
+                if normalized_provs.get("gemini"):
+                    role_entry: dict[str, Any] = {
+                        "primary": NATIVE_DECISION_MODEL_CHAIN[0],
+                        "fallback_1": NATIVE_DECISION_MODEL_CHAIN[1],
+                        "max_tokens": 1024,
+                        "temperature": 0.0,
+                    }
+                    if normalized_provs.get("opencode"):
+                        role_entry["fallback_2"] = NATIVE_DECISION_MODEL_CHAIN[2]
+                    task_roles_config[role] = role_entry
+                    continue
+                if normalized_provs.get("opencode"):
+                    task_roles_config[role] = {
+                        "primary": NATIVE_DECISION_MODEL_CHAIN[2],
+                        "fallback_1": fast_fallback,
+                        "max_tokens": 1024,
+                        "temperature": 0.0,
+                    }
+                    continue
+                p_mod, fb_mod, tokens, temp = fast_primary, fast_fallback, 1024, 0.0
             else:
                 p_mod, fb_mod = fast_primary, fast_fallback
                 tokens = (
@@ -584,6 +615,39 @@ class ProfileApplicator:
         from monika.core.config.atomic_writer import AtomicConfigWriter
 
         new_roles = cls.build_task_roles_config(profile_key, available_providers)
+        # Preserve any existing native Decision Model role chain in settings.yaml
+        # so applying profiles never overwrites decision roles with generative chat models.
+        try:
+            if os.path.exists(settings_path):
+                import yaml
+
+                with open(settings_path, encoding="utf-8") as fh:
+                    existing = yaml.safe_load(fh)
+                existing_roles = (
+                    existing.get("llm", {}).get("task_roles", {})
+                    if isinstance(existing, dict) and isinstance(existing.get("llm"), dict)
+                    else {}
+                )
+                if isinstance(existing_roles, dict):
+                    provs_map = (
+                        available_providers if available_providers is not None else cls.detect_available_providers()
+                    )
+                    norm_provs = {
+                        ("ninerouter" if k in ("9router", "nine_router", "9r") else k.strip().lower()): bool(v)
+                        for k, v in provs_map.items()
+                    }
+                    for d_role in _DECISION_MICRO_ROLES:
+                        prev = existing_roles.get(d_role)
+                        if isinstance(prev, dict) and _is_native_decision_model(prev.get("primary")):
+                            p_low = str(prev.get("primary") or "").strip().lower()
+                            needs_gemini = p_low.startswith(("gemini-decision-", "google/gemini-decision-"))
+                            needs_opencode = p_low.startswith(("opencode/jev-", "typesafe/jev-", "jev-"))
+                            if (needs_gemini and norm_provs.get("gemini")) or (
+                                needs_opencode and norm_provs.get("opencode")
+                            ):
+                                new_roles[d_role] = dict(prev)
+        except Exception as exc:
+            logger.debug("Skipping existing decision-role preservation on %s: %s", settings_path, exc)
         payload = {"llm": {"active_profile": profile_key, "task_roles": new_roles}}
         try:
             AtomicConfigWriter.update_in_place(settings_path, payload, create_backup=True)

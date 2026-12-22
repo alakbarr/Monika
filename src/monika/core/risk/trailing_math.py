@@ -317,6 +317,7 @@ def is_exempt_news_sl_modification(
         FIXED_HORIZON_MODE,
         "equity_sma5_d1",
         "equity_intraday_eod",
+        "d1_atr_trail",
         "metals_h4_ema20_trail",
         "crypto_donchian_h4",
         LONDON_GOLD_INTRADAY_MODE,

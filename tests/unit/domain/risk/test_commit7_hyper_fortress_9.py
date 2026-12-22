@@ -291,7 +291,37 @@ async def test_e8_e5_e3_strategies_track1_cutoff_and_mt5_guards() -> None:
         close=prev_c + 6.0,
         volume=100_000.0,
     )
-    with patch.object(e8, "get_historical_candles", AsyncMock(return_value=[*base_d1, today_bar])):
+    spx_d1 = [
+        CandleDict(
+            timestamp=datetime(2026, 4, 15, 0, 0, tzinfo=timezone.utc) + timedelta(days=i),
+            open=5000.0,
+            high=5025.0,
+            low=4975.0,
+            close=5000.0,
+            volume=1000.0,
+        )
+        for i in range(30)
+    ]
+    spx_today = CandleDict(
+        timestamp=datetime(2026, 6, 1, 13, 30, tzinfo=timezone.utc),
+        open=5000.0,
+        high=5010.0,
+        low=4990.0,
+        close=5000.0,
+        volume=1000.0,
+    )
+
+    async def _e8_bars(_sess: object, sym: str, *_a: object, **_k: object) -> list[CandleDict]:
+        return [*spx_d1, spx_today] if sym == "US500" else [*base_d1, today_bar]
+
+    vix_e8 = [{"date": "2026-06-01", "close": 22.0}, {"date": "2026-05-29", "close": 22.0}]
+    with (
+        patch.object(e8, "get_historical_candles", _e8_bars),
+        patch(
+            "monika.application.analysis.strategies.equity_gap_fade_bear_short.get_macro_data_port",
+            return_value=SimpleNamespace(get_vix_series=AsyncMock(return_value=vix_e8)),
+        ),
+    ):
         sig_e8 = await e8.evaluate(None, "#AAPL", {}, as_of=on_time_et)
     assert sig_e8.valid is True and sig_e8.direction == "sell"
     assert "mean_reversion" not in sig_e8.tags and "trend" not in sig_e8.tags
@@ -302,7 +332,11 @@ async def test_e8_e5_e3_strategies_track1_cutoff_and_mt5_guards() -> None:
     fake_yields = [
         {"date": now_e5 - timedelta(days=1 + i), "tenor": "10Y", "yield_percent": 4.8 - i * 0.02} for i in range(55)
     ]
-    fake_macro = SimpleNamespace(get_treasury_yields=AsyncMock(return_value=fake_yields))
+    vix_calm = [{"date": now_e5 - timedelta(days=i), "close": 16.0} for i in range(8)]
+    fake_macro = SimpleNamespace(
+        get_treasury_yields=AsyncMock(return_value=fake_yields),
+        get_vix_series=AsyncMock(return_value=vix_calm),
+    )
     fx_bars = [
         CandleDict(
             timestamp=now_e5 - timedelta(days=75 - i),
@@ -326,16 +360,27 @@ async def test_e8_e5_e3_strategies_track1_cutoff_and_mt5_guards() -> None:
     e3 = CryptoAsymmetricTrendStrategy({})
     cry_bars = [
         CandleDict(
-            timestamp=now_e5 - timedelta(days=120 - i),
+            timestamp=now_e5 - timedelta(days=210 - i),
             open=100.0 + i * 1.5 + (i % 5) * 0.4,
             high=103.0 + i * 1.5 + (i % 5) * 0.4,
             low=98.0 + i * 1.5 + (i % 5) * 0.4,
             close=101.0 + i * 1.5 + (i % 5) * 0.4,
             volume=5000.0,
         )
-        for i in range(120)
+        for i in range(210)
     ]
-    with patch.object(e3, "get_historical_candles", AsyncMock(return_value=cry_bars)):
+    dxy_e3 = [{"date": now_e5 - timedelta(days=i), "close": 100.0} for i in range(55)]
+    macro_e3 = SimpleNamespace(
+        get_vix_series=AsyncMock(return_value=vix_calm),
+        get_latest_dxy=AsyncMock(return_value=dxy_e3),
+    )
+    with (
+        patch.object(e3, "get_historical_candles", AsyncMock(return_value=cry_bars)),
+        patch(
+            "monika.application.analysis.strategies.crypto_asymmetric_trend.get_macro_data_port",
+            return_value=macro_e3,
+        ),
+    ):
         sig_e3 = await e3.evaluate(None, "SOLUSD", {}, as_of=now_e5)
     assert sig_e3.valid is True and sig_e3.direction == "buy"
     assert sig_e3.meta["trailing_override"]["max_hold_calendar_days"] == 45

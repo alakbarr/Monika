@@ -9,10 +9,14 @@ Macro-Regime Council trading cycles.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
 import logging
 from typing import Any, Optional
 
+from monika.application.analysis.stages._fundamental_brief_lock import (
+    get_fundamental_brief_lock,
+    is_brief_fresh,
+    resolve_brief_reuse_hours,
+)
 from monika.application.scheduler import wall_clock
 from monika.core.config.strategy_profiles import is_macro_regime_council_mode
 import monika.core.primitives.clock as clock
@@ -45,7 +49,7 @@ class MacroBriefScheduler:
         self.fundamental_stage = fundamental_stage
         self.telegram_bot = telegram_bot
         self._startup_delay_seconds = max(0.0, float(startup_delay_seconds))
-        self._brief_lock = asyncio.Lock()
+        self._brief_lock = get_fundamental_brief_lock()
         self._running = False
         self._stop_event = asyncio.Event()
         self._initial_scrape_complete: Optional[asyncio.Event] = None
@@ -82,17 +86,7 @@ class MacroBriefScheduler:
             if data_port is None:
                 return False
             brief = await data_port.get_latest_fundamental_brief()
-            if not isinstance(brief, dict):
-                return False
-            gen_at = brief.get("generated_at")
-            if isinstance(gen_at, str):
-                gen_at = datetime.fromisoformat(gen_at.replace("Z", "+00:00"))
-            if not isinstance(gen_at, datetime):
-                return False
-            if gen_at.tzinfo is None:
-                gen_at = gen_at.replace(tzinfo=timezone.utc)
-            age_hours = max(0.0, (clock.now() - gen_at).total_seconds() / 3600.0)
-            return age_hours <= max_age_hours
+            return is_brief_fresh(brief, max_age_hours, now=clock.now())
 
     async def run_once(self, *, forced: bool = False, trigger: str = "scheduled") -> dict[str, Any]:
         """Execute a single Global Macro Brief synthesis run under `_brief_lock`."""
@@ -109,14 +103,14 @@ class MacroBriefScheduler:
                 return {"success": False, "error": "FundamentalStage unavailable"}
 
             store = _market_store()
-            async with store.open_tx(read_only=False) as tx:
+            async with store.open_tx(read_only=True) as tx:
                 budget_paused = await store.is_ai_budget_paused(settings=self.settings, tx=tx)
-                if budget_paused and not forced:
-                    logger.warning("[MacroBriefScheduler] AI budget paused; skipping scheduled Global Macro Brief.")
-                    return {"success": False, "skipped": True, "reason": "ai_budget_paused"}
+            if budget_paused and not forced:
+                logger.warning("[MacroBriefScheduler] AI budget paused; skipping scheduled Global Macro Brief.")
+                return {"success": False, "skipped": True, "reason": "ai_budget_paused"}
 
-                logger.info(f"[MacroBriefScheduler] Generating Global Macro Fundamental Brief (trigger={trigger})...")
-                res = await stage.run(tx, forced=forced)
+            logger.info(f"[MacroBriefScheduler] Generating Global Macro Fundamental Brief (trigger={trigger})...")
+            res = await stage.run(None, forced=forced)
             brief_id = res.get("brief_id") if isinstance(res, dict) else None
 
             try:
@@ -183,14 +177,7 @@ class MacroBriefScheduler:
                     if not await wait_cancellable_event(ev, timeout=90.0, stop_events=(self._stop_event,)):
                         return
             try:
-                dq_cfg = self.settings.get("data_quality", {}) if isinstance(self.settings, dict) else {}
-                tr_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}
-                max_age = float(
-                    dq_cfg.get("brief_validity_hours")
-                    or dq_cfg.get("max_brief_age_analysis_hours")
-                    or tr_cfg.get("brief_max_age_hours")
-                    or 12.0
-                )
+                max_age = resolve_brief_reuse_hours(self.settings, default=2.0)
                 if not await self._has_fresh_brief(max_age):
                     await self.run_once(forced=True, trigger="startup_catchup")
             except asyncio.CancelledError:

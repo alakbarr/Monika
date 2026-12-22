@@ -141,7 +141,17 @@ async def test_london_gold_breakout_evaluation():
     async def _fetch_gold(*_args, timeframe="H1", **_kw):
         return d1_bars if str(timeframe).upper() == "D1" else candles
 
-    with patch.object(strat, "get_historical_candles", side_effect=_fetch_gold):
+    from types import SimpleNamespace
+
+    dxy_rows = [{"date": (t_8 - timedelta(days=i)).isoformat(), "close": 100.0} for i in range(55)]
+    fake_macro = SimpleNamespace(get_latest_dxy=AsyncMock(return_value=dxy_rows))
+    with (
+        patch.object(strat, "get_historical_candles", side_effect=_fetch_gold),
+        patch(
+            "monika.application.analysis.strategies.london_gold_breakout.get_macro_data_port",
+            return_value=fake_macro,
+        ),
+    ):
         sig_gold = await strat.evaluate(session, "XAUUSD", as_of=t_8)
         assert isinstance(sig_gold, EdgeSignal)
         assert sig_gold.valid is True

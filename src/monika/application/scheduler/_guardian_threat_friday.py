@@ -37,11 +37,19 @@ async def check_friday_close_protection(guardian: Any) -> dict:
     current_is_paper = bool(get_paper_trading_config(guardian.settings).get("enabled", True))
     store = _pg._trade_store()
     async with _pg.get_session() as session:
-        open_positions: list[Any] = await store.list_positions_by_status(
-            statuses=["open"],
-            is_paper=current_is_paper,
-            tx=session,
-        )
+        # Unconditional live protection: when paper_trading.enabled is True, still load ALL open
+        # positions (both paper AND any remaining live is_paper=False positions).
+        if current_is_paper:
+            open_positions: list[Any] = await store.list_positions_by_status(
+                statuses=["open"],
+                tx=session,
+            )
+        else:
+            open_positions = await store.list_positions_by_status(
+                statuses=["open"],
+                is_paper=False,
+                tx=session,
+            )
 
         raw_exempted = weekend_cfg.get("exempted_symbols") or ["BTCUSD", "ETHUSD"]
         exempted = {s.upper() for s in raw_exempted}
@@ -52,7 +60,7 @@ async def check_friday_close_protection(guardian: Any) -> dict:
         at_risk = []
         for p in open_positions:
             p_is_paper = getattr(p, "is_paper", None)
-            if isinstance(p_is_paper, bool) and p_is_paper != current_is_paper:
+            if not current_is_paper and isinstance(p_is_paper, bool) and p_is_paper:
                 continue
             if (p.symbol or "").upper() in exempted:
                 continue

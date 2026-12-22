@@ -472,6 +472,8 @@ FACTUAL_HAZARD_DECISION_KEYS: frozenset[str] = frozenset(
         "has_short_squeeze_catalyst",
         "has_execution_trap",
         "sr_wall_blocking",
+        "sl_wick_trap",
+        "severe_chop_whipsaw",
         "has_fatal_flaw",
     }
 )

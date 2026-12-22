@@ -231,6 +231,7 @@ class MetalsDonchianTrendStrategy(EdgeStrategy):
                 "intermarket_macro_gate_passed": True,
                 "macro_gate_telemetry": gate_telemetry,
                 "pretrade_profile": "metals_h4_don20",
+                "regime": "metals_donchian_bull",
                 "prox_52w": round(prox_52w, 4),
                 "atr": round(h4_atr, 4),
                 "trailing_override": {
@@ -238,6 +239,7 @@ class MetalsDonchianTrendStrategy(EdgeStrategy):
                     "trail_trigger_r": trail_trigger_r,
                     "trail_ema_period": 20,
                     "trail_atr_mult": 0.5,
+                    "allow_breakeven": False,
                     "max_hold_hours": max_hold_hours,
                     "skip_trade_plan": True,
                     "exempt_friday_close": True,

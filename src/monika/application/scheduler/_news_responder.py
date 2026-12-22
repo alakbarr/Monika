@@ -494,7 +494,14 @@ async def tighten_sl_on_breaking_news(watcher: Any, affected_symbols: list[str])
                 should_tighten = False
                 new_sl: Optional[float] = None
                 if current_price is not None:
-                    decimals = 2 if any(c in pos.symbol.upper() for c in ("XAU", "BTC", "ETH", "JPY")) else 5
+                    from monika.domain.risk.instruments.instruments import get_instrument_spec
+
+                    spec = get_instrument_spec(pos.symbol)
+                    decimals = (
+                        int(spec.digits)
+                        if spec is not None and isinstance(getattr(spec, "digits", None), int) and spec.digits >= 0
+                        else (2 if any(c in pos.symbol.upper() for c in ("XAU", "BTC", "ETH", "JPY")) else 5)
+                    )
                     if direction == "buy" and current_price > (entry + spread_buffer):
                         target_sl = round(entry + spread_buffer, decimals)
                         if current_sl is None or current_sl < target_sl:

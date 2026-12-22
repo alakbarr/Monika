@@ -508,14 +508,38 @@ class PostReleaseAnalyzer:
                 )
                 return
 
-            pa_results = await self._per_asset.run_all(
-                session_factory=_gs,
-                symbols=symbols,  # Only affected symbols
-                is_secondary=True,
-                use_session_trigger_client=True,
-                extra_context=context,
-                skip_cooldown=True,
-            )
+            from monika.application.agent.turn_lease_manager import SymbolTurnLeaseManager
+
+            lease_mgr = SymbolTurnLeaseManager.get_instance()
+            holder_id = f"post_release_{id(events)}"
+            acquired_symbols: list[str] = []
+            try:
+                for sym in symbols:
+                    if await lease_mgr.acquire_lease(sym, holder_id=holder_id, track_mode="ai"):
+                        acquired_symbols.append(sym)
+                    else:
+                        await lease_mgr.coalesce_event(
+                            sym,
+                            event_text=context[:500],
+                            sender=holder_id,
+                            track_mode="ai",
+                        )
+                        logger.info(f"[PostReleaseAnalyzer] Coalesced release event for {sym}; active AI lease held.")
+                if not acquired_symbols:
+                    logger.info("[PostReleaseAnalyzer] All affected symbols currently leased; skipping duplicate run.")
+                    return
+
+                pa_results = await self._per_asset.run_all(
+                    session_factory=_gs,
+                    symbols=acquired_symbols,  # Only leased symbols
+                    is_secondary=True,
+                    use_session_trigger_client=True,
+                    extra_context=context,
+                    skip_cooldown=True,
+                )
+            finally:
+                for sym in acquired_symbols:
+                    await lease_mgr.release_lease(sym, holder_id=holder_id, track_mode="ai")
 
             actionable = [
                 (sym, r)

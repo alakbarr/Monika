@@ -11,6 +11,7 @@ from typing import Any, Mapping, Optional
 from zoneinfo import ZoneInfo
 
 from monika.core.validation.market_calendar import is_nyse_holiday
+from monika.domain.market.currency_utils import get_symbol_currencies
 from monika.domain.market.instrument_identity import EQUITY_YAHOO_TICKER_MAP, canonical_symbol
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.macro_data_port import get_macro_data_port
@@ -22,8 +23,9 @@ _EQUITY_SLEEVES: frozenset[str] = frozenset(
     {"connors_rsi2_equity", "equity_intraday_gap_fade", "equity_gap_fade_bear_short"}
 )
 _MACRO_SENSITIVE_SLEEVES: frozenset[str] = frozenset(
-    {"index_ibs_pullback", "metals_donchian_trend", "london_gold_breakout"}
+    {"index_ibs_pullback", "metals_donchian_trend", "london_gold_breakout", "fx_yield_carry_jpy"}
 )
+_BLACKOUT_CURRENCIES: frozenset[str] = frozenset({"USD", "JPY", "EUR", "GBP", "AUD", "CAD", "CHF", "NZD"})
 _TIER1_MACRO_KEYWORDS: tuple[str, ...] = (
     "FOMC",
     "FED ",
@@ -41,6 +43,10 @@ _TIER1_MACRO_KEYWORDS: tuple[str, ...] = (
     "ECB",
     "BOE",
     "BOJ",
+    "RBA",
+    "BOC",
+    "SNB",
+    "RBNZ",
     "GDP",
     "UNEMPLOYMENT",
 )
@@ -130,17 +136,19 @@ async def check_deterministic_calendar_blackout(
                 if any(re.search(rf"\b{re.escape(tok)}\b", ev_name) for tok in tokens):
                     return True, f"EQ_EARN blackout ±24h ({ev.get('event_name')})"
         if is_macro_sensitive:
+            matched_ccys = list(dict.fromkeys(c for c in get_symbol_currencies(symbol) if c in _BLACKOUT_CURRENCIES))
+            query_ccys = matched_ccys or ["USD"]
             events = await eff_port.get_economic_calendar(
                 start_time=utc_now - timedelta(hours=2),
                 end_time=utc_now + timedelta(hours=2),
-                currencies=["USD"],
+                currencies=query_ccys,
                 impacts=["high", "High", "HIGH"],
             )
             for ev in events or []:
                 ev_name = str(ev.get("event_name") or "")
                 ev_upper = ev_name.upper()
                 if any(kw in ev_upper for kw in _TIER1_MACRO_KEYWORDS):
-                    return True, f"Tier-1 USD macro blackout ±2h ({ev_name})"
+                    return True, f"Tier-1 {'/'.join(query_ccys)} macro blackout ±2h ({ev_name})"
     except asyncio.CancelledError:
         raise
     except Exception as exc:

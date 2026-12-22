@@ -77,13 +77,17 @@ class PositionExitReviewer:
         results = []
         now = clock.now()
         async with get_session() as session:
-            raw_positions: list[Any] = await _risk_store().list_open_positions(is_paper=current_is_paper, tx=session)
-            open_positions = [
-                p
-                for p in raw_positions
-                if not isinstance(getattr(p, "is_paper", None), bool)
-                or getattr(p, "is_paper", None) == current_is_paper
-            ]
+            # Unconditional live protection: include live is_paper=False positions even if paper mode is active.
+            if current_is_paper:
+                raw_positions: list[Any] = await _risk_store().list_open_positions(tx=session)
+                open_positions = list(raw_positions)
+            else:
+                raw_positions = await _risk_store().list_open_positions(is_paper=False, tx=session)
+                open_positions = [
+                    p
+                    for p in raw_positions
+                    if not isinstance(getattr(p, "is_paper", None), bool) or not getattr(p, "is_paper", None)
+                ]
             if not open_positions:
                 return results
 

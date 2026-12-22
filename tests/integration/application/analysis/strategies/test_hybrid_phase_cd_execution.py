@@ -516,6 +516,13 @@ async def test_closed_bars_and_london_gold_breakout_window_6_to_9(db_session):
             )
         )
 
+    # Seed 55 causal DXY rows for LondonGoldBreakout DXY/SMA50 regime filter
+    from monika.infrastructure.database.models import DXYData
+
+    for d_back in range(55, 0, -1):
+        dxy_dt = now_915.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=d_back)
+        db_session.add(DXYData(date=dxy_dt, close=100.0))
+
     # Forming 09:00 UTC bar (bearish reversal) MUST be ignored by closed_only=True
     db_session.add(
         PriceOHLCV(

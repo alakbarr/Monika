@@ -17,6 +17,12 @@ from monika.application.scheduler._edge_calendar_and_expiry import (
     compute_leg_force_close_iso,
     run_penta_calendar_and_cognitive_audit,
 )
+from monika.application.scheduler._edge_runner_phases import (
+    attach_signal_regime,
+    compute_candidate_direction_weights,
+    filter_orthogonal_priority_dedup,
+    partition_us_equity_conflicts,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -31,8 +37,6 @@ _PENTA_SLEEVES: tuple[str, ...] = (
     "fx_yield_carry_jpy",
     "crypto_asymmetric_trend",
 )
-_US_EQ_LONG_IDS: frozenset[str] = frozenset({"connors_rsi2_equity", "equity_intraday_gap_fade"})
-_US_EQ_SHORT_IDS: frozenset[str] = frozenset({"equity_gap_fade_bear_short"})
 
 
 async def arbitrate_and_route_candidates(
@@ -46,12 +50,12 @@ async def arbitrate_and_route_candidates(
     """De-duplicate per-symbol candidate signals, arbitrate conflicts, and route selected signals."""
     from monika.application.scheduler import edge_strategy_runner as _esr
 
-    batch_sids = {c.strategy_id for c in candidates}
-    if (batch_sids & _US_EQ_LONG_IDS) and (batch_sids & _US_EQ_SHORT_IDS):
+    candidates, suppressed_conflict_sids = partition_us_equity_conflicts(candidates)
+    if suppressed_conflict_sids:
         _esr.logger.warning(
-            f"[ParallelQuant] Suppressing opposite-direction US equity batch conflict on {symbol}: {sorted(batch_sids)}"
+            f"[ParallelQuant] Suppressing opposite-direction US equity batch conflict on {symbol}: "
+            f"{suppressed_conflict_sids}"
         )
-        candidates = [c for c in candidates if c.strategy_id not in (_US_EQ_LONG_IDS | _US_EQ_SHORT_IDS)]
         if not candidates:
             return
 
@@ -61,23 +65,14 @@ async def arbitrate_and_route_candidates(
         sell_candidates = [c for c in candidates if (c.direction or "").lower() == "sell"]
 
         decay_mon = _esr.get_strategy_decay_monitor()
-
-        def _get_strat_weight(s: EdgeSignal) -> float:
-            health = decay_mon.get_health(s.strategy_id)
-            state_val = getattr(health.state, "value", _esr.DecayState.ACTIVE.value).lower()
-            multiplier = 1.0
-            if state_val in (_esr.DecayState.MONITORING.value.lower(), "incubating"):
-                multiplier = 0.8
-            elif state_val in (_esr.DecayState.DECAYED.value.lower(), "degraded"):
-                multiplier = 0.5
-            return float(s.confidence or 0.5) * multiplier
-
-        w_buy = sum(_get_strat_weight(c) for c in buy_candidates)
-        w_sell = sum(_get_strat_weight(c) for c in sell_candidates)
-        total_w = w_buy + w_sell
-
-        buy_ratio = w_buy / total_w if total_w > 0 else 0.5
-        sell_ratio = w_sell / total_w if total_w > 0 else 0.5
+        w_buy, w_sell, buy_ratio, sell_ratio = compute_candidate_direction_weights(
+            buy_candidates,
+            sell_candidates,
+            decay_mon,
+            monitoring_states=(_esr.DecayState.MONITORING.value.lower(), "incubating"),
+            decayed_states=(_esr.DecayState.DECAYED.value.lower(), "degraded"),
+            default_state=_esr.DecayState.ACTIVE.value,
+        )
 
         if buy_ratio >= 0.70 and (w_buy - w_sell) >= 0.35:
             candidates = buy_candidates
@@ -132,15 +127,7 @@ async def arbitrate_and_route_candidates(
             for c in candidates
         )
         if orthogonal_multi:
-            # S1 > S5 priority dedup on the same equity symbol
-            present_sids = {c.strategy_id for c in ranked}
-            if "connors_rsi2_equity" in present_sids and "equity_intraday_gap_fade" in present_sids:
-                ranked = [c for c in ranked if c.strategy_id != "equity_intraday_gap_fade"]
-            seen_sids: set[str] = set()
-            for sig_item in ranked:
-                if sig_item.strategy_id not in seen_sids:
-                    seen_sids.add(sig_item.strategy_id)
-                    signals_to_route.append(sig_item)
+            signals_to_route.extend(filter_orthogonal_priority_dedup(ranked))
             _esr.logger.info(
                 f"[ParallelQuant] Routing {len(signals_to_route)} orthogonal signals on {symbol}: "
                 f"{[s.strategy_id for s in signals_to_route]}"
@@ -423,6 +410,10 @@ async def materialize_and_route(
             source_strategy_id=leg.strategy_id,
             pair_group_id=pair_group_id,
         )
+        leg_regime = attach_signal_regime(
+            leg.meta if isinstance(getattr(leg, "meta", None), dict) else None,
+            regime_dict,
+        )
         scorecard = _esr.build_quant_scorecard(
             strategy_id=leg.strategy_id,
             direction=leg.direction,
@@ -430,8 +421,8 @@ async def materialize_and_route(
             entry_price=entry_price_val,
             stop_loss=leg.stop_loss,
             take_profit=leg.take_profit,
-            regime=str((leg.meta or {}).get("regime") or "UNKNOWN"),
-            evidence_status=_esr.StrategyRegistry.get_tier(leg.strategy_id).value,
+            regime=leg_regime,
+            evidence_status=_esr.StrategyRegistry.get_tier(leg.strategy_id, symbol=leg.symbol).value,
         )
         _esr.attach_quant_scorecard(analysis, scorecard)
         if isinstance(getattr(leg, "meta", None), dict) and leg.meta.get("cognitive_audit"):

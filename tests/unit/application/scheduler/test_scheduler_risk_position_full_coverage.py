@@ -868,9 +868,9 @@ async def test_position_exit_reviewer_full_coverage(risk_ports, monkeypatch):
     risk_ports.risk.prefix_rows = []
     await rev._cleanup_stale_review_markers(risk_ports.risk.tx, {2})
 
-    # review_open_positions: mismatched paper flag -> empty
+    # review_open_positions: live position stays protected even when paper mode enabled
     risk_ports.risk.open_positions = [SimpleNamespace(id=1, is_paper=False)]
-    assert await rev.review_open_positions() == []
+    assert [r["action"] for r in await rev.review_open_positions()] == ["no_reviewer"]
 
     # review_open_positions: 1 within interval (skipped), 1 due -> raises caught
     risk_ports.risk.configs["position_exit_review_last_1"] = (now - timedelta(hours=1)).isoformat()
@@ -1430,7 +1430,8 @@ async def test_position_guardian_and_friday_threat_full_coverage(risk_ports, mon
             trailing_override_json=json.dumps({"friday_close_utc": "20:45"}),
         ),
     ]
-    assert await g_fri.check_friday_close_protection() == {"positions_at_risk": 0}
+    # Unconditional live protection: live EURUSD #700 remains guarded even when paper_trading.enabled=True
+    assert (await g_fri.check_friday_close_protection())["positions_at_risk"] == 1
 
     risk_ports.trade.positions_by_status["open"] = [
         SimpleNamespace(

@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
+from datetime import datetime, timedelta, timezone
 import logging
+import time
 from typing import Any, Optional
+from zoneinfo import ZoneInfo
 
 from monika.application.analysis.validators._decision_validator_helpers import extract_binary_prob
 from monika.application.calibration.decision_calibrator import get_decision_calibrator
+from monika.core.primitives import clock
+from monika.core.primitives.async_locks import LoopBoundAsyncSemaphore
 from monika.core.primitives.decision_ensemble import (
     BinaryEnsembleVerdict,
     fuse_binary_probabilities,
@@ -35,6 +40,14 @@ _TRACK1_ENSEMBLE_BINARY_KEYS: tuple[str, ...] = (
     "needs_system2_debate",
 )
 _TRACK1_TASK_ROLE = "track1_quant_audit"
+_NY_TZ = ZoneInfo("America/New_York")
+_NYSE_TRACK1_DEADLINE_HMS: tuple[int, int, int] = (9, 37, 30)
+_TRACK1_CONCURRENCY_LIMIT = 3
+_TRACK1_SEMAPHORE = LoopBoundAsyncSemaphore(_TRACK1_CONCURRENCY_LIMIT)
+
+
+def _is_past_nyse_deadline(et_dt: datetime) -> bool:
+    return (et_dt.hour, et_dt.minute, et_dt.second) > _NYSE_TRACK1_DEADLINE_HMS
 
 
 def build_track1_decision_questions(symbol: str, strategy_id: str, direction: str = "buy") -> dict[str, Any]:
@@ -187,7 +200,7 @@ async def _invoke_secondary_bounded(
                 prompt="",
                 state=state,
                 decision_questions=qs,
-                task_role="stage2_prescreen",
+                task_role=_TRACK1_TASK_ROLE,
             )
             return (raw if isinstance(raw, Mapping) and raw else None), False
     except asyncio.CancelledError:
@@ -227,17 +240,82 @@ def _fuse_track1_binary_keys(
         if pp is None and ps is None:
             calibrated_probs[qk] = None
             continue
+        # Calibrate primary & secondary probabilities BEFORE fusion (never post-fusion)
+        pp_cal = calibrator.calibrate(primary_model_id, _TRACK1_TASK_ROLE, qk, pp) if pp is not None else None
+        ps_cal = calibrator.calibrate(ens_cfg.secondary_model, _TRACK1_TASK_ROLE, qk, ps) if ps is not None else None
         verdict = fuse_binary_probabilities(
-            pp,
-            ps,
+            pp_cal,
+            ps_cal,
             config=ens_cfg,
             primary_brier=p_brier,
             secondary_brier=s_brier,
             positive_is_hazard=True,
         )
         verdicts[qk] = verdict
-        calibrated_probs[qk] = calibrator.calibrate(primary_model_id, _TRACK1_TASK_ROLE, qk, verdict.p_fused)
+        calibrated_probs[qk] = verdict.p_fused
     return verdicts, calibrated_probs, raw_primary_probs, raw_secondary_probs
+
+
+async def _execute_track1_calls(
+    *,
+    dec_client: Any,
+    sec_client: Any,
+    state: dict[str, Any],
+    qs: dict[str, Any],
+    sym: str,
+    active_binary_keys: tuple[str, ...],
+    ens_cfg: Any,
+) -> tuple[Optional[Mapping[str, Any]], Optional[Mapping[str, Any]], bool, int]:
+    """Run primary and optional secondary Decision calls under bounded concurrency (<=3)."""
+    primary_res: Optional[Mapping[str, Any]] = None
+    sec_res: Optional[Mapping[str, Any]] = None
+    secondary_invoked = False
+    secondary_timeout_renormalized = 0
+
+    async def _run_primary() -> Optional[Mapping[str, Any]]:
+        try:
+            async with asyncio.timeout(10.0):
+                raw = await dec_client.classify_json(
+                    prompt="", state=state, decision_questions=qs, task_role=_TRACK1_TASK_ROLE
+                )
+                return raw if isinstance(raw, Mapping) and raw else None
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.debug("[Track1Cascade] Primary Decision Cascade bypassed to System-2 (%s): %s", sym, exc)
+            return None
+
+    async with _TRACK1_SEMAPHORE.get():
+        if sec_client is not None and ens_cfg.mode == "always_on":
+            secondary_invoked = True
+            p_task: asyncio.Task[Optional[Mapping[str, Any]]]
+            s_task: asyncio.Task[tuple[Optional[Mapping[str, Any]], bool]]
+            async with asyncio.TaskGroup() as tg:
+                p_task = tg.create_task(_run_primary())
+                s_task = tg.create_task(
+                    _invoke_secondary_bounded(
+                        sec_client, state=state, qs=qs, timeout_secs=ens_cfg.secondary_timeout_seconds
+                    )
+                )
+            primary_res = p_task.result()
+            sec_res, sec_timed_out = s_task.result()
+            if sec_timed_out:
+                secondary_timeout_renormalized += 1
+        else:
+            primary_res = await _run_primary()
+            if primary_res is not None and sec_client is not None:
+                raw_p_vals = [extract_binary_prob(primary_res, k) for k in active_binary_keys]
+                if any(
+                    pv is not None and ens_cfg.uncertainty_band_low <= pv <= ens_cfg.uncertainty_band_high
+                    for pv in raw_p_vals
+                ):
+                    secondary_invoked = True
+                    sec_res, sec_timed_out = await _invoke_secondary_bounded(
+                        sec_client, state=state, qs=qs, timeout_secs=ens_cfg.secondary_timeout_seconds
+                    )
+                    if sec_timed_out:
+                        secondary_timeout_renormalized += 1
+    return primary_res, sec_res, secondary_invoked, secondary_timeout_renormalized
 
 
 async def run_track1_decision_cascade(
@@ -252,8 +330,20 @@ async def run_track1_decision_cascade(
     should_probe_fn: Any = None,
     primary_client: Any = None,
     secondary_client: Any = None,
+    as_of: Optional[datetime] = None,
+    enforce_nyse_deadline: bool = False,
 ) -> Optional[dict[str, Any]]:
     """Run Track 1 System-1 Decision Ensemble (D2 primary + Jev 1.13 secondary) with OOS calibration."""
+    t0_mono = time.monotonic()
+    base_as_of = (
+        as_of.astimezone(timezone.utc)
+        if isinstance(as_of, datetime) and as_of.tzinfo is not None
+        else (clock.ensure_utc(as_of) if as_of is not None else None)
+    )
+    if enforce_nyse_deadline:
+        et_pre = (base_as_of or clock.now()).astimezone(_NY_TZ)
+        if _is_past_nyse_deadline(et_pre):
+            return None
     if callable(should_probe_fn) and not should_probe_fn(settings, "stage2_prescreen"):
         return None
     dec_client = (
@@ -307,53 +397,21 @@ async def run_track1_decision_cascade(
         )
     )
 
-    primary_res: Optional[Mapping[str, Any]] = None
-    sec_res: Optional[Mapping[str, Any]] = None
-    secondary_invoked = False
-    secondary_timeout_renormalized = 0
+    primary_res, sec_res, secondary_invoked, secondary_timeout_renormalized = await _execute_track1_calls(
+        dec_client=dec_client,
+        sec_client=sec_client,
+        state=state,
+        qs=qs,
+        sym=sym,
+        active_binary_keys=active_binary_keys,
+        ens_cfg=ens_cfg,
+    )
 
-    async def _run_primary() -> Optional[Mapping[str, Any]]:
-        try:
-            async with asyncio.timeout(10.0):
-                raw = await dec_client.classify_json(
-                    prompt="", state=state, decision_questions=qs, task_role="stage2_prescreen"
-                )
-                return raw if isinstance(raw, Mapping) and raw else None
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            logger.debug("[Track1Cascade] Primary Decision Cascade bypassed to System-2 (%s): %s", sym, exc)
+    if enforce_nyse_deadline:
+        elapsed_mono = max(0.0, time.monotonic() - t0_mono)
+        post_utc = (base_as_of + timedelta(seconds=elapsed_mono)) if base_as_of is not None else clock.now()
+        if _is_past_nyse_deadline(post_utc.astimezone(_NY_TZ)):
             return None
-
-    if sec_client is not None and ens_cfg.mode == "always_on":
-        secondary_invoked = True
-        p_task: asyncio.Task[Optional[Mapping[str, Any]]]
-        s_task: asyncio.Task[tuple[Optional[Mapping[str, Any]], bool]]
-        async with asyncio.TaskGroup() as tg:
-            p_task = tg.create_task(_run_primary())
-            s_task = tg.create_task(
-                _invoke_secondary_bounded(
-                    sec_client, state=state, qs=qs, timeout_secs=ens_cfg.secondary_timeout_seconds
-                )
-            )
-        primary_res = p_task.result()
-        sec_res, sec_timed_out = s_task.result()
-        if sec_timed_out:
-            secondary_timeout_renormalized += 1
-    else:
-        primary_res = await _run_primary()
-        if primary_res is not None and sec_client is not None:
-            raw_p_vals = [extract_binary_prob(primary_res, k) for k in active_binary_keys]
-            if any(
-                pv is not None and ens_cfg.uncertainty_band_low <= pv <= ens_cfg.uncertainty_band_high
-                for pv in raw_p_vals
-            ):
-                secondary_invoked = True
-                sec_res, sec_timed_out = await _invoke_secondary_bounded(
-                    sec_client, state=state, qs=qs, timeout_secs=ens_cfg.secondary_timeout_seconds
-                )
-                if sec_timed_out:
-                    secondary_timeout_renormalized += 1
 
     if not isinstance(primary_res, Mapping) or not primary_res:
         return None
@@ -381,10 +439,12 @@ async def run_track1_decision_cascade(
     if strat == "equity_gap_fade_bear_short":
         p_hazard = max(p_hazard, p_squeeze_eff)
     p_manip = extract_binary_prob(primary_res, "contains_prompt_manipulation")
+    # Fail closed: missing prompt-manipulation probability must ESCALATE_SYSTEM2 (never default to 0.0)
+    p_manip_missing = p_manip is None
     p_manip_eff = (
         calibrator.calibrate(primary_model_id, _TRACK1_TASK_ROLE, "contains_prompt_manipulation", p_manip)
         if p_manip is not None
-        else 0.0
+        else 1.0
     )
     p_debate_eff = p_debate if p_debate is not None else 1.0
     q_score = safe_finite_float(primary_res.get("setup_quality"))
@@ -415,7 +475,7 @@ async def run_track1_decision_cascade(
     if (
         p_hazard >= 0.72
         or (strat == "equity_gap_fade_bear_short" and p_squeeze_eff >= 0.65)
-        or (p_manip_eff >= 0.75 and (p_poison or 0.0) >= 0.50)
+        or (not p_manip_missing and p_manip_eff >= 0.75 and (p_poison or 0.0) >= 0.50)
     ):
         return {
             "status": "system1_fast_veto",
@@ -448,6 +508,7 @@ async def run_track1_decision_cascade(
         }
     if (
         not any_jsd_escalate
+        and not p_manip_missing
         and p_hazard <= 0.18
         and p_manip_eff <= 0.25
         and p_debate_eff <= 0.35

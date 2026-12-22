@@ -5,7 +5,7 @@ Wraps `fit_platt_scaling`, `fit_isotonic_pav`, `calibrate_probability`, and
 `evaluate_oos_brier_gate` per `(model_name, task_role, question_key)` so each
 Decision Model automatically receives its empirically optimal calibration method
 (e.g., Isotonic PAV for Gemini Decision 1, Platt Scaling for Jev, or raw fallback
-when sample size < 20 or OOS Brier fails to improve).
+when sample size < 50 or OOS Brier fails to improve).
 """
 
 from __future__ import annotations
@@ -281,7 +281,7 @@ class DecisionModelCalibrator:
             snapshot_buckets = [(k, list(buf)) for k, buf in self._observations.items()]
 
         report: dict[str, dict[str, Any]] = {}
-        req = max(20, int(min_samples))
+        req = max(_MIN_CALIBRATION_SAMPLES, int(min_samples))
         for (m_key, r_key, q_key), pairs in snapshot_buckets:
             if len(pairs) < req:
                 continue
@@ -566,22 +566,23 @@ async def record_live_closed_position_learning(
     claimed_close: bool,
 ) -> None:
     """Update StrategyDecayMonitor and live decision calibration/Brier on reconciled closes."""
+    if not claimed_close or getattr(db_pos, "accounting_status", None) != "ok":
+        return
+    pnl_raw = getattr(db_pos, "pnl", None)
+    if isinstance(pnl_raw, bool) or not isinstance(pnl_raw, (int, float)) or not math.isfinite(float(pnl_raw)):
+        return
+    pnl_val = float(pnl_raw)
     strat_id = getattr(related_analysis, "source_strategy_id", None) if related_analysis else None
     if strat_id:
         try:
             from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
 
             decay_mon = get_strategy_decay_monitor()
-            decay_mon.record_trade_outcome(strategy_id=str(strat_id), win=(db_pos.pnl or 0.0) > 0)
+            decay_mon.record_trade_outcome(strategy_id=str(strat_id), win=pnl_val > 0.0)
             await decay_mon.save_to_db(session)
         except Exception as decay_err:
             logger.debug("StrategyDecayMonitor record error: %s", decay_err)
 
-    if not claimed_close or getattr(db_pos, "accounting_status", None) != "ok":
-        return
-    pnl_raw = getattr(db_pos, "pnl", None)
-    if isinstance(pnl_raw, bool) or not isinstance(pnl_raw, (int, float)) or not math.isfinite(float(pnl_raw)):
-        return
     raw_biases = getattr(related_analysis, "specialist_biases_json", None) if related_analysis else None
     if not raw_biases:
         return

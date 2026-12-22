@@ -5,6 +5,7 @@ from typing import Any, AsyncContextManager, Dict, Optional
 from langchain_core.runnables.config import RunnableConfig
 
 import monika.core.primitives.clock as clock
+from monika.application.analysis.stages._fundamental_brief_lock import is_brief_fresh, resolve_brief_reuse_hours
 from monika.application.graph.state import TradingState
 from monika.domain.ports.graph_runtime_port import GraphRuntimePort
 from monika.domain.ports.graph_store_port import GraphStorePort
@@ -38,6 +39,40 @@ def normalize_bias(raw: str) -> str:
     return "neutral"
 
 
+async def _try_reuse_fresh_brief(
+    scheduler: Any,
+    *,
+    forced: bool,
+    is_weekend_restricted: bool,
+) -> Optional[Dict[str, Any]]:
+    """Return a cached Stage 1 success payload when a fresh brief exists within ``brief_reuse_hours``."""
+    if forced or is_weekend_restricted:
+        return None
+    reuse_hours = resolve_brief_reuse_hours(getattr(scheduler, "settings", None), default=2.0)
+    try:
+        async with get_session() as read_session:
+            cached_brief: Any = await _graph_store().get_latest_fundamental_brief(as_of=clock.now(), tx=read_session)
+        if is_brief_fresh(cached_brief, reuse_hours, now=clock.now()):
+            cached_id = cached_brief.get("id") if isinstance(cached_brief, dict) else getattr(cached_brief, "id", None)
+            logger.info(
+                "[Stage 1 Reuse] Reusing fresh FundamentalBrief #%s within brief_reuse_hours=%.2fh",
+                cached_id,
+                reuse_hours,
+            )
+            return {
+                "success": True,
+                "brief_id": cached_id,
+                "reused": True,
+                "tool_calls_made": 0,
+                "elapsed_seconds": 0.0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+            }
+    except Exception as reuse_err:
+        logger.debug("Stage 1 fresh-brief reuse check skipped: %s", reuse_err)
+    return None
+
+
 async def fundamental_analysis_node(state: TradingState, config: Optional[RunnableConfig] = None) -> Dict[str, Any]:
     """
     Node untuk menjalankan analisis fundamental (Stage 1).
@@ -69,16 +104,17 @@ async def fundamental_analysis_node(state: TradingState, config: Optional[Runnab
     weekend_symbols_override = state.get("weekend_symbols_override")
     is_weekend_restricted = weekend_symbols_override is not None and len(weekend_symbols_override) > 0
 
-    fund_result = None
-    last_error = None
-    max_attempts = 3
-
-    if is_weekend_restricted:
-        logger.info("[Step 6/7] Weekend mode: running abbreviated Stage 1 (crypto-focused)...")
-    else:
-        logger.info("[Step 6/7] Running Fundamental Stage (Stage 1 — Fundamental Analysis)...")
-
-    for attempt in range(max_attempts):
+    fund_result = await _try_reuse_fresh_brief(
+        scheduler, forced=bool(forced), is_weekend_restricted=is_weekend_restricted
+    )
+    last_error, max_attempts = None, 3
+    if fund_result is None:
+        logger.info(
+            "[Step 6/7] Weekend mode: running abbreviated Stage 1 (crypto-focused)..."
+            if is_weekend_restricted
+            else "[Step 6/7] Running Fundamental Stage (Stage 1 — Fundamental Analysis)..."
+        )
+    for attempt in range(0 if fund_result is not None else max_attempts):
         if attempt > 0:
             # Deadline-bounded exponential backoff
             base_backoff = float(state.get("retry_backoff_seconds", 2.0)) if isinstance(state, dict) else 2.0
@@ -90,13 +126,12 @@ async def fundamental_analysis_node(state: TradingState, config: Optional[Runnab
             fundamental_stage = getattr(scheduler, "fundamental_stage", getattr(scheduler, "_fundamental", None))
             if fundamental_stage is None:
                 raise RuntimeError("Fundamental stage not available on scheduler")
-            async with get_session() as session:
-                fund_result = await fundamental_stage.run(
-                    session,
-                    forced=forced,
-                    weekend_btc_only_mode=is_weekend_restricted,
-                    user_market_intel=state.get("user_market_intel"),
-                )
+            fund_result = await fundamental_stage.run(
+                None,
+                forced=forced,
+                weekend_btc_only_mode=is_weekend_restricted,
+                user_market_intel=state.get("user_market_intel"),
+            )
         except Exception as e:
             last_error = str(e)
             logger.error(f"Stage 1 attempt {attempt + 1} exception: {e}")

@@ -26,11 +26,14 @@ from monika.application.execution.service._emergency_paper_close import (
     apply_paper_close_accounting,
     compute_paper_record_close_metrics,
 )
+from monika.application.execution.service._ticket_lock_bridge import (
+    acquire_ticket_lock,
+    resolve_shared_ticket_lock,
+)
 from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.core.config.settings import get_paper_trading_config, resolve_mt5_magic
 from monika.core.primitives.async_locks import (
     LoopBoundAsyncLock,
-    LoopBoundKeyedLocks,
     ReentrantAsyncLock,
 )
 from monika.domain.ports.execution_store_port import (
@@ -84,15 +87,11 @@ def _compute_holding_hours(closed_at: Optional[datetime], opened_at: Optional[da
 class EmergencyManagerComponent(_ExecutionServiceBase):
     """Mixin untuk penutupan posisi darurat dan kill-switch proteksi modal."""
 
-    def get_ticket_lock(self, ticket: int) -> asyncio.Lock:
-        """Get or create canonical loop-safe re-entrant per-ticket mutex lock."""
-        if hasattr(self, "_ticket_locks") and isinstance(self._ticket_locks, dict) and len(self._ticket_locks) >= 500:
-            unlocked = [t for t, lk in self._ticket_locks.items() if not lk.locked()]
-            for t in unlocked[:250]:
-                self._ticket_locks.pop(t, None)
-        if not hasattr(self, "_ticket_lock_registry"):
-            self._ticket_lock_registry = LoopBoundKeyedLocks(lock_factory=_ReentrantAsyncLock, max_keys=512)
-        return self._ticket_lock_registry.get(int(ticket))
+    def get_ticket_lock(self, ticket: int, *, is_paper: bool = False) -> asyncio.Lock:
+        """Return canonical loop-bound re-entrant lock namespaced by ``(is_paper, ticket)``."""
+        return resolve_shared_ticket_lock(
+            int(ticket), is_paper=bool(is_paper), legacy_locks=getattr(self, "_ticket_locks", None)
+        )
 
     async def close_position_by_ticket(
         self,
@@ -104,8 +103,6 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
     ) -> dict:
         """Menutup posisi spesifik berdasarkan tiket MT5 (penuh atau sebagian)."""
         close_lots = volume if volume is not None else lots
-        ticket_lock = self.get_ticket_lock(ticket)
-
         if not hasattr(self, "_closing_tickets"):
             self._closing_tickets = set()
 
@@ -117,7 +114,7 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
             return {"success": False, "error": f"Close already in progress for ticket {ticket}"}
 
         try:
-            async with ticket_lock:
+            async with acquire_ticket_lock(self, int(ticket), is_paper=bool(getattr(self, "dry_run", False))):
                 if ticket in self._closing_tickets:
                     logger.warning(
                         f"Position {ticket} close already in progress, skipping duplicate request from {requested_by}"
@@ -522,7 +519,7 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
                                         if p_ticket is not None and hasattr(self, "get_ticket_lock"):
                                             try:
                                                 async with asyncio.timeout(1.0):
-                                                    async with self.get_ticket_lock(int(p_ticket)):
+                                                    async with acquire_ticket_lock(self, int(p_ticket), is_paper=True):
                                                         close_res = await self._close_paper_position(
                                                             temp_session,
                                                             pos,
@@ -780,7 +777,7 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
                         continue
                     p_ticket = getattr(db_pos, "mt5_ticket", None) or getattr(db_pos, "id", None)
                     if p_ticket is not None and hasattr(self, "get_ticket_lock"):
-                        async with self.get_ticket_lock(int(p_ticket)):
+                        async with acquire_ticket_lock(self, int(p_ticket), is_paper=True):
                             await self._close_paper_position(session, db_pos, requested_by=requested_by, reason=reason)
                     else:
                         await self._close_paper_position(session, db_pos, requested_by=requested_by, reason=reason)

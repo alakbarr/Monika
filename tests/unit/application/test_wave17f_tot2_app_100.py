@@ -51,14 +51,38 @@ async def test_equity_gap_fade_enabled_true_and_live_spread_ok(monkeypatch: pyte
             )
         d_cur += timedelta(days=1)
 
-    monkeypatch.setattr(strat, "get_historical_candles", AsyncMock(return_value=bars))
+    spx_bars = [
+        egf_mod.CandleDict(
+            timestamp=datetime(2026, 5, 1, 0, 0, tzinfo=timezone.utc) + timedelta(days=i),
+            open=5000.0,
+            high=5025.0,
+            low=4975.0,
+            close=5000.0,
+            volume=1000.0,
+        )
+        for i in range(30)
+    ]
+
+    async def _candles_for(_sess: object, sym: str, *_a: object, **_k: object) -> list[egf_mod.CandleDict]:
+        return spx_bars if sym == "US500" else bars
+
+    monkeypatch.setattr(strat, "get_historical_candles", _candles_for)
+    monkeypatch.setattr(
+        egf_mod,
+        "get_macro_data_port",
+        lambda _s: SimpleNamespace(
+            get_vix_series=AsyncMock(
+                return_value=[{"date": "2026-06-08", "close": 22.0}, {"date": "2026-06-05", "close": 22.0}]
+            )
+        ),
+    )
     monkeypatch.setattr(egf_mod, "is_nyse_holiday", lambda _d: False)
     monkeypatch.setattr(egf_mod.clock, "now", lambda: as_of_live)
     prev_close = float(bars[-1].close)
     monkeypatch.setattr(
         egf_mod,
         "_resolve_live_open_quote",
-        lambda *_a, **_k: (prev_close + 7.0, 0.05, True),
+        lambda sym, *_a, **_k: (5000.0, 0.5, True) if sym == "US500" else (prev_close + 7.0, 0.05, True),
     )
     sig = await strat.evaluate(SimpleNamespace(), "AAPL.US", settings=cfg, as_of=None)
     assert sig.strategy_id == "equity_gap_fade_bear_short"

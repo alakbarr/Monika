@@ -420,8 +420,9 @@ class PositionSynchronizerComponent(_ExecutionServiceBase):
             logger.warning(f"Position {ticket} modification rejected: close in progress")
             return {"success": False, "error": f"Position {ticket} is currently closing"}
 
-        ticket_lock = self.get_ticket_lock(ticket) if hasattr(self, "get_ticket_lock") else None
-        async with ticket_lock if ticket_lock is not None else asyncio.Lock():
+        from monika.application.execution.service._ticket_lock_bridge import acquire_ticket_lock
+
+        async with acquire_ticket_lock(self, int(ticket), is_paper=bool(getattr(self, "dry_run", False))):
             if hasattr(self, "_closing_tickets") and ticket in self._closing_tickets:
                 logger.warning(f"Position {ticket} modification rejected: close in progress")
                 return {"success": False, "error": f"Position {ticket} is currently closing"}

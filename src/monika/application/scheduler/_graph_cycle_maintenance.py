@@ -110,7 +110,7 @@ async def run_post_cycle_housekeeping(
                     bool(cal_cfg.get("decision_model_calibration_enabled", True)) if isinstance(cal_cfg, dict) else True
                 )
                 if dec_cal_enabled:
-                    dec_min = max(20, int(cal_cfg.get("decision_min_samples", 20))) if isinstance(cal_cfg, dict) else 20
+                    dec_min = max(50, int(cal_cfg.get("decision_min_samples", 50))) if isinstance(cal_cfg, dict) else 50
                     dec_cal = get_decision_calibrator()
                     refit_rep = dec_cal.refit_all_from_observations(min_samples=dec_min)
                     await dec_cal.save_to_store(session)

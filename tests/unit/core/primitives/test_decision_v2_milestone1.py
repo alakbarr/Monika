@@ -212,7 +212,7 @@ async def test_compaction_d7_fallback_role_d3_and_calibrator_d6_closed_loop() ->
     reset_decision_calibrator()
     cal = get_decision_calibrator()
     tracker = RollingBrierTracker()
-    for p, y in [
+    base_samples = [
         (0.95, 1),
         (0.94, 0),
         (0.93, 1),
@@ -237,20 +237,26 @@ async def test_compaction_d7_fallback_role_d3_and_calibrator_d6_closed_loop() ->
         (0.84, 1),
         (0.20, 0),
         (0.19, 0),
-    ]:
+    ]
+    for p, y in base_samples:
         assert cal.record_observation("gemini-decision-2", "stage2_prescreen", "decision", p, y) is True
         tracker.record("gemini-decision-2", "stage2_prescreen", p, y)
     assert cal.record_observation("gemini-decision-2", "r", "k", float("nan"), 1) is False
-    rep = cal.refit_all_from_observations(min_samples=20, ece_drift_threshold=0.05)
     bucket_key = "gemini-decision-2|stage2_prescreen|decision"
-    assert bucket_key in rep and rep[bucket_key]["samples"] == 24
+    # Floor min_samples=50 rejects 24-sample buckets
+    assert bucket_key not in cal.refit_all_from_observations(min_samples=20, ece_drift_threshold=0.05)
+    for p, y in (base_samples * 2)[:30]:
+        assert cal.record_observation("gemini-decision-2", "stage2_prescreen", "decision", p, y) is True
+        tracker.record("gemini-decision-2", "stage2_prescreen", p, y)
+    rep = cal.refit_all_from_observations(min_samples=50, ece_drift_threshold=0.05)
+    assert bucket_key in rep and rep[bucket_key]["samples"] == 54
     snap = cal.snapshot()
     cal.clear()
     assert cal.load_snapshot(snap) >= 1
 
     brier_snap = tracker.snapshot()
     tracker2 = RollingBrierTracker()
-    assert tracker2.load_snapshot(brier_snap) == 24
+    assert tracker2.load_snapshot(brier_snap) == 54
 
 
 @pytest.mark.asyncio

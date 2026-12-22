@@ -69,7 +69,7 @@ async def test_edge_strategy_evaluators_equity_conflict_and_cognitive_audit(
     monkeypatch.setattr(esr_mod, "attach_quant_scorecard", lambda *_a, **_k: None)
     monkeypatch.setattr(esr_mod, "build_quant_scorecard", lambda **_k: SimpleNamespace())
     monkeypatch.setattr(
-        esr_mod.StrategyRegistry, "get_tier", staticmethod(lambda _sid: SimpleNamespace(value="TIER_1"))
+        esr_mod.StrategyRegistry, "get_tier", staticmethod(lambda _sid, symbol=None: SimpleNamespace(value="TIER_1"))
     )
 
     container = ServiceContainer.get_instance()

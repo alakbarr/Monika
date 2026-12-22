@@ -210,6 +210,7 @@ async def test_track1_cascade_and_classification_metadata_branches() -> None:
                 "has_earnings_shock_conflict": 0.05,
                 "has_systemic_crash_veto": 0.05,
                 "needs_system2_debate": 0.10,
+                "contains_prompt_manipulation": 0.05,
                 "setup_quality": 2.8,
                 "_score_spread_confidences": {"setup_quality": 0.85},
             }

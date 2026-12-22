@@ -620,11 +620,13 @@ class CostTracker:
         session: AsyncSession,
         settings: dict | None = None,
     ) -> dict[str, bool]:
-        """Hydrate per-bucket budget pause cache at startup (trading + general + autonomous)."""
+        """Hydrate per-bucket budget pause cache at startup (trading + quant_audit + general + autonomous)."""
+        from monika.infrastructure.database._cost_tracker_buckets import COST_BUCKETS
+
         now = datetime.now(UTC)
         results: dict[str, bool] = {}
         if settings is not None:
-            for b in ("trading", "general", "autonomous"):
+            for b in COST_BUCKETS:
                 stat = await cls.check_and_update_budget_status(session, settings, bucket=b)
                 results[b] = bool(stat.get("is_paused", False))
             cls._cache_invalidated = False
@@ -632,6 +634,7 @@ class CostTracker:
 
         key_map = {
             "trading": ("budget_pause_trading", "budget_pause"),
+            "quant_audit": ("budget_pause_quant_audit",),
             "general": ("budget_pause_general",),
             "autonomous": ("budget_pause_autonomous",),
         }
@@ -700,9 +703,11 @@ class CostTracker:
     @staticmethod
     async def clear_budget_pause(session: AsyncSession, bucket: Optional[str] = None) -> None:
         """Menghapus flag pause anggaran (dipanggil setelah user mereset anggaran)."""
+        from monika.infrastructure.database._cost_tracker_buckets import COST_BUCKETS
+
         now = datetime.now(UTC)
         keys_to_clear = ["budget_pause"]
-        buckets_to_clear = ("trading", "general", "autonomous") if bucket is None else (bucket,)
+        buckets_to_clear = COST_BUCKETS if bucket is None else (bucket,)
         for b in buckets_to_clear:
             keys_to_clear.append(f"budget_pause_{b}")
 

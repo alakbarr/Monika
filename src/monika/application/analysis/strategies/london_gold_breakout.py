@@ -7,10 +7,12 @@ import logging
 import math
 from typing import Any, Dict, Optional
 
+from monika.application.analysis.calculators.macro_regime_grounding import _extract_finite_series
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
 import monika.core.primitives.clock as clock
 from monika.core.risk.trailing_math import LONDON_GOLD_INTRADAY_MODE
+from monika.domain.ports.macro_data_port import get_macro_data_port
 
 logger = logging.getLogger("TradingAgent.LondonGoldBreakout")
 
@@ -45,6 +47,30 @@ class LondonGoldBreakoutStrategy(EdgeStrategy):
             raise ValueError(f"london_gold_breakout.min_d1_atr_pct must be in [0.002, 0.10], got {raw_atr_pct!r}")
         self.min_d1_atr_pct: float = raw_atr_pct
         self.friday_close_utc: str = str(self.param("friday_close_utc", "20:30"))
+        self.dxy_buy_max_ratio: float = float(self.param("dxy_buy_max_ratio", 1.015))
+        self.dxy_sell_min_ratio: float = float(self.param("dxy_sell_min_ratio", 0.985))
+        self.require_dxy_filter: bool = bool(self.param("require_dxy_filter", True))
+
+    async def _check_dxy_regime(
+        self, session: Any, direction: str, utc_now: datetime
+    ) -> tuple[bool, float | None, str]:
+        """Causal DXY/SMA50 filter: BUY requires <= 1.015, SELL requires >= 0.985."""
+        if not self.require_dxy_filter:
+            return True, None, "ok:dxy_filter_disabled"
+        macro_port = get_macro_data_port(session)
+        if macro_port is None:
+            return False, None, "DXY regime filter unavailable: MacroDataPort missing (fail-closed)."
+        dxy_rows = await macro_port.get_latest_dxy(limit=55, as_of=utc_now)
+        dxy_vals = _extract_finite_series(dxy_rows)
+        if len(dxy_vals) < 50:
+            return False, None, f"Insufficient DXY history for SMA50 regime filter ({len(dxy_vals)} < 50)."
+        dxy_sma50 = sum(dxy_vals[:50]) / 50.0
+        dxy_ratio = dxy_vals[0] / dxy_sma50
+        if direction == "buy" and dxy_ratio > self.dxy_buy_max_ratio:
+            return False, dxy_ratio, f"DXY/SMA50 {dxy_ratio:.4f} > {self.dxy_buy_max_ratio:.3f} (BUY headwind)."
+        if direction == "sell" and dxy_ratio < self.dxy_sell_min_ratio:
+            return False, dxy_ratio, f"DXY/SMA50 {dxy_ratio:.4f} < {self.dxy_sell_min_ratio:.3f} (SELL headwind)."
+        return True, dxy_ratio, "ok"
 
     async def _check_causal_d1_regime(self, session: Any, sym_up: str, utc_now: datetime) -> tuple[bool, float, str]:
         """Require causal closed D1 ATR(14)/close >= min_d1_atr_pct (fail-closed)."""
@@ -224,6 +250,18 @@ class LondonGoldBreakoutStrategy(EdgeStrategy):
                 tags=["no_breakout"],
             )
 
+        dxy_ok, dxy_ratio, dxy_reason = await self._check_dxy_regime(session, direction, utc_now)
+        if not dxy_ok:
+            return EdgeSignal(
+                strategy_id=self.strategy_id,
+                symbol=symbol,
+                direction=None,
+                valid=False,
+                confidence=0.0,
+                rationale=dxy_reason,
+                tags=["dxy_regime_filtered"],
+            )
+
         sl_dist = self.sl_mult * atr
         tp_dist = self.tp_mult * atr
         entry_p = c_close
@@ -247,6 +285,8 @@ class LondonGoldBreakoutStrategy(EdgeStrategy):
             meta={
                 "atr": atr,
                 "d1_atr_pct": round(d1_atr_pct, 5),
+                "dxy_sma50_ratio": round(dxy_ratio, 4) if dxy_ratio is not None else None,
+                "regime": f"london_gold_{direction}_expansion",
                 "asian_high": range_high,
                 "asian_low": range_low,
                 "ema_20": ema_20,

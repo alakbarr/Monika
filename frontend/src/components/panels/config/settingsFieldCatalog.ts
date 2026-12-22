@@ -151,6 +151,8 @@ export const INTERNAL_EXCLUDED_PATHS: ReadonlySet<string> = new Set([
   'trading.mt5.magic',
   'trading.schedule.news_watcher_state_file',
   'trading.timesfm.sizing.strategy_profiles',
+  // Internal rollback/restore state field managed by profile switcher
+  'trading.previous_decision_mode',
 ]);
 
 export function findFieldDefById(id: string): SettingsFieldDef | undefined {

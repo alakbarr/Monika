@@ -10,6 +10,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from monika.core.primitives.async_locks import LoopBoundAsyncLock
 from monika.core.primitives.async_tasks import cancel_and_await_task
 
 logger = logging.getLogger("TradingAgent.Scheduler.PositionSupervisor")
@@ -37,7 +38,10 @@ class PositionSupervisor:
         self._latest_account_info: Optional[Dict[str, Any]] = None
         self._last_poll_time: Optional[datetime] = None
         self._evaluators: Dict[str, Callable[[List[Dict[str, Any]], Optional[Dict[str, Any]]], Any]] = {}
-        self._lock = asyncio.Lock()
+        self._lock = LoopBoundAsyncLock()
+        trail_cfg = self.settings.get("trading", {}).get("trailing_stop") or self.settings.get("trailing_stop") or {}
+        self.trailing_stop_enabled = bool(trail_cfg.get("enabled", True))
+        self.sleeve_exit_engine_enabled = bool(trail_cfg.get("sleeve_exit_engine_enabled", True))
 
     def register_evaluator(
         self,

@@ -165,7 +165,8 @@ async def test_record_live_closed_position_learning_gates_unreconciled_and_saves
             assert call_kwargs["commit"] is False
             saved_payload = json.loads(fake_store.upsert_system_config_value.await_args.args[1])
             assert "__rolling_brier__" in saved_payload
-            assert fake_decay.record_trade_outcome.call_count == 4
+            # Only the 1 valid reconciled finite close reaches StrategyDecayMonitor (unreconciled/unclaimed/NaN gated)
+            assert fake_decay.record_trade_outcome.call_count == 1
 
             # Invalid JSON / missing cognitive_audit fail safely
             await record_live_closed_position_learning(

@@ -117,14 +117,28 @@ async def test_equity_gap_fade_bear_short_edge_branches(monkeypatch: pytest.Monk
     monkeypatch.setattr(egf_mod, "default_friction_for_symbol", lambda _sym: {"spread_pips": 999.0})
     assert (await s_all.evaluate(None, "#AAPL", as_of=mon_open)).valid is False
 
-    # Valid PIT signal (covers L170-176) and invalid SL/TP geometry (L173-174)
+    # Valid PIT signal (3-5D SMA5 bear swing short) and invalid SL/TP geometry
+    spx_flat = _make_d1_bars(30, mon_open, close_val=5000.0, high_off=25.0, low_off=25.0)
+    spx_today = CandleDict(timestamp=mon_open, open=5000.0, high=5010.0, low=4990.0, close=5000.0, volume=100.0)
+    vix_ok = [{"date": "2026-08-10", "close": 22.0}, {"date": "2026-08-07", "close": 22.0}]
+
+    async def _candles_for_sym(_sess: object, sym: str, *_a: object, **_k: object) -> list[CandleDict]:
+        if sym == "US500":
+            return spx_flat + [spx_today]
+        return bear_bars + [today_ok_gap]
+
+    monkeypatch.setattr(s_all, "get_historical_candles", _candles_for_sym)
+    monkeypatch.setattr(
+        egf_mod, "get_macro_data_port", lambda _s: SimpleNamespace(get_vix_series=AsyncMock(return_value=vix_ok))
+    )
     monkeypatch.setattr(egf_mod, "default_friction_for_symbol", lambda _sym: {"spread_pips": 1.0})
     sig_ok = await s_all.evaluate(None, "#AAPL", as_of=mon_open)
     assert sig_ok.valid is True
+    assert sig_ok.exit_style == "equity_sma5_d1"
     s_bad_geom = EquityGapFadeBearShortStrategy(
         settings={"trading": {"edge_strategy": {"strategies": {"equity_gap_fade_bear_short": {"atr_sl_mult": 0.0}}}}}
     )
-    monkeypatch.setattr(s_bad_geom, "get_historical_candles", AsyncMock(return_value=bear_bars + [today_ok_gap]))
+    monkeypatch.setattr(s_bad_geom, "get_historical_candles", _candles_for_sym)
     assert (await s_bad_geom.evaluate(None, "#AAPL", as_of=mon_open)).valid is False
 
     # ai_only mode disables strategy when cfg has no explicit enabled key (L53-55)

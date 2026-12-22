@@ -96,10 +96,17 @@ async def test_fx_yield_carry_jpy_all_guards(monkeypatch: pytest.MonkeyPatch) ->
 
     # Insufficient bars (117) and non-finite NaN yield filtered (102->94)
     fresh_down_y = _yields(date(2026, 8, 10), [4.5] * 49 + [3.8], add_nan=True)
+    crisis_vix = [
+        {"date": (date(2026, 8, 10) - timedelta(days=i)).isoformat(), "close": 26.0 if i == 0 else 24.0}
+        for i in range(7)
+    ]
     monkeypatch.setattr(
         fyc_mod,
         "get_macro_data_port",
-        lambda _s: SimpleNamespace(get_treasury_yields=AsyncMock(return_value=fresh_down_y)),
+        lambda _s: SimpleNamespace(
+            get_treasury_yields=AsyncMock(return_value=fresh_down_y),
+            get_vix_series=AsyncMock(return_value=crisis_vix),
+        ),
     )
     monkeypatch.setattr(strat, "get_historical_candles", AsyncMock(return_value=_d1_bars(20, now, [150.0] * 20)))
     assert (await strat.evaluate(None, "USDJPY", as_of=now)).valid is False

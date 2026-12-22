@@ -1378,7 +1378,7 @@
     - `clear_unlocked() -> int` - *Drop all unlocked keys and closed-loop buckets while preserving active holders.*
     - `is_locked(key: Hashable) -> bool` - *Return True if ``key`` currently has a locked entry on any live event loop.*
 - **Top-Level Functions**:
-  - `get_shared_ticket_lock(ticket: int) -> asyncio.Lock`: Return the process-wide loop-bound reentrant lock for MT5/paper ``ticket``.
+  - `get_shared_ticket_lock(ticket: int) -> asyncio.Lock`: Return the process-wide loop-bound reentrant lock namespaced by ``(is_paper, ticket)``.
 
 #### `async_session_lock.py` - *Task-reentrant async lock, rollback, and TransactionalContext guards for shared DB sessions.*
 - **Path**: [`src/monika/core/primitives/async_session_lock.py`](src/monika/core/primitives/async_session_lock.py)
@@ -7515,13 +7515,13 @@
     - `reset() -> None`
     - `__init__()`
     - `async hold_lease(symbol: str, holder_id: str, ttl_seconds: float, ...)` - *Async context manager for acquiring and reliably releasing a symbol lease.*
-    - `async acquire_lease(symbol: str, holder_id: str, ttl_seconds: float, ...) -> bool` - *Attempt to acquire an exclusive analysis lease for a symbol.*
-    - `async attach_harness_for_symbol(symbol: str, harness: Any) -> bool` - *Attach active harness to existing unexpired lease for symbol.*
+    - `async acquire_lease(symbol: str, holder_id: str, ttl_seconds: float, ...) -> bool` - *Attempt to acquire an exclusive analysis lease for ``(symbol, track_mode)``.*
+    - `async attach_harness_for_symbol(symbol: str, harness: Any) -> bool` - *Attach active harness to existing unexpired lease for ``(symbol, track_mode)``.*
     - `async attach_harness(symbol: str, holder_id: str, harness: Any) -> bool` - *Attach active harness to an existing unexpired lease.*
     - `async release_lease(symbol: str, holder_id: str) -> bool` - *Release active lease if held by the requesting holder.*
-    - `async coalesce_event(symbol: str, event_text: str, sender: str) -> bool` - *Check if an active analysis lease exists for the symbol and coalesce the event*
-    - `async is_symbol_leased(symbol: str) -> bool` - *Check if symbol currently has an active, unexpired lease.*
-    - `async get_lease_holder(symbol: str) -> Optional[str]` - *Retrieve current leaseholder ID for symbol if active.*
+    - `async coalesce_event(symbol: str, event_text: str, sender: str) -> bool` - *Check if an active analysis lease exists for ``(symbol, track_mode)`` and coalesce the event*
+    - `async is_symbol_leased(symbol: str) -> bool` - *Check if ``(symbol, track_mode)`` currently has an active, unexpired lease.*
+    - `async get_lease_holder(symbol: str) -> Optional[str]` - *Retrieve current leaseholder ID for ``(symbol, track_mode)`` if active.*
 - **Top-Level Functions**:
   - `get_symbol_lease_manager() -> SymbolTurnLeaseManager`: Get or initialize global SymbolTurnLeaseManager singleton.
 
@@ -8653,7 +8653,7 @@
 #### `drawdown_monitor.py` - *File: src/monika/application/agent/monitors/drawdown_monitor.py*
 - **Path**: [`src/monika/application/agent/monitors/drawdown_monitor.py`](src/monika/application/agent/monitors/drawdown_monitor.py)
 - **Top-Level Functions**:
-  - `async run_floating_drawdown_monitor(agent: Any) -> None`: Monitor floating drawdown. Uses hysteresis (2 consecutive breaches)
+  - `async run_floating_drawdown_monitor(agent: Any) -> None`: Monitor combined realized + floating daily drawdown. Uses hysteresis (2 consecutive breaches)
 
 #### `margin_monitor.py` - *File: src/monika/application/agent/monitors/margin_monitor.py*
 - **Path**: [`src/monika/application/agent/monitors/margin_monitor.py`](src/monika/application/agent/monitors/margin_monitor.py)
@@ -10063,6 +10063,15 @@
 
 ### Folder: `src/monika/application/analysis/stages` <a id="folder-srcmonikaapplicationanalysisstages"></a>
 
+#### `_fundamental_brief_lock.py` - *Singleflight loop-bound locking and freshness helpers for FundamentalBrief writes.*
+- **Path**: [`src/monika/application/analysis/stages/_fundamental_brief_lock.py`](src/monika/application/analysis/stages/_fundamental_brief_lock.py)
+- **Top-Level Functions**:
+  - `get_fundamental_brief_lock() -> LoopBoundAsyncLock`: Return the process-wide loop-bound singleflight lock for FundamentalBrief mutations.
+  - `async fundamental_brief_singleflight() -> AsyncIterator[None]`: Serialize FundamentalBrief generation and ``patch_brief()`` deltas on the current event loop.
+  - `async open_short_tx(session_override: Any) -> AsyncIterator[Any]`: Yield ``session_override`` if caller supplied one, else open and close a short DB session scope.
+  - `resolve_brief_reuse_hours(settings: Optional[dict[str, Any]]) -> float`: Resolve ``brief_reuse_hours`` from trading/schedule config (fail-safe to ``default`` on invalid values).
+  - `is_brief_fresh(brief: Any, max_age_hours: float) -> bool`: Return True iff ``brief`` has a valid timestamp within ``max_age_hours`` (fail-closed).
+
 #### `fundamental_debate.py` - *Macro Debate Execution Helper for FundamentalStage.*
 - **Path**: [`src/monika/application/analysis/stages/fundamental_debate.py`](src/monika/application/analysis/stages/fundamental_debate.py)
 - **Top-Level Functions**:
@@ -10332,7 +10341,7 @@
 #### `crypto_asymmetric_trend.py` - *E3 Crypto Asymmetric D1 Multi-EMA Trend Strategy (long-only BTCUSD/ETHUSD/SOLUSD).*
 - **Path**: [`src/monika/application/analysis/strategies/crypto_asymmetric_trend.py`](src/monika/application/analysis/strategies/crypto_asymmetric_trend.py)
 - **Classes**:
-  - `class CryptoAsymmetricTrendStrategy(EdgeStrategy)`: Long-only D1 multi-horizon EMA trend forecast across BTCUSD/ETHUSD/SOLUSD with pip-converted friction guard.
+  - `class CryptoAsymmetricTrendStrategy(EdgeStrategy)`: Long-only D1 multi-EMA trend with SMA200 bull gate, VIX<=26, DXY/SMA50<=1.025, and non-choking trail.
     - `__init__(settings: Optional[dict[str, Any]]) -> None`
     - `is_enabled(symbol: str) -> bool`
     - `async evaluate(session: Any, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
@@ -10389,10 +10398,10 @@
 - **Top-Level Functions**:
   - `get_strategy_decay_monitor() -> StrategyDecayMonitor`
 
-#### `equity_gap_fade_bear_short.py` - *E8 Bearish Equity Opening Gap-Fade Short Strategy (US Equities 303, 09:30-09:38 ET, mandatory Track 1).*
+#### `equity_gap_fade_bear_short.py` - *E8 Bearish Equity 3-5D SMA5 Swing Short Strategy (US Equities 303, 09:30-09:38 ET, mandatory Track 1).*
 - **Path**: [`src/monika/application/analysis/strategies/equity_gap_fade_bear_short.py`](src/monika/application/analysis/strategies/equity_gap_fade_bear_short.py)
 - **Classes**:
-  - `class EquityGapFadeBearShortStrategy(EdgeStrategy)`: Causal bearish-regime intraday gap-up fade short across 303 US Equity CFDs (mandatory Track 1 audit).
+  - `class EquityGapFadeBearShortStrategy(EdgeStrategy)`: Causal bearish-regime 3-5D SMA5 gap-up fade swing short across 303 US Equity CFDs (mandatory Track 1).
     - `__init__(settings: Optional[dict[str, Any]]) -> None`
     - `is_enabled(symbol: str) -> bool`
     - `async evaluate(session: Any, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
@@ -10423,10 +10432,10 @@
 - **Top-Level Functions**:
   - `compute_sizing_corrected_breakeven_bps(gross_return: float, total_trades: int, avg_position_size: float, ...) -> float`: Computes sizing-corrected breakeven fee in basis points:
 
-#### `fx_yield_carry_jpy.py` - *E5 FX Yield-Carry JPY D1 Trend Strategy across 7 JPY pairs using causal US10Y yields.*
+#### `fx_yield_carry_jpy.py` - *E5 FX Yield-Carry JPY D1 Trend Strategy across 7 JPY pairs using date-aligned US10Y-JP10Y & VIX brake.*
 - **Path**: [`src/monika/application/analysis/strategies/fx_yield_carry_jpy.py`](src/monika/application/analysis/strategies/fx_yield_carry_jpy.py)
 - **Classes**:
-  - `class FxYieldCarryJpyStrategy(EdgeStrategy)`: Causal D1 US10Y yield-slope + vol-adjusted momentum trend across 7 JPY crosses.
+  - `class FxYieldCarryJpyStrategy(EdgeStrategy)`: Causal D1 US10Y-JP10Y yield-spread slope + VIX carry-unwind brake across 7 JPY crosses.
     - `__init__(settings: Optional[dict[str, Any]]) -> None`
     - `is_enabled(symbol: str) -> bool`
     - `async evaluate(session: Any, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
@@ -13792,6 +13801,12 @@
   - `async apply_immediate_breakeven(synchronizer: Any, only_profit: bool, symbol: Optional[str], ...) -> BreakevenActionResult`: Moves Stop Loss to entry price (Breakeven) on open positions.
   - `async reconcile_inflight_orders(synchronizer: Any) -> dict`: Reconcile in-flight orders stuck in INTENT_COMMITTED or SUBMITTED state (C-4 / RC-35).
 
+#### `_ticket_lock_bridge.py` - *Bridge routing execution-service and scheduler ticket locks to the canonical namespaced SSOT.*
+- **Path**: [`src/monika/application/execution/service/_ticket_lock_bridge.py`](src/monika/application/execution/service/_ticket_lock_bridge.py)
+- **Top-Level Functions**:
+  - `resolve_shared_ticket_lock(ticket: int) -> asyncio.Lock`: Return the canonical loop-bound reentrant lock namespaced by ``(is_paper, ticket)``.
+  - `async acquire_ticket_lock(service: Any, ticket: int) -> AsyncIterator[None]`: Acquire ``service.get_ticket_lock`` (passing ``is_paper`` when supported) or the shared SSOT lock.
+
 #### `base.py` - *Base typing infrastructure for modular execution service mixins.*
 - **Path**: [`src/monika/application/execution/service/base.py`](src/monika/application/execution/service/base.py)
 - **Top-Level Functions**:
@@ -13801,7 +13816,7 @@
 - **Path**: [`src/monika/application/execution/service/emergency_manager.py`](src/monika/application/execution/service/emergency_manager.py)
 - **Classes**:
   - `class EmergencyManagerComponent(_ExecutionServiceBase)`: Mixin untuk penutupan posisi darurat dan kill-switch proteksi modal.
-    - `get_ticket_lock(ticket: int) -> asyncio.Lock` - *Get or create canonical loop-safe re-entrant per-ticket mutex lock.*
+    - `get_ticket_lock(ticket: int) -> asyncio.Lock` - *Return canonical loop-bound re-entrant lock namespaced by ``(is_paper, ticket)``.*
     - `async close_position_by_ticket(ticket: int, requested_by: str, reason: str, ...) -> dict` - *Menutup posisi spesifik berdasarkan tiket MT5 (penuh atau sebagian).*
     - `async close_paper_position(session: object, db_pos: PositionRecordView, requested_by: str, ...) -> dict` - *Public entrypoint to synthetically close a paper position.*
     - `async trigger_circuit_breaker(reason: str, cooldown_seconds: int) -> dict` - *Aktifkan atau pulihkan karantina trading otomatis per komponen.*
@@ -14719,6 +14734,15 @@
   - `async check_deterministic_calendar_blackout(session: Any) -> tuple[bool, str]`: Fail-closed DB EconomicCalendar blackout (EQ_EARN ±24h equities; Tier-1 USD macro ±2h metals/indices).
   - `async run_penta_calendar_and_cognitive_audit(runner: Any, session: Any) -> tuple[bool, Optional[dict[str, Any]]]`: Run unconditional calendar blackout followed by optional cognitive audit for penta sleeves.
 
+#### `_edge_runner_phases.py` - *Pure phase helpers shared by _edge_strategy_evaluators and EdgeStrategyRunner.*
+- **Path**: [`src/monika/application/scheduler/_edge_runner_phases.py`](src/monika/application/scheduler/_edge_runner_phases.py)
+- **Top-Level Functions**:
+  - `resolve_signal_regime(leg_meta: Mapping[str, Any] | None, regime_dict: Mapping[str, Any] | None) -> str`: Resolve canonical regime label from leg metadata, falling back to runner regime_dict then UNKNOWN.
+  - `attach_signal_regime(leg_meta: dict[str, Any] | None, regime_dict: Mapping[str, Any] | None) -> str`: Ensure ``leg_meta['regime']`` is populated when missing and return the resolved regime string.
+  - `partition_us_equity_conflicts(candidates: Sequence[EdgeSignal]) -> tuple[list[EdgeSignal], list[str]]`: Suppress opposite-direction US equity LONG vs SHORT candidates in the same symbol batch.
+  - `compute_candidate_direction_weights(buy_candidates: Sequence[EdgeSignal], sell_candidates: Sequence[EdgeSignal], decay_mon: Any) -> tuple[float, float, float, float]`: Return `(w_buy, w_sell, buy_ratio, sell_ratio)` using decay-health multipliers.
+  - `filter_orthogonal_priority_dedup(ranked: Sequence[EdgeSignal]) -> list[EdgeSignal]`: Enforce S1 > S5 priority and one signal per strategy_id within an orthogonal multi-sleeve batch.
+
 #### `_edge_strategy_evaluators.py` - *Ensemble conviction arbitration, level optimization, and reactive graph routing for EdgeStrategyRunner.*
 - **Path**: [`src/monika/application/scheduler/_edge_strategy_evaluators.py`](src/monika/application/scheduler/_edge_strategy_evaluators.py)
 - **Top-Level Functions**:
@@ -15130,6 +15154,8 @@
 - **Top-Level Functions**:
   - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerTradeStorePort.
   - `transactional_advisory_lock(session: Any, key: str) -> AsyncContextManager[bool]`: Acquire a transactional advisory lock via SchedulerTradeStorePort.
+  - `async fetch_close_deals_with_retry(reconciler: Any, ticket: int, symbol: Optional[str], ...) -> List[Any]`: Fetch broker closing deals outside DB write transactions, retrying up to ``max_attempts`` when empty.
+  - `async fetch_broker_equity(reconciler: Any) -> Optional[float]`: Fetch broker account equity outside DB write transactions.
 
 #### `playbook_curator.py`
 - **Path**: [`src/monika/application/scheduler/playbook_curator.py`](src/monika/application/scheduler/playbook_curator.py)
@@ -18253,13 +18279,14 @@
   - `async run_post_cleanup_maintenance(engine: Optional[AsyncEngine], force: bool) -> dict[str, Any]`: Run storage hygiene and physical optimization (VACUUM ANALYZE for Postgres,
   - `async reset_paper_trading_history(session: AsyncSession, create_backup: bool, backup_dir: Optional[str], ...) -> dict`: Mereset seluruh riwayat paper trading (simulasi) dan data terkait secara aman.
 
-#### `_cost_tracker_buckets.py` - *Isolated 3-bucket cost classification, SQL filters, and limit resolution for CostTracker.*
+#### `_cost_tracker_buckets.py` - *Isolated 4-bucket cost classification, SQL filters, and limit resolution for CostTracker.*
 - **Path**: [`src/monika/infrastructure/database/_cost_tracker_buckets.py`](src/monika/infrastructure/database/_cost_tracker_buckets.py)
 - **Top-Level Functions**:
+  - `get_quant_audit_budget_roles() -> tuple[str, ...]`: Return canonical task roles assigned to the isolated 'quant_audit' cost bucket.
   - `get_general_budget_roles() -> tuple[str, ...]`: Derive non-trading ('general' budget) task roles dynamically from ROLE_CAPABILITY_PROFILES + legacy aliases.
-  - `resolve_bucket_for_usage(task_role: str | None, subsystem: str | None) -> Literal['trading', 'general', 'autonomous']`: Partition every LLM call deterministically into exactly one of 3 cost buckets.
-  - `build_bucket_sql_filter(token_usage_cls: Any, bucket: str) -> Any`: Return disjoint SQLAlchemy filter expression for 'trading', 'general', or 'autonomous'.
-  - `resolve_bucket_limits(cost_cfg: dict[str, Any], bucket: str) -> tuple[bool, float, float, float]`: Resolve (enforce, daily, weekly, monthly) respecting master switch and unlimited autonomous defaults.
+  - `resolve_bucket_for_usage(task_role: str | None, subsystem: str | None) -> Literal['trading', 'quant_audit', 'general', 'autonomous']`: Partition every LLM call deterministically into exactly one of 4 disjoint cost buckets.
+  - `build_bucket_sql_filter(token_usage_cls: Any, bucket: str) -> Any`: Return strictly disjoint SQLAlchemy filter for 'trading', 'quant_audit', 'general', or 'autonomous'.
+  - `resolve_bucket_limits(cost_cfg: dict[str, Any], bucket: str) -> tuple[bool, float, float, float]`: Resolve (enforce, daily, weekly, monthly) honoring master switch and isolated quant_audit budget.
 
 #### `_sqlite_concurrency.py` - *Extracted SQLite WAL concurrency and loop-bound write-lock helpers (keeps db.py <=800 LOC).*
 - **Path**: [`src/monika/infrastructure/database/_sqlite_concurrency.py`](src/monika/infrastructure/database/_sqlite_concurrency.py)
@@ -18308,7 +18335,7 @@
     - `async check_and_update_budget_status(session: AsyncSession, settings: dict, history: list | None, ...) -> dict` - *Evaluasi pengeluaran bulan berjalan & harian vs anggaran secara dinamis (SSOT: TokenUsageLog).*
     - `async evaluate_budget(session: AsyncSession, settings: dict, history: list | None, ...) -> dict` - *Evaluasi pengeluaran bulan berjalan dan harian vs anggaran secara dinamis (SSOT: TokenUsageLog).*
     - `is_budget_paused_cached(bucket: str) -> bool` - *Synchronous fail-closed in-memory check if AI budget is paused for the given bucket.*
-    - `async hydrate_pause_cache(session: AsyncSession, settings: dict | None) -> dict[str, bool]` - *Hydrate per-bucket budget pause cache at startup (trading + general + autonomous).*
+    - `async hydrate_pause_cache(session: AsyncSession, settings: dict | None) -> dict[str, bool]` - *Hydrate per-bucket budget pause cache at startup (trading + quant_audit + general + autonomous).*
     - `async is_budget_paused(session: AsyncSession, settings: dict | None, force_recheck: bool, ...) -> bool` - *Mengembalikan True jika anggaran terlampaui (AI calls akan dihentikan).*
     - `async clear_budget_pause(session: AsyncSession, bucket: Optional[str]) -> None` - *Menghapus flag pause anggaran (dipanggil setelah user mereset anggaran).*
     - `async get_rolling_7day_cost(session: AsyncSession) -> dict` - *Mengembalikan metrik pengeluaran 7 hari terakhir berbasis TokenUsageLog (SSOT).*
@@ -21096,6 +21123,9 @@
     - `is_blackholed(endpoint_or_model: str) -> bool`
     - `blackhole_endpoint(endpoint_or_model: str, ttl_seconds: float) -> None`
     - `reset() -> None`
+- **Top-Level Functions**:
+  - `resolve_circuit_lane(task_role: Optional[str]) -> str`: Resolve isolated circuit-breaker namespace for a task role or explicit lane.
+  - `get_quant_deadline_seconds(task_role: Optional[str]) -> Optional[float]`: Return tight per-track deadline for Quant Cognitive Audit roles (<=12s Track 1 / <=25s Track 2).
 
 #### `claude_agent_provider.py` - *Claude Agent SDK Provider Client for Claude Pro / Max / Ultra subscriptions.*
 - **Path**: [`src/monika/infrastructure/providers/claude_agent_provider.py`](src/monika/infrastructure/providers/claude_agent_provider.py)
@@ -21450,6 +21480,7 @@
 #### `cooldown_state.py` - *Budget gating, cooldown state, candidate selection, and API key rotation helpers.*
 - **Path**: [`src/monika/infrastructure/providers/failover/cooldown_state.py`](src/monika/infrastructure/providers/failover/cooldown_state.py)
 - **Top-Level Functions**:
+  - `is_quant_audit_role(task_role: str | None) -> bool`: Return True when task_role belongs to the isolated Quant Cognitive Audit lane.
   - `resolve_budget_bucket(task_role: str, subsystem: Optional[str]) -> str`
   - `is_budget_paused_now(bypass_budget: bool, bucket: str) -> bool`
   - `compute_per_model_timeout(task_role: str, role_config: Optional[dict], method_name: str, ...) -> float`

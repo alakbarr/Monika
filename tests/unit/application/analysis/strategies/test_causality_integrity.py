@@ -227,7 +227,18 @@ async def test_london_gold_breakout_uses_today_utc_asia_bars_when_present() -> N
     async def _get_bars2(*_args, timeframe="H1", **_kw):
         return d1_bars if str(timeframe).upper() == "D1" else candles
 
-    with patch.object(strat, "get_historical_candles", side_effect=_get_bars2):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    dxy_rows = [{"date": (as_of - timedelta(days=i)).isoformat(), "close": 100.0} for i in range(55)]
+    fake_macro = SimpleNamespace(get_latest_dxy=AsyncMock(return_value=dxy_rows))
+    with (
+        patch.object(strat, "get_historical_candles", side_effect=_get_bars2),
+        patch(
+            "monika.application.analysis.strategies.london_gold_breakout.get_macro_data_port",
+            return_value=fake_macro,
+        ),
+    ):
         sig = await strat.evaluate(session, "XAUUSD", as_of=as_of)
     assert sig.valid is True
     assert sig.direction == "buy"

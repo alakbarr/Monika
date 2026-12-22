@@ -44,11 +44,12 @@ class EquityIntradayGapFadeStrategy(EdgeStrategy):
 
     def __init__(self, settings: Optional[dict[str, Any]] = None, *args: Any, **kwargs: Any) -> None:
         super().__init__(settings or {}, *args, **kwargs)
-        self.atr_sl_mult: float = float(self.cfg.get("atr_sl_mult", 1.5))
-        self.atr_tp_mult: float = float(self.cfg.get("atr_tp_mult", 2.25))
-        self.min_open_gap_atr: float = float(self.cfg.get("min_open_gap_atr", -2.20))
-        self.max_open_gap_atr: float = float(self.cfg.get("max_open_gap_atr", -0.80))
+        self.atr_sl_mult: float = float(self.cfg.get("atr_sl_mult", 1.6))
+        self.atr_tp_mult: float = float(self.cfg.get("atr_tp_mult", 2.4))
+        self.min_open_gap_atr: float = float(self.cfg.get("min_open_gap_atr", -2.00))
+        self.max_open_gap_atr: float = float(self.cfg.get("max_open_gap_atr", -0.75))
         self.min_rvol: float = float(self.cfg.get("min_rvol", 1.0))
+        self.max_vol_shock: float = float(self.cfg.get("max_vol_shock", 1.70))
 
     def is_enabled(self, symbol: str) -> bool:
         if "enabled" in self.cfg:
@@ -182,6 +183,12 @@ class EquityIntradayGapFadeStrategy(EdgeStrategy):
         if atr_pct > max_atr_pct:
             return self._invalid(symbol, f"ATR14/Close {atr_pct:.2%} exceeds {max_atr_pct:.0%} cap")
 
+        high5 = max(float(b.high) for b in closed_eq[-5:])
+        low5 = min(float(b.low) for b in closed_eq[-5:])
+        vol_shock = (high5 - low5) / (atr14 * math.sqrt(5.0) * 1.9)
+        if not math.isfinite(vol_shock) or vol_shock > self.max_vol_shock:
+            return self._invalid(symbol, f"5D vol_shock {vol_shock:.2f} > max {self.max_vol_shock:.2f}")
+
         vols = [float(b.get("volume") or 0.0) for b in closed_eq[-21:]]
         if len(vols) < 21 or any(v < 0.0 or not math.isfinite(v) for v in vols):
             return self._invalid(symbol, "Insufficient volume history for RVOL calculation")
@@ -271,7 +278,9 @@ class EquityIntradayGapFadeStrategy(EdgeStrategy):
                 "intermarket_macro_gate_passed": True,
                 "macro_gate_telemetry": gate_telemetry,
                 "pretrade_profile": "equity_intraday_gap",
+                "regime": "bull_gap_fade",
                 "atr": round(atr14, 4),
+                "vol_shock": round(vol_shock, 4),
                 "gap_atr": round(gap_atr, 3),
                 "rvol": round(rvol, 3),
                 "ranking_score": round(abs(gap_atr) * min(3.0, rvol), 6),
