@@ -18265,6 +18265,7 @@
 - **Top-Level Functions**:
   - `sqlite_fast_busy_timeout(timeout_ms: int) -> Iterator[None]`: Temporarily clamp SQLite busy_timeout for emergency fail-fast writes.
   - `attach_sqlite_dml_tracker(sync_engine: Any) -> None`: Track per-transaction DML writes on SQLite connections for safe WAL snapshot upgrades.
+  - `is_sqlite_memory_url(url_obj: object) -> bool`: Return True when a SQLAlchemy URL or string denotes an in-memory SQLite DB (incl. SA 2.1 %3Amemory%3A).
   - `async refresh_sqlite_session_for_write(session: Any) -> bool`: Release a stale SQLite WAL read snapshot cleanly without triggering MissingGreenlet.
 
 #### `adapters.py` - *Adapter: Mengonversi dataclass scraper menjadi model SQLAlchemy ORM.*
