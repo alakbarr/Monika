@@ -179,14 +179,25 @@ async def handle_run_strategy_backtest(
         end_date = clock.now()
         if raw_end:
             try:
-                end_date = datetime.fromisoformat(str(raw_end)).replace(tzinfo=timezone.utc)
+                parsed_end = datetime.fromisoformat(str(raw_end))
+                end_date = (
+                    parsed_end.astimezone(timezone.utc)
+                    if parsed_end.tzinfo is not None
+                    else parsed_end.replace(tzinfo=timezone.utc)
+                )
             except Exception as exc:
                 logger.debug("Ignoring invalid simulation end_date %r: %s", raw_end, exc)
 
         if raw_start:
             try:
-                start_date = datetime.fromisoformat(str(raw_start)).replace(tzinfo=timezone.utc)
-            except Exception:
+                parsed_start = datetime.fromisoformat(str(raw_start))
+                start_date = (
+                    parsed_start.astimezone(timezone.utc)
+                    if parsed_start.tzinfo is not None
+                    else parsed_start.replace(tzinfo=timezone.utc)
+                )
+            except Exception as exc:
+                logger.debug("Ignoring invalid simulation start_date %r: %s", raw_start, exc)
                 start_date = end_date - timedelta(days=days_back)
         else:
             start_date = end_date - timedelta(days=days_back)
