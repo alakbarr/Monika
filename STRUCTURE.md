@@ -3748,7 +3748,8 @@ Monika/
 │   │   │   │   ├── test_commit1_execution_hardening.py
 │   │   │   │   ├── test_execution_100pct_coverage.py
 │   │   │   │   ├── test_execution_service_adapter_wiring.py
-│   │   │   │   └── test_wave14d_exec_managers_100.py
+│   │   │   │   ├── test_wave14d_exec_managers_100.py
+│   │   │   │   └── test_wave15b_be_and_exec_100.py
 │   │   │   ├── governance/
 │   │   │   │   └── test_run_manifest_full_coverage.py
 │   │   │   ├── graph/
@@ -3856,6 +3857,7 @@ Monika/
 │   │   │   │   ├── test_wave14c_gch_and_mds_100.py
 │   │   │   │   ├── test_wave14d_tsm_100.py
 │   │   │   │   ├── test_wave14f_macro_sched_100.py
+│   │   │   │   ├── test_wave15c_order_rec_100.py
 │   │   │   │   └── test_wave3_warmup_and_storm_guards.py
 │   │   │   ├── services/
 │   │   │   │   ├── test_dashboard_risk_approvals_wave11b_100.py
@@ -4903,4 +4905,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4404
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4406
