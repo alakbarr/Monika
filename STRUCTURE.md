@@ -3319,6 +3319,8 @@ Monika/
 │   │   │   │   ├── test_wave11b_agent_gaps_100.py
 │   │   │   │   ├── test_wave12_agent_routing_100.py
 │   │   │   │   ├── test_wave13b_chat_ars_cal_100.py
+│   │   │   │   ├── test_wave14d_chat_routing_100.py
+│   │   │   │   ├── test_wave14d_ptm_and_lifecycle_100.py
 │   │   │   │   ├── test_wave3c2b_root_orchestration.py
 │   │   │   │   ├── test_wave3c2b_root_small_medium.py
 │   │   │   │   └── test_wave3c2b_startup_checks.py
@@ -3650,6 +3652,7 @@ Monika/
 │   │   │   │   ├── test_wave12_tool_handlers_100.py
 │   │   │   │   ├── test_wave13a_connors_sota_perf_100.py
 │   │   │   │   ├── test_wave14a_auditor_and_ibs_100.py
+│   │   │   │   ├── test_wave14c_preflight_mdt_oe_100.py
 │   │   │   │   └── test_wave9_analysis_micro_gaps_100.py
 │   │   │   ├── analytics/
 │   │   │   │   ├── test_analysis_tracker.py
@@ -3742,7 +3745,8 @@ Monika/
 │   │   │   │   │   └── test_wave13c_emg_and_reconciler_100.py
 │   │   │   │   ├── test_commit1_execution_hardening.py
 │   │   │   │   ├── test_execution_100pct_coverage.py
-│   │   │   │   └── test_execution_service_adapter_wiring.py
+│   │   │   │   ├── test_execution_service_adapter_wiring.py
+│   │   │   │   └── test_wave14d_exec_managers_100.py
 │   │   │   ├── governance/
 │   │   │   │   └── test_run_manifest_full_coverage.py
 │   │   │   ├── graph/
@@ -3844,6 +3848,8 @@ Monika/
 │   │   │   │   ├── test_wall_clock.py
 │   │   │   │   ├── test_wave11b_schedulers_100.py
 │   │   │   │   ├── test_wave13b_mds_reconciler_100.py
+│   │   │   │   ├── test_wave14c_gch_and_mds_100.py
+│   │   │   │   ├── test_wave14d_tsm_100.py
 │   │   │   │   └── test_wave3_warmup_and_storm_guards.py
 │   │   │   ├── services/
 │   │   │   │   ├── test_dashboard_risk_approvals_wave11b_100.py
@@ -3867,6 +3873,7 @@ Monika/
 │   │   │   │   ├── test_terminal_workspace_and_pending_orders.py
 │   │   │   │   ├── test_trading_service.py
 │   │   │   │   ├── test_unified_cron_and_security.py
+│   │   │   │   ├── test_wave14d_agent_runtime_100.py
 │   │   │   │   └── test_workspace_chart_service.py
 │   │   │   ├── skills/
 │   │   │   │   ├── test_central_banks_framework.py
@@ -4163,7 +4170,8 @@ Monika/
 │   │   │   ├── test_domain_python_fallbacks_100.py
 │   │   │   ├── test_wave12_domain_fallbacks_100.py
 │   │   │   ├── test_wave12_risk_edges_100.py
-│   │   │   └── test_wave14b_risk_and_executors_100.py
+│   │   │   ├── test_wave14b_risk_and_executors_100.py
+│   │   │   └── test_wave14d_exec_checks_100.py
 │   │   ├── infrastructure/
 │   │   │   ├── adapters/
 │   │   │   │   ├── test_adapters_part1_full_coverage.py
@@ -4348,6 +4356,8 @@ Monika/
 │   │   │   │   ├── test_wave11b_db_sqlite_100.py
 │   │   │   │   ├── test_wave12_db_repos_100.py
 │   │   │   │   ├── test_wave12_migrations_wal_emb_100.py
+│   │   │   │   ├── test_wave14c_exec_repo_factory_100.py
+│   │   │   │   ├── test_wave14d_db_and_env_100.py
 │   │   │   │   └── test_wave4_runtime_ssot_and_migration.py
 │   │   │   ├── discovery/
 │   │   │   │   └── test_discovery_probes_and_adapter.py
@@ -4415,7 +4425,8 @@ Monika/
 │   │   │   │   ├── test_timesfm_server_wave11b_100.py
 │   │   │   │   ├── test_timesfm_sota_pipeline_100.py
 │   │   │   │   ├── test_timesfm_v3_calibration_and_batch.py
-│   │   │   │   └── test_wave14a_server_and_sidecar_100.py
+│   │   │   │   ├── test_wave14a_server_and_sidecar_100.py
+│   │   │   │   └── test_wave14d_sota_pipeline_100.py
 │   │   │   ├── network/
 │   │   │   │   ├── test_curl_cffi_client.py
 │   │   │   │   ├── test_http_client_factory.py
@@ -4879,4 +4890,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4380
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4391
