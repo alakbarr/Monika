@@ -3634,6 +3634,7 @@ Monika/
 │   │   │   │   ├── test_phase3_macro_news_memory_portfolio.py
 │   │   │   │   ├── test_pipeline_audit_commit2_fixes.py
 │   │   │   │   ├── test_plan_mode_guard.py
+│   │   │   │   ├── test_preflight_gate_bugfix.py
 │   │   │   │   ├── test_prompt_section_registry.py
 │   │   │   │   ├── test_ptc_dynamic_sdk_and_inspect.py
 │   │   │   │   ├── test_spill_and_ptc_parallel.py
@@ -3825,6 +3826,7 @@ Monika/
 │   │   │   │   ├── test_scraper_runner.py
 │   │   │   │   ├── test_synthesis_hypothesis_lineage.py
 │   │   │   │   ├── test_timesfm_v3_wiring.py
+│   │   │   │   ├── test_trailing_london_gold_bugfix.py
 │   │   │   │   ├── test_trailing_stop_exit_helpers_100.py
 │   │   │   │   ├── test_trailing_stop_manager.py
 │   │   │   │   ├── test_trigger_approval_concurrency.py
@@ -4853,4 +4855,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4354
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4356
