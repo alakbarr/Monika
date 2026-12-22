@@ -3318,6 +3318,7 @@ Monika/
 │   │   │   │   ├── test_replay_envelope_and_recovery.py
 │   │   │   │   ├── test_wave11b_agent_gaps_100.py
 │   │   │   │   ├── test_wave12_agent_routing_100.py
+│   │   │   │   ├── test_wave13b_chat_ars_cal_100.py
 │   │   │   │   ├── test_wave3c2b_root_orchestration.py
 │   │   │   │   ├── test_wave3c2b_root_small_medium.py
 │   │   │   │   └── test_wave3c2b_startup_checks.py
@@ -3647,6 +3648,7 @@ Monika/
 │   │   │   │   ├── test_wave11b_analysis_top_gaps_100.py
 │   │   │   │   ├── test_wave12_strats_and_council_100.py
 │   │   │   │   ├── test_wave12_tool_handlers_100.py
+│   │   │   │   ├── test_wave13a_connors_sota_perf_100.py
 │   │   │   │   └── test_wave9_analysis_micro_gaps_100.py
 │   │   │   ├── analytics/
 │   │   │   │   ├── test_analysis_tracker.py
@@ -3661,7 +3663,8 @@ Monika/
 │   │   │   │   ├── test_paper_d1_atr_and_fill_100.py
 │   │   │   │   ├── test_paper_exit_and_ibs_bugfixes.py
 │   │   │   │   ├── test_rust_chart_renderer.py
-│   │   │   │   └── test_strategy_edge_tracker.py
+│   │   │   │   ├── test_strategy_edge_tracker.py
+│   │   │   │   └── test_wave13a_paper_fill_and_tracker_100.py
 │   │   │   ├── backtest/
 │   │   │   │   ├── test_alpha_validation.py
 │   │   │   │   ├── test_backtest_isolated_harness_full_coverage.py
@@ -3733,7 +3736,9 @@ Monika/
 │   │   │   │   │   ├── test_self_healing_executor.py
 │   │   │   │   │   ├── test_service_base.py
 │   │   │   │   │   ├── test_submission_gateway_edge_100.py
-│   │   │   │   │   └── test_tranche_execution.py
+│   │   │   │   │   ├── test_tranche_execution.py
+│   │   │   │   │   ├── test_wave13a_exec_workflow_100.py
+│   │   │   │   │   └── test_wave13c_emg_and_reconciler_100.py
 │   │   │   │   ├── test_commit1_execution_hardening.py
 │   │   │   │   ├── test_execution_100pct_coverage.py
 │   │   │   │   └── test_execution_service_adapter_wiring.py
@@ -3837,6 +3842,7 @@ Monika/
 │   │   │   │   ├── test_unified_cron_outbox.py
 │   │   │   │   ├── test_wall_clock.py
 │   │   │   │   ├── test_wave11b_schedulers_100.py
+│   │   │   │   ├── test_wave13b_mds_reconciler_100.py
 │   │   │   │   └── test_wave3_warmup_and_storm_guards.py
 │   │   │   ├── services/
 │   │   │   │   ├── test_dashboard_risk_approvals_wave11b_100.py
@@ -3880,7 +3886,8 @@ Monika/
 │   │   │   │   ├── test_skills_lock_integrity_contract.py
 │   │   │   │   ├── test_trading_skill_linter.py
 │   │   │   │   ├── test_trading_skills_format.py
-│   │   │   │   └── test_unified_skills.py
+│   │   │   │   ├── test_unified_skills.py
+│   │   │   │   └── test_wave13c_skills_and_orch_100.py
 │   │   │   ├── validation/
 │   │   │   │   ├── test_data_freshness_macro_expansion.py
 │   │   │   │   ├── test_data_validator.py
@@ -4868,4 +4875,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4369
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4376
