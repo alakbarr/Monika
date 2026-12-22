@@ -3755,7 +3755,8 @@ Monika/
 │   │   │   │   ├── test_execution_service_adapter_wiring.py
 │   │   │   │   ├── test_wave14d_exec_managers_100.py
 │   │   │   │   ├── test_wave15b_be_and_exec_100.py
-│   │   │   │   └── test_wave15d_exec_100.py
+│   │   │   │   ├── test_wave15d_exec_100.py
+│   │   │   │   └── test_wave15g_preflight_sizing_100.py
 │   │   │   ├── governance/
 │   │   │   │   └── test_run_manifest_full_coverage.py
 │   │   │   ├── graph/
@@ -3864,6 +3865,7 @@ Monika/
 │   │   │   │   ├── test_wave14d_tsm_100.py
 │   │   │   │   ├── test_wave14f_macro_sched_100.py
 │   │   │   │   ├── test_wave15c_order_rec_100.py
+│   │   │   │   ├── test_wave15g_playbook_100.py
 │   │   │   │   └── test_wave3_warmup_and_storm_guards.py
 │   │   │   ├── services/
 │   │   │   │   ├── test_dashboard_risk_approvals_wave11b_100.py
@@ -4122,6 +4124,7 @@ Monika/
 │   │   │   │   ├── test_smc_and_pattern_full_coverage.py
 │   │   │   │   ├── test_sota_frontier_upgrade.py
 │   │   │   │   ├── test_vector_factor_engine.py
+│   │   │   │   ├── test_wave15g_ts_100.py
 │   │   │   │   └── test_wq101_cross_sectional_full_coverage.py
 │   │   │   ├── macro/
 │   │   │   │   └── test_macro_regime_classifier.py
@@ -4379,6 +4382,7 @@ Monika/
 │   │   │   │   ├── test_wave14e_repos_and_cost_100.py
 │   │   │   │   ├── test_wave14g_db_repos_100.py
 │   │   │   │   ├── test_wave15d_device_repo_100.py
+│   │   │   │   ├── test_wave15g_risk_intel_ops_100.py
 │   │   │   │   └── test_wave4_runtime_ssot_and_migration.py
 │   │   │   ├── discovery/
 │   │   │   │   └── test_discovery_probes_and_adapter.py
@@ -4586,7 +4590,8 @@ Monika/
 │   │   │   │   ├── test_tui_components.py
 │   │   │   │   ├── test_tui_ergonomics.py
 │   │   │   │   ├── test_universal_cron.py
-│   │   │   │   └── test_wave12_cli_strategy_100.py
+│   │   │   │   ├── test_wave12_cli_strategy_100.py
+│   │   │   │   └── test_wave15g_wizard_runner_100.py
 │   │   │   ├── dashboard/
 │   │   │   │   ├── test_config_models_and_providers_routes.py
 │   │   │   │   ├── test_dashboard_config_and_observability_coverage.py
@@ -4914,4 +4919,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4415
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4420

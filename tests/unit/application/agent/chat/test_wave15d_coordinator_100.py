@@ -95,6 +95,7 @@ async def test_coordinator_untrusted_doc_non_dict_response_and_last_turn_init(
     agent._save_tool_digests = AsyncMock()
     agent._run_tier_lite = AsyncMock(return_value={"text": "ok", "tool_evidence": [{"tool": "get_market_price"}]})
 
+    orig_get_session = coord_mod.get_session
     monkeypatch.setattr(coord_mod, "get_session", lambda: _TxCtx())
     out1 = await agent._handle_internal(
         "Ringkas <untrusted_document src='web'>halo</untrusted_document>",
@@ -111,3 +112,23 @@ async def test_coordinator_untrusted_doc_non_dict_response_and_last_turn_init(
     out2 = await agent._handle_internal("cek lagi", session_id="s1")
     assert out2 == ("final", None)
     assert captured[-1] == "raw-non-dict-response"
+
+    # Cover coordinator.py:34 (get_session delegates to agent_chat_store port open_tx())
+    from monika.core.container import ServiceContainer
+    from monika.domain.ports.agent_chat_store_port import AgentChatStorePort
+    from unittest.mock import MagicMock
+
+    container = ServiceContainer.get_instance()
+    had_cs = container.has("agent_chat_store")
+    prev_cs = container.get("agent_chat_store") if had_cs else None
+    sentinel = _TxCtx()
+    fake_cs = MagicMock(spec=AgentChatStorePort)
+    fake_cs.open_tx = lambda: sentinel
+    container.register_instance("agent_chat_store", fake_cs)
+    try:
+        # Undo monkeypatch from above by invoking real function via importlib/reload? Even cleaner: monkeypatch.undo?
+        # Here get_session was monkeypatched in this test; call original captured before monkeypatch!
+        assert orig_get_session() is sentinel
+    finally:
+        if had_cs and prev_cs is not None:
+            container.register_instance("agent_chat_store", prev_cs)
