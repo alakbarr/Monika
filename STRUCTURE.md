@@ -3510,6 +3510,7 @@ Monika/
 │   │   │   │   │   ├── test_strategy_synthesis_scheduler.py
 │   │   │   │   │   ├── test_synthesized_strategy_resilience.py
 │   │   │   │   │   ├── test_tsm_momentum.py
+│   │   │   │   │   ├── test_wave11b_crypto_carry_100.py
 │   │   │   │   │   └── test_xti_pairs_readiness.py
 │   │   │   │   ├── subagent/
 │   │   │   │   │   ├── test_adhoc_and_quant_sandbox.py
@@ -3830,6 +3831,7 @@ Monika/
 │   │   │   │   ├── test_trigger_checker.py
 │   │   │   │   ├── test_unified_cron_outbox.py
 │   │   │   │   ├── test_wall_clock.py
+│   │   │   │   ├── test_wave11b_schedulers_100.py
 │   │   │   │   └── test_wave3_warmup_and_storm_guards.py
 │   │   │   ├── services/
 │   │   │   │   ├── test_dashboard_risk_approvals_wave11b_100.py
@@ -4040,6 +4042,7 @@ Monika/
 │   │   │   ├── test_config_migrations_wave11b_100.py
 │   │   │   ├── test_core_root_full_coverage.py
 │   │   │   ├── test_paths_portability.py
+│   │   │   ├── test_profile_applicator_wave11b_100.py
 │   │   │   └── test_workspace_snapshot_wave11b_100.py
 │   │   ├── domain/
 │   │   │   ├── entities/
@@ -4187,6 +4190,7 @@ Monika/
 │   │   │   │   ├── test_execution_preflight_contracts.py
 │   │   │   │   ├── test_heartbeat_writer.py
 │   │   │   │   ├── test_ibkr_adapter.py
+│   │   │   │   ├── test_ibkr_helpers_wave11b_100.py
 │   │   │   │   ├── test_idempotency_guard_edge_100.py
 │   │   │   │   ├── test_idempotency_sqlite_multiprocess.py
 │   │   │   │   ├── test_infrastructure_brokers_remaining_100.py
@@ -4849,4 +4853,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4350
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4354

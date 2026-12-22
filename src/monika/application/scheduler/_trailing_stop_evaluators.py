@@ -6,6 +6,7 @@
 
 from datetime import datetime, timezone
 import logging
+import math
 from typing import Any, Dict, Optional
 
 from monika.application.scheduler._trailing_stop_exit_helpers import (
@@ -126,8 +127,13 @@ async def check_position(
             opened = pos.opened_at.replace(tzinfo=timezone.utc) if pos.opened_at.tzinfo is None else pos.opened_at
             age_hours = max(0.0, (now_utc - opened).total_seconds() / 3600.0)
         cur_px = await resolve_live_price(_tsm, manager, pos, current_price_override)
-        if cur_px is None or cur_px <= 0:
-            cur_px = float(pos.entry_price)
+        if cur_px is None or not math.isfinite(cur_px) or cur_px <= 0:
+            logger.debug(
+                "Skipping london_gold_intraday evaluation for %s: live price unavailable (%r)",
+                getattr(pos, "symbol", "UNKNOWN"),
+                cur_px,
+            )
+            return {}
         _, _, _, early_res = await eval_london_gold_intraday(
             manager, session, pos, override_cfg, float(cur_px), age_hours, now_utc
         )

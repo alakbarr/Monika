@@ -159,8 +159,6 @@ async def fetch_cross_asset_yz_covariates(
     now = as_of or clock.now()
     out: Dict[str, pd.Series] = {}
     for drv in _cross_yz_drivers_for_symbol(symbol):
-        if drv == symbol:
-            continue
         stmt = (
             select(PriceOHLCV.timestamp, PriceOHLCV.open, PriceOHLCV.high, PriceOHLCV.low, PriceOHLCV.close)
             .where(PriceOHLCV.symbol == drv, PriceOHLCV.timeframe == timeframe)

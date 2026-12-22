@@ -2,6 +2,7 @@
 
 import json
 import logging
+import math
 from typing import Any, Dict
 
 from monika.application.agent.harness.anti_slop_gate import smart_distill_text
@@ -214,7 +215,11 @@ async def synthesize_specialist_reports(
                 tfm_skew: float | None = None
                 if isinstance(raw_tfm, dict) and not raw_tfm.get("is_fallback", False):
                     cand_skew = raw_tfm.get("quantile_skew")
-                    if isinstance(cand_skew, (int, float)) and not isinstance(cand_skew, bool):
+                    if (
+                        isinstance(cand_skew, (int, float))
+                        and not isinstance(cand_skew, bool)
+                        and math.isfinite(float(cand_skew))
+                    ):
                         tfm_skew = float(cand_skew)
 
                 tree = st_engine.create_deterministic_tree(

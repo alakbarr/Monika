@@ -13,6 +13,7 @@ Consumes 0 LLM tokens when preconditions are not met.
 """
 
 import logging
+import math
 from datetime import datetime, timedelta
 from typing import Any, Optional, Tuple, cast
 
@@ -175,38 +176,48 @@ class PreFlightTurnGate:
                 # Check quote age
                 tick_time = getattr(tick, "time", None)
                 if tick_time is not None:
-                    # Tick time can be timestamp (int/float) or datetime
-                    if isinstance(tick_time, (int, float)):
-                        tick_ts = tick_time
+                    # Tick time can be timestamp (int/float) or datetime; fail closed on invalid/unparseable live ticks
+                    if (
+                        isinstance(tick_time, (int, float))
+                        and not isinstance(tick_time, bool)
+                        and math.isfinite(float(tick_time))
+                        and float(tick_time) > 0.0
+                    ):
+                        tick_ts: Optional[float] = float(tick_time)
                     elif isinstance(tick_time, datetime):
                         tick_ts = tick_time.timestamp()
-                    else:
-                        tick_ts = now_utc.timestamp()
-
-                    broker_offset = 0
-                    if hasattr(mt5_client, "get_broker_utc_offset_seconds"):
-                        try:
-                            res_offset = await mt5_client.get_broker_utc_offset_seconds()
-                            if isinstance(res_offset, (int, float)):
-                                broker_offset = int(res_offset)
-                        except Exception as exc:
-                            logger.debug("PreFlightGate MT5 broker UTC offset lookup skipped: %s", exc)
-                    elif hasattr(mt5_client, "_broker_utc_offset_seconds"):
-                        broker_offset = int(getattr(mt5_client, "_broker_utc_offset_seconds", 0) or 0)
-
-                    # Dynamic fallback if broker offset was not detected yet or shifted by whole hours (DST transition)
-                    diff_s = tick_ts - now_utc.timestamp()
-                    if broker_offset == 0 or abs(diff_s - broker_offset) >= 1800:
-                        cand_hours = round(diff_s / 3600.0)
-                        if abs(diff_s - cand_hours * 3600) < 180 and -14 <= cand_hours <= 14:
-                            broker_offset = int(cand_hours * 3600)
-
-                    tick_utc_ts = tick_ts - broker_offset
-                    age = abs(now_utc.timestamp() - tick_utc_ts)
-                    if not is_replay_or_sim and age > 180:
-                        reason = f"MT5 quote stale for {sym_clean} (age={age:.0f}s > 180s)."
-                        logger.info(f"[{sym_clean}] PreFlightGate: Blocked — {reason}")
+                    elif not is_replay_or_sim:
+                        reason = f"Invalid or unparseable MT5 quote timestamp ({tick_time!r}) for {sym_clean}."
+                        logger.warning(f"[{sym_clean}] PreFlightGate: Blocked — {reason}")
                         return False, reason
+                    else:
+                        tick_ts = None
+
+                    if tick_ts is not None:
+                        broker_offset = 0
+                        if hasattr(mt5_client, "get_broker_utc_offset_seconds"):
+                            try:
+                                res_offset = await mt5_client.get_broker_utc_offset_seconds()
+                                if isinstance(res_offset, (int, float)):
+                                    broker_offset = int(res_offset)
+                            except Exception as exc:
+                                logger.debug("PreFlightGate MT5 broker UTC offset lookup skipped: %s", exc)
+                        elif hasattr(mt5_client, "_broker_utc_offset_seconds"):
+                            broker_offset = int(getattr(mt5_client, "_broker_utc_offset_seconds", 0) or 0)
+
+                        # Dynamic fallback if broker offset was not detected yet or shifted by whole hours (DST transition)
+                        diff_s = tick_ts - now_utc.timestamp()
+                        if broker_offset == 0 or abs(diff_s - broker_offset) >= 1800:
+                            cand_hours = round(diff_s / 3600.0)
+                            if abs(diff_s - cand_hours * 3600) < 180 and -14 <= cand_hours <= 14:
+                                broker_offset = int(cand_hours * 3600)
+
+                        tick_utc_ts = tick_ts - broker_offset
+                        age = abs(now_utc.timestamp() - tick_utc_ts)
+                        if not is_replay_or_sim and age > 180:
+                            reason = f"MT5 quote stale for {sym_clean} (age={age:.0f}s > 180s)."
+                            logger.info(f"[{sym_clean}] PreFlightGate: Blocked — {reason}")
+                            return False, reason
 
                 # 4. Empirical Spread Expansion Evaluation
                 raw_spread = getattr(tick, "spread", None)
@@ -215,8 +226,6 @@ class PreFlightTurnGate:
                         curr_spread = float(raw_spread)
                     except ValueError, TypeError:
                         curr_spread = -1.0
-
-                    import math
 
                     if math.isnan(curr_spread) or curr_spread <= 0:
                         is_dry_run = (
