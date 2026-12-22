@@ -39,57 +39,59 @@ async def test_equity_gap_fade_bear_short_edge_branches(monkeypatch: pytest.Monk
     s_off = EquityGapFadeBearShortStrategy(
         settings={"trading": {"edge_strategy": {"strategies": {"equity_gap_fade_bear_short": {"enabled": False}}}}}
     )
-    assert s_off.is_enabled("AAPL") is False
+    assert s_off.is_enabled("#AAPL") is False
     s_ai = EquityGapFadeBearShortStrategy(settings={"trading": {"decision_mode": "ai_only"}})
-    assert s_ai.is_enabled("AAPL") is False
+    assert s_ai.is_enabled("#AAPL") is False
 
     s = EquityGapFadeBearShortStrategy(
         settings={
-            "trading": {"quant_universe": ["MSFT"]},
+            "trading": {"quant_universe": ["#MSFT"]},
             "strategies": {"equity_gap_fade_bear_short": {"enabled": True}},
         }
     )
     mon_open = datetime(2026, 8, 10, 13, 35, tzinfo=timezone.utc)  # Mon 09:35 ET
     assert (await s.evaluate(None, "EURUSD", as_of=mon_open)).valid is False
-    assert (await s.evaluate(None, "AAPL", as_of=mon_open)).valid is False
+    assert (await s.evaluate(None, "#AAPL", as_of=mon_open)).valid is False
 
-    s_all = EquityGapFadeBearShortStrategy(settings={"strategies": {"equity_gap_fade_bear_short": {"enabled": True}}})
+    s_all = EquityGapFadeBearShortStrategy(
+        settings={"trading": {"edge_strategy": {"strategies": {"equity_gap_fade_bear_short": {"enabled": True}}}}}
+    )
     sat = datetime(2026, 8, 8, 13, 35, tzinfo=timezone.utc)
-    assert (await s_all.evaluate(None, "AAPL", as_of=sat)).valid is False
+    assert (await s_all.evaluate(None, "#AAPL", as_of=sat)).valid is False
     late = datetime(2026, 8, 10, 16, 0, tzinfo=timezone.utc)
-    assert (await s_all.evaluate(None, "AAPL", as_of=late)).valid is False
+    assert (await s_all.evaluate(None, "#AAPL", as_of=late)).valid is False
 
     # Insufficient history
     monkeypatch.setattr(s_all, "get_historical_candles", AsyncMock(return_value=_make_d1_bars(10, mon_open)))
-    assert (await s_all.evaluate(None, "AAPL", as_of=mon_open)).valid is False
+    assert (await s_all.evaluate(None, "#AAPL", as_of=mon_open)).valid is False
 
     # Non-positive close
     bad_bars = _make_d1_bars(210, mon_open, close_val=100.0)
     bad_bars[-1]["close"] = -1.0
     monkeypatch.setattr(s_all, "get_historical_candles", AsyncMock(return_value=bad_bars))
-    assert (await s_all.evaluate(None, "AAPL", as_of=mon_open)).valid is False
+    assert (await s_all.evaluate(None, "#AAPL", as_of=mon_open)).valid is False
 
     # Below min_price_usd
     low_bars = _make_d1_bars(210, mon_open, close_val=2.0, high_off=0.5, low_off=0.5)
     monkeypatch.setattr(s_all, "get_historical_candles", AsyncMock(return_value=low_bars))
-    assert (await s_all.evaluate(None, "AAPL", as_of=mon_open)).valid is False
+    assert (await s_all.evaluate(None, "#AAPL", as_of=mon_open)).valid is False
 
     # >= SMA200 (not bearish)
     bull_bars = _make_d1_bars(210, mon_open, close_val=100.0)
     bull_bars[-1]["close"] = 120.0
     monkeypatch.setattr(s_all, "get_historical_candles", AsyncMock(return_value=bull_bars))
-    assert (await s_all.evaluate(None, "AAPL", as_of=mon_open)).valid is False
+    assert (await s_all.evaluate(None, "#AAPL", as_of=mon_open)).valid is False
 
     # Zero ATR14 & low ATR%
     flat_bars = _make_d1_bars(210, mon_open, close_val=100.0, high_off=0.0, low_off=0.0)
     flat_bars[-1]["close"] = 80.0
     monkeypatch.setattr(s_all, "get_historical_candles", AsyncMock(return_value=flat_bars))
-    assert (await s_all.evaluate(None, "AAPL", as_of=mon_open)).valid is False
+    assert (await s_all.evaluate(None, "#AAPL", as_of=mon_open)).valid is False
 
     low_atr_bars = _make_d1_bars(210, mon_open, close_val=100.0, high_off=0.5, low_off=0.5)
     low_atr_bars[-1]["close"] = 95.0
     monkeypatch.setattr(s_all, "get_historical_candles", AsyncMock(return_value=low_atr_bars))
-    assert (await s_all.evaluate(None, "AAPL", as_of=mon_open)).valid is False
+    assert (await s_all.evaluate(None, "#AAPL", as_of=mon_open)).valid is False
 
     # Valid bearish setup with today_bar open missing -> fail-closed genuine_open check
     bear_bars = _make_d1_bars(210, mon_open, close_val=100.0, high_off=4.0, low_off=4.0)
@@ -97,26 +99,50 @@ async def test_equity_gap_fade_bear_short_edge_branches(monkeypatch: pytest.Monk
     bear_bars[-1]["high"] = 94.0
     bear_bars[-1]["low"] = 86.0
     monkeypatch.setattr(s_all, "get_historical_candles", AsyncMock(return_value=bear_bars))
-    assert (await s_all.evaluate(None, "AAPL", as_of=mon_open)).valid is False
+    assert (await s_all.evaluate(None, "#AAPL", as_of=mon_open)).valid is False
 
     # Gap out of bounds + spread ratio exceeded (both PIT and live)
     today_small_gap = CandleDict(timestamp=mon_open, open=90.5, high=91.0, low=90.0, close=90.5, volume=100.0)
     monkeypatch.setattr(s_all, "get_historical_candles", AsyncMock(return_value=bear_bars + [today_small_gap]))
-    assert (await s_all.evaluate(None, "AAPL", as_of=mon_open)).valid is False
+    assert (await s_all.evaluate(None, "#AAPL", as_of=mon_open)).valid is False
 
     today_ok_gap = CandleDict(timestamp=mon_open, open=100.0, high=101.0, low=99.0, close=100.0, volume=100.0)
     monkeypatch.setattr(s_all, "get_historical_candles", AsyncMock(return_value=bear_bars + [today_ok_gap]))
     from monika.application.analysis.strategies import equity_gap_fade_bear_short as egf_mod
 
     monkeypatch.setattr(egf_mod, "get_instrument_spec", lambda _sym: None)
-    assert (await s_all.evaluate(None, "AAPL", as_of=mon_open)).valid is False
+    assert (await s_all.evaluate(None, "#AAPL", as_of=mon_open)).valid is False
 
     monkeypatch.setattr(egf_mod, "get_instrument_spec", lambda _sym: SimpleNamespace(pip_size=0.01, digits=2))
-    monkeypatch.setattr(egf_mod, "default_friction_for_symbol", lambda _sym: SimpleNamespace(spread_pips=999.0))
-    assert (await s_all.evaluate(None, "AAPL", as_of=mon_open)).valid is False
+    monkeypatch.setattr(egf_mod, "default_friction_for_symbol", lambda _sym: {"spread_pips": 999.0})
+    assert (await s_all.evaluate(None, "#AAPL", as_of=mon_open)).valid is False
+
+    # Valid PIT signal (covers L170-176) and invalid SL/TP geometry (L173-174)
+    monkeypatch.setattr(egf_mod, "default_friction_for_symbol", lambda _sym: {"spread_pips": 1.0})
+    sig_ok = await s_all.evaluate(None, "#AAPL", as_of=mon_open)
+    assert sig_ok.valid is True
+    s_bad_geom = EquityGapFadeBearShortStrategy(
+        settings={"trading": {"edge_strategy": {"strategies": {"equity_gap_fade_bear_short": {"atr_sl_mult": 0.0}}}}}
+    )
+    monkeypatch.setattr(s_bad_geom, "get_historical_candles", AsyncMock(return_value=bear_bars + [today_ok_gap]))
+    assert (await s_bad_geom.evaluate(None, "#AAPL", as_of=mon_open)).valid is False
+
+    # ai_only mode disables strategy when cfg has no explicit enabled key (L53-55)
+    s_ai = EquityGapFadeBearShortStrategy(settings={"trading": {"decision_mode": "ai_only"}})
+    assert s_ai.is_enabled("#AAPL") is False
+    assert EquityGapFadeBearShortStrategy(settings={}).is_enabled("#AAPL") is True
+
+    # Future bar date exercises L109->105 and quant_universe match exercises L86->91
+    future_bar = CandleDict(
+        timestamp=mon_open + timedelta(days=5), open=100.0, high=101.0, low=99.0, close=100.0, volume=100.0
+    )
+    s_qu = EquityGapFadeBearShortStrategy(settings={"trading": {"quant_universe": ["#AAPL"]}})
+    monkeypatch.setattr(s_qu, "get_historical_candles", AsyncMock(return_value=bear_bars + [future_bar]))
+    assert (await s_qu.evaluate(None, "#AAPL", as_of=mon_open)).valid is False
 
     monkeypatch.setattr(egf_mod, "_resolve_live_open_quote", lambda *_a, **_k: (100.0, 5.0, True))
-    assert (await s_all.evaluate(None, "AAPL", as_of=None)).valid is False if mon_open.weekday() == 0 else True
+    monkeypatch.setattr(egf_mod.clock, "now", lambda: mon_open)
+    assert (await s_all.evaluate(None, "#AAPL", as_of=None)).valid is False
 
 
 @pytest.mark.asyncio

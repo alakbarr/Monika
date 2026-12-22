@@ -3521,7 +3521,6 @@ Monika/
 │   │   │   │   │   └── test_subagent_spawner.py
 │   │   │   │   ├── tools/
 │   │   │   │   │   ├── test_advanced_quant_tools.py
-│   │   │   │   │   ├── test_analysis_tools_gap_closure_100.py
 │   │   │   │   │   ├── test_analytical_query.py
 │   │   │   │   │   ├── test_bootstrap_composition_root.py
 │   │   │   │   │   ├── test_brief_submission_semantic_guard.py
@@ -3623,6 +3622,7 @@ Monika/
 │   │   │   │   ├── test_agentic_architecture.py
 │   │   │   │   ├── test_ai_llm_edge_upgrades.py
 │   │   │   │   ├── test_analysis_root_eval_journal_full_coverage.py
+│   │   │   │   ├── test_analysis_tools_gap_closure_100.py
 │   │   │   │   ├── test_browser_session_tools.py
 │   │   │   │   ├── test_computer_use_normalized.py
 │   │   │   │   ├── test_debate_prefix_cache_sharing.py
