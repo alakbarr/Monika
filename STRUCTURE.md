@@ -3322,6 +3322,7 @@ Monika/
 │   │   │   │   ├── test_wave14d_chat_routing_100.py
 │   │   │   │   ├── test_wave14d_ptm_and_lifecycle_100.py
 │   │   │   │   ├── test_wave14f_prompt_and_verifier_100.py
+│   │   │   │   ├── test_wave15a_domain_router_100.py
 │   │   │   │   ├── test_wave3c2b_root_orchestration.py
 │   │   │   │   ├── test_wave3c2b_root_small_medium.py
 │   │   │   │   └── test_wave3c2b_startup_checks.py
@@ -4177,7 +4178,8 @@ Monika/
 │   │   │   ├── test_wave12_domain_fallbacks_100.py
 │   │   │   ├── test_wave12_risk_edges_100.py
 │   │   │   ├── test_wave14b_risk_and_executors_100.py
-│   │   │   └── test_wave14d_exec_checks_100.py
+│   │   │   ├── test_wave14d_exec_checks_100.py
+│   │   │   └── test_wave15a_portfolio_checks_100.py
 │   │   ├── infrastructure/
 │   │   │   ├── adapters/
 │   │   │   │   ├── test_adapters_part1_full_coverage.py
@@ -4434,7 +4436,8 @@ Monika/
 │   │   │   │   ├── test_timesfm_sota_pipeline_100.py
 │   │   │   │   ├── test_timesfm_v3_calibration_and_batch.py
 │   │   │   │   ├── test_wave14a_server_and_sidecar_100.py
-│   │   │   │   └── test_wave14d_sota_pipeline_100.py
+│   │   │   │   ├── test_wave14d_sota_pipeline_100.py
+│   │   │   │   └── test_wave15a_sidecar_100.py
 │   │   │   ├── network/
 │   │   │   │   ├── test_curl_cffi_client.py
 │   │   │   │   ├── test_http_client_factory.py
@@ -4900,4 +4903,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4401
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4404
