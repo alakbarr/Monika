@@ -3065,6 +3065,27 @@ async def test_application_execution_remaining_143_lines_coverage(
         AssetAnalysis(id=550, symbol="EURUSD", decision="buy", confidence=0.8, generated_at=now_dt - timedelta(hours=2))
     )
     await bound_db.commit()
+    comment_list = ["trailing_stop", "breakeven_sl", "be_close", "below_stop", "partial_tp", "manual_close"]
+    for idx in range(1, len(comment_list) + 1):
+        bound_db.add(
+            Position(
+                id=20 + idx,
+                mt5_ticket=5000 + idx,
+                symbol="EURUSD",
+                direction="buy",
+                volume=0.1,
+                entry_price=1.1000,
+                sl=1.0950,
+                tp=1.1100,
+                pnl=10.0,
+                status="open",
+                is_paper=False,
+                source_strategy_id=f"strat_comment_{idx}",
+                opened_at=now_dt - timedelta(hours=1),
+                closed_at=now_dt,
+            )
+        )
+    await bound_db.commit()
     closed_with_comments = [
         MagicMock(
             id=20 + idx,
@@ -3082,7 +3103,7 @@ async def test_application_execution_remaining_143_lines_coverage(
             _mt5_exit_price=1.1010,
             comment=c_txt,
         )
-        for idx, c_txt in enumerate(["trailing_stop", "breakeven_sl", "partial_tp", "manual_close"], start=1)
+        for idx, c_txt in enumerate(comment_list, start=1)
     ]
     svc.mt5.sync_positions_from_mt5 = AsyncMock(return_value={"closed_positions": closed_with_comments})
     svc.mt5.get_open_positions = AsyncMock(return_value=[])
@@ -3090,6 +3111,11 @@ async def test_application_execution_remaining_143_lines_coverage(
     await svc.sync_positions()
     if getattr(svc, "_bg_tasks", None):
         await asyncio.gather(*list(svc._bg_tasks), return_exceptions=True)
+
+    outcomes = (await bound_db.execute(select(TradeOutcome).order_by(TradeOutcome.position_id))).scalars().all()
+    reasons_by_pos = {o.position_id: o.exit_reason for o in outcomes}
+    assert reasons_by_pos[23] == "breakeven_sl"
+    assert reasons_by_pos[24] == "other"
 
     for _i in range(2):
         bound_db.add(

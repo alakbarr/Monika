@@ -47,3 +47,28 @@ def test_generate_candlestick_chart_insufficient_data():
             ohlcv_rows=[{"open": 100, "high": 105, "low": 95, "close": 102}],
             symbol="EURUSD",
         )
+
+
+def test_chart_generator_python_fallbacks_and_lazy_dark_style(monkeypatch, tmp_path):
+    """Cover lazy DARK_STYLE lookup and matplotlib equity-curve fallbacks with Rust disabled."""
+    import monika.application.analytics.chart_generator as cg_mod
+    import monika.core.paths as paths_mod
+
+    style = cg_mod.DARK_STYLE
+    assert style is not None
+    with pytest.raises(AttributeError):
+        _ = getattr(cg_mod, "NON_EXISTENT_CHART_ATTR")
+
+    monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+    monkeypatch.setattr(paths_mod, "get_data_dir", lambda: tmp_path)
+
+    empty_buf, empty_path = cg_mod.generate_equity_curve_chart([], save_to_disk=False)
+    assert empty_path is None and empty_buf.getvalue()[:8] == b"\x89PNG\r\n\x1a\n"
+
+    records = [
+        {"time": "2026-09-01T00:00:00Z", "pnl": 100.0},
+        {"time": "2026-09-02T00:00:00Z", "pnl": -50.0},
+        {"time": "2026-09-03T00:00:00Z", "pnl": 150.0},
+    ]
+    buf, saved_path = cg_mod.generate_equity_curve_chart(records, save_to_disk=True)
+    assert saved_path is not None and buf.getvalue()[:8] == b"\x89PNG\r\n\x1a\n"

@@ -5173,6 +5173,7 @@
     - `async get_latest_m15_close(symbol: str) -> Optional[tuple[float, datetime]]` - *Return `(close, timestamp)` for the latest M15 bar at or before `as_of`.*
     - `async get_analysis_by_id(analysis_id: int) -> Optional[object]` - *Fetch an AssetAnalysis record by primary key.*
     - `async get_brief_summary(brief_id: int) -> Optional[BriefTimestampSummary]` - *Fetch a FundamentalBrief creation timestamp by primary key.*
+    - `async get_order_by_id(order_id: object) -> Optional[OrderRecordView]` - *Fetch an Order record by primary key for lifecycle recovery.*
     - `async get_paper_trade_counts() -> PaperTradeCounts` - *Return `(total, closed, wins)` counts for paper incubation verification.*
     - `async has_position_for_analysis(analysis_id: int) -> bool` - *Return True if a Position already exists for `analysis_id` under optional `is_paper` mode.*
     - `async find_high_impact_events(currencies: Sequence[str]) -> list[CalendarEventSummary]` - *List high-impact economic calendar events matching currencies within the time window.*
@@ -19302,6 +19303,7 @@
     - `async log_execution_result() -> None`
     - `async emit_order_event() -> None`
     - `async record_slave_order_log() -> None`
+    - `async get_order_by_id(order_id: object) -> Optional[OrderRecordView]`
     - `async get_recent_executed_analysis_ids() -> list[int]`
 
 #### `execution_sync_store_repository.py` - *Concrete SQLAlchemy implementation of `ExecutionSyncStorePort` (PR R3.2 Wave A).*

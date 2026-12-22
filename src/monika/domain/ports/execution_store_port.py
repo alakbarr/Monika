@@ -205,6 +205,10 @@ class ExecutionOrderStorePort(Protocol):
         """Fetch a FundamentalBrief creation timestamp by primary key."""
         ...
 
+    async def get_order_by_id(self, order_id: object, *, tx: Optional[object] = None) -> Optional[OrderRecordView]:
+        """Fetch an Order record by primary key for lifecycle recovery."""
+        ...
+
     async def get_paper_trade_counts(
         self,
         *,

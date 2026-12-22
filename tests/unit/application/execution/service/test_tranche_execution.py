@@ -335,3 +335,61 @@ async def test_tranche_order_tiny_lots_fallback_to_single(db_session):
     assert res["success"] is True
     assert res["result"].executed is True
     assert len(adapter.submitted_orders) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("close_response", "expected_leg2_status"),
+    [
+        ({"success": True}, OrderStatus.CANCELLED),
+        ({"success": False, "error": "broker timeout"}, OrderStatus.SUBMITTED),
+    ],
+)
+async def test_tranche_db_save_failure_durable_sqlite_order_recovery(tmp_path, close_response, expected_leg2_status):
+    """Durable SQLite intent commit + DB save failure cancels SUBMITTED leg only when close succeeds."""
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+    from monika.infrastructure.database.models import Base
+    from monika.infrastructure.database.repositories.execution_order_store_repository import (
+        SqlAlchemyExecutionOrderStoreRepository,
+    )
+
+    class _FailSaveOrderStore(SqlAlchemyExecutionOrderStoreRepository):
+        async def save_executed_position(self, **_kwargs):
+            raise RuntimeError("simulated disk full")
+
+    db_file = tmp_path / f"tranche_{expected_leg2_status.value}.db"
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_file.as_posix()}")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    sm = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+    container = get_container()
+    prev_store = container.resolve("execution_order_store")
+    try:
+        async with sm() as session:
+            analysis = await _seed_analysis(session, analysis_id=2010)
+            settings = {"paper_trading": {"enabled": False}, "execution": {"max_spread_multiplier": {"EURUSD": 10.0}}}
+            adapter = _FakeBrokerAdapter(
+                submit_responses=[
+                    {"success": True, "ticket": 777001, "price": 1.0850, "error": None},
+                    {"success": True, "ticket": 777002, "price": 1.0850, "error": None},
+                ],
+                close_response=close_response,
+            )
+            executor = _make_service(
+                settings, broker_adapter=adapter, effect_gate=_FakeEffectGate(), lots=0.20, dry_run=False
+            )
+            container.register_instance("execution_order_store", _FailSaveOrderStore())
+            res = await executor.execute_tranche_order(session, analysis, account_equity=10000.0)
+            assert res["success"] is False
+            assert "Database save failed" in res["reason"]
+            assert adapter.closed_tickets == [777001, 777002]
+
+        async with sm() as verify_session:
+            orders = (await verify_session.execute(select(Order).order_by(Order.created_at, Order.id))).scalars().all()
+            assert len(orders) == 2
+            assert orders[1].status == expected_leg2_status
+    finally:
+        container.register_instance("execution_order_store", prev_store)
+        await engine.dispose()

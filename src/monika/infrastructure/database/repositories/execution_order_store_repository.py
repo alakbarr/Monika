@@ -19,6 +19,7 @@ from monika.domain.ports.execution_store_port import (
     BriefTimestampSummary,
     CalendarEventSummary,
     ExecutionOrderStorePort,
+    OrderRecordView,
     PaperTradeCounts,
 )
 from monika.infrastructure.brokers.audit_logger import TradeAuditLogger
@@ -599,6 +600,12 @@ class SqlAlchemyExecutionOrderStoreRepository(ExecutionOrderStorePort):
                 )
             )
             await db_sess.commit()
+
+    async def get_order_by_id(self, order_id: object, *, tx: Optional[object] = None) -> Optional[OrderRecordView]:
+        session: Any = tx
+        if session is None or order_id is None:
+            return None
+        return await session.get(Order, order_id)
 
     async def get_recent_executed_analysis_ids(self, *, limit: int = 500, tx: Optional[object] = None) -> list[int]:
         session: Any = tx

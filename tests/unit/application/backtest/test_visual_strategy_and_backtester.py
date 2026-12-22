@@ -735,3 +735,67 @@ def test_smc_order_blocks_and_structure_breaks_causal_series() -> None:
         )
         is False
     )
+
+
+def test_visual_strategy_compiler_python_fallbacks_and_edge_cases(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cover pure-Python indicator + SMC rasterizer fallbacks (Rust disabled) and HTF/UTC edge paths."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    ts_pd = pd.Timestamp("2026-09-01 12:00:00", tz="UTC")
+    assert visual_strategy_compiler._as_utc_dt(ts_pd) == ts_pd.to_pydatetime()
+
+    df = _make_ohlcv_df(80)
+    bad_idx_df = df.copy()
+    bad_idx_df.index = pd.Index([f"not-a-date-{i}" for i in range(len(df))])
+    htf_bad = visual_strategy_compiler._compute_causal_htf_series(
+        bad_idx_df,
+        bad_idx_df["open"],
+        bad_idx_df["high"],
+        bad_idx_df["low"],
+        bad_idx_df["close"],
+        "H1",
+    )
+    assert all(v is None for v in htf_bad["htf_ema_50"])
+
+    with patch("pandas.DataFrame.resample") as mock_resample:
+        mock_resample.return_value.agg.return_value.dropna.return_value = pd.DataFrame()
+        htf_empty = visual_strategy_compiler._compute_causal_htf_series(
+            df, df["open"], df["high"], df["low"], df["close"], "H1"
+        )
+        assert all(v is None for v in htf_empty["htf_ema_50"])
+
+    monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+    t0 = df.index[10].to_pydatetime()
+    t1 = df.index[20].to_pydatetime()
+    fake_fvgs = [
+        SimpleNamespace(direction="bullish", formed_at=t0, filled_at=t1),
+        SimpleNamespace(direction="bearish", formed_at=t0, filled_at=None),
+    ]
+    fake_obs = [
+        SimpleNamespace(direction="bullish", confirmed_at=t0, formed_at=t0, mitigated_at=t1),
+        SimpleNamespace(direction="bearish", confirmed_at=None, formed_at=t0, mitigated_at=None),
+    ]
+    fake_breaks = [
+        SimpleNamespace(type="ChoCH", direction="bullish", formed_at=t0),
+        SimpleNamespace(type="ChoCH", direction="bearish", formed_at=t0),
+        SimpleNamespace(type="BOS", direction="bullish", formed_at=t0),
+        SimpleNamespace(type="BOS", direction="bearish", formed_at=t0),
+    ]
+    with (
+        patch.object(visual_strategy_compiler, "find_fvg", return_value=fake_fvgs),
+        patch.object(visual_strategy_compiler, "find_order_blocks", return_value=fake_obs),
+        patch.object(visual_strategy_compiler, "detect_structure_breaks", return_value=fake_breaks),
+    ):
+        matrix = visual_strategy_compiler.compute_causal_indicator_matrix(
+            df, symbol="XAUUSD", timeframe="H1", spec_dict=_sample_visual_spec()
+        )
+    assert "ema_9" in matrix and "ichimoku_tenkan" in matrix
+    assert any(v == 1.0 for v in matrix["smc_bullish_fvg"])
+    assert any(v == 1.0 for v in matrix["smc_bearish_fvg"])
+    assert any(v == 1.0 for v in matrix["smc_bullish_ob"])
+    assert any(v == 1.0 for v in matrix["smc_bearish_ob"])
+    assert any(v == 1.0 for v in matrix["smc_bullish_bos"])
+    assert any(v == 1.0 for v in matrix["smc_bearish_bos"])
+    assert any(v == 1.0 for v in matrix["smc_bullish_choch"])
+    assert any(v == 1.0 for v in matrix["smc_bearish_choch"])

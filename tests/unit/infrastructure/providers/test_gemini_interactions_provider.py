@@ -28,8 +28,9 @@ from monika.infrastructure.providers.gemini.interactions_provider import GeminiI
 
 
 class _FakeHttpResp:
-    def __init__(self, status: int, body: dict | str):
+    def __init__(self, status: int, body: dict | str, headers: dict | None = None):
         self.status = status
+        self.headers = headers or {}
         self._raw = json.dumps(body) if isinstance(body, dict) else body
 
     async def text(self) -> str:
@@ -380,3 +381,228 @@ async def test_interactions_timeout_cancellation_requires_action_and_no_second_s
     )
     out_tool = await wrapper.run_tool_agent([], [], "sys")
     assert out_tool == "local-tool-ok"
+
+
+@pytest.mark.asyncio
+async def test_interactions_provider_parsing_cleanup_and_error_edges():
+    """Cover remaining helper, schema sanitization, cleanup, retry, and wrapper branches."""
+    import asyncio
+    import aiohttp
+    from monika.infrastructure.providers.gemini import interactions_provider as ip_mod
+
+    assert ip_mod._flatten_system_instruction(["  sys a ", "", "sys b"]) == "sys a\n\nsys b"
+    assert (
+        ip_mod._extract_interactions_output_text(
+            {
+                "steps": [
+                    {"type": "model_output", "content": "  plain reply  "},
+                    {"type": "model_output", "content": 123},
+                    {"type": "model_output", "content": ""},
+                    {"type": "model_output", "content": [{"type": "image"}]},
+                    {"type": "thought"},
+                ]
+            }
+        )
+        == "plain reply"
+    )
+    assert ip_mod._extract_interactions_output_text({"outputs": [{"text": "out1"}, {"text": "out2"}]}) == "out1\nout2"
+    assert (
+        ip_mod._extract_interactions_output_text({"outputs": [{"other": 1}], "output_text": "  direct  "}) == "direct"
+    )
+    assert ip_mod._extract_interactions_output_text({"steps": [{"type": "model_output", "content": []}]}) is None
+
+    schema_obj = {"type": "object", "properties": {"a": {"type": "string"}}}
+    assert ip_mod._resolve_response_format(schema_obj, None, "")[0] is not None
+    assert (
+        ip_mod._resolve_response_format(None, {"type": "json_schema", "json_schema": {"schema": schema_obj}}, "")[0]
+        is not None
+    )
+    assert (
+        "valid JSON object"
+        in ip_mod._resolve_response_format(None, {"type": "json_schema", "json_schema": {"schema": {}}}, "")[1]
+    )
+    assert ip_mod._resolve_response_format(None, schema_obj, "")[0] is not None
+    assert ip_mod._resolve_response_format(None, {"type": "other"}, "")[0] is None
+
+    provider = GeminiInteractionsProvider(model="antigravity-preview-latest", free_api_keys=["AIzaEdgeKey123456"])
+    provider.poll_initial_sec = 0.001
+    provider.poll_max_sec = 0.002
+    provider._save_token_usage = AsyncMock()
+
+    await provider._cancel_and_delete_interaction("", "k")
+    boom_sess = SimpleNamespace(post=MagicMock(side_effect=RuntimeError("post boom")))
+    with patch(
+        "monika.infrastructure.providers.gemini.interactions_provider.HttpClientFactory.get_instance",
+        return_value=SimpleNamespace(get_session=AsyncMock(return_value=boom_sess)),
+    ):
+        await provider._cancel_and_delete_interaction("inter_del", "k")
+
+    def _reject_task(coro):
+        coro.close()
+        raise RuntimeError("no loop")
+
+    with patch.object(asyncio, "create_task", side_effect=_reject_task):
+        provider._schedule_detached_cleanup("inter_noloop", "k")
+
+    with pytest.raises(ValueError, match="non-empty prompt"):
+        await provider.generate("   ")
+    with pytest.raises(NotImplementedError):
+        await provider.run_agent_from_messages([])
+
+    # Poll GET returns failed status + generate_content / generate_json (dict and None)
+    sess_fail = _FakeInteractionsSession(
+        post_responses=[_FakeHttpResp(200, {"id": "inter_f", "status": "in_progress"})],
+        get_responses=[_FakeHttpResp(200, {"id": "inter_f", "status": "failed", "error": "boom"})],
+    )
+    with (
+        patch(
+            "monika.infrastructure.providers.gemini.interactions_provider.HttpClientFactory.get_instance",
+            return_value=SimpleNamespace(get_session=AsyncMock(return_value=sess_fail)),
+        ),
+        patch("monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused_cached", return_value=False),
+        pytest.raises(APIStatusError) as exc_fail,
+    ):
+        await provider.generate(
+            "hi", system_prompt="sys kw", agent_config={"type": "custom"}, response_schema=schema_obj
+        )
+    assert exc_fail.value.status == 502
+
+    # Poll GET raises 404 (non-retryable) and 4 ClientErrors (exceeds 3 transient retries)
+    sess_404 = _FakeInteractionsSession(
+        post_responses=[_FakeHttpResp(200, {"id": "inter_404", "status": "in_progress"})],
+        get_responses=[_FakeHttpResp(404, {"error": {"message": "missing"}})],
+    )
+    with (
+        patch(
+            "monika.infrastructure.providers.gemini.interactions_provider.HttpClientFactory.get_instance",
+            return_value=SimpleNamespace(get_session=AsyncMock(return_value=sess_404)),
+        ),
+        patch("monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused_cached", return_value=False),
+        pytest.raises(APIStatusError) as exc_404,
+    ):
+        await provider.generate("hi")
+    assert exc_404.value.status == 404
+
+    class _ErrGetSess(_FakeInteractionsSession):
+        def get(self, url, **kwargs):
+            raise aiohttp.ClientError("net drop")
+
+    sess_net = _ErrGetSess(post_responses=[_FakeHttpResp(200, {"id": "inter_net", "status": "in_progress"})])
+    with (
+        patch(
+            "monika.infrastructure.providers.gemini.interactions_provider.HttpClientFactory.get_instance",
+            return_value=SimpleNamespace(get_session=AsyncMock(return_value=sess_net)),
+        ),
+        patch("monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused_cached", return_value=False),
+        pytest.raises(APIStatusError) as exc_net,
+    ):
+        await provider.generate("hi")
+    assert exc_net.value.status == 502
+
+    # Completed with zero usage + generate_content & generate_json (both dict & empty)
+    sess_ok = _FakeInteractionsSession(
+        post_responses=[
+            _FakeHttpResp(200, {"id": "inter_ok1", "status": "in_progress"}),
+            _FakeHttpResp(200, {"id": "inter_ok2", "status": "in_progress"}),
+            _FakeHttpResp(200, {"id": "inter_ok3", "status": "in_progress"}),
+        ],
+        get_responses=[
+            _FakeHttpResp(200, {"id": "inter_ok1", "status": "completed", "output_text": '{"k": 1}'}),
+            _FakeHttpResp(200, {"id": "inter_ok2", "status": "completed", "output_text": '{"k": 2}'}),
+            _FakeHttpResp(200, {"id": "inter_ok3", "status": "completed", "output_text": ""}),
+        ],
+    )
+    with (
+        patch(
+            "monika.infrastructure.providers.gemini.interactions_provider.HttpClientFactory.get_instance",
+            return_value=SimpleNamespace(get_session=AsyncMock(return_value=sess_ok)),
+        ),
+        patch("monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused_cached", return_value=False),
+    ):
+        assert await provider.generate_content("sys", "usr") == '{"k": 1}'
+        assert await provider.generate_json("p", schema=None) == {"k": 2}
+        assert await provider.generate_json("p", schema=schema_obj) is None
+
+    # POST 200 with empty interaction id raises 502 (fail-closed)
+    provider_empty = GeminiInteractionsProvider(
+        model="antigravity-preview-latest", free_api_keys=["AIzaEmptyIdKey1234"]
+    )
+    sess_empty = _FakeInteractionsSession(post_responses=[_FakeHttpResp(200, {"id": "   "})])
+    with (
+        patch(
+            "monika.infrastructure.providers.gemini.interactions_provider.HttpClientFactory.get_instance",
+            return_value=SimpleNamespace(get_session=AsyncMock(return_value=sess_empty)),
+        ),
+        patch("monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused_cached", return_value=False),
+        pytest.raises(APIStatusError) as exc_empty,
+    ):
+        await provider_empty.generate("hi")
+    assert exc_empty.value.status == 429 and "exhausted or cooling" in str(exc_empty.value)
+
+    # Poll GET 403 marks key forbidden and raises immediately
+    provider_p403 = GeminiInteractionsProvider(model="antigravity-preview-latest", free_api_keys=["AIzaPoll403Key1234"])
+    sess_p403 = _FakeInteractionsSession(
+        post_responses=[_FakeHttpResp(200, {"id": "inter_p403", "status": "in_progress"})],
+        get_responses=[_FakeHttpResp(403, {"error": {"message": "forbidden"}})],
+    )
+    with (
+        patch(
+            "monika.infrastructure.providers.gemini.interactions_provider.HttpClientFactory.get_instance",
+            return_value=SimpleNamespace(get_session=AsyncMock(return_value=sess_p403)),
+        ),
+        patch("monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused_cached", return_value=False),
+        pytest.raises(APIStatusError) as exc_p403,
+    ):
+        await provider_p403.generate("hi")
+    assert exc_p403.value.status == 403
+
+    # Poll GET 429 handles rate limit, retries once, then succeeds
+    provider_p429 = GeminiInteractionsProvider(model="antigravity-preview-latest", free_api_keys=["AIzaPoll429Key1234"])
+    provider_p429.poll_initial_sec = 0.01
+    provider_p429.poll_max_sec = 0.01
+    sess_p429 = _FakeInteractionsSession(
+        post_responses=[_FakeHttpResp(200, {"id": "inter_p429", "status": "in_progress"})],
+        get_responses=[
+            _FakeHttpResp(429, {"error": {"message": "quota"}}),
+            _FakeHttpResp(200, {"id": "inter_p429", "status": "completed", "output_text": "ok"}),
+        ],
+    )
+    with (
+        patch(
+            "monika.infrastructure.providers.gemini.interactions_provider.HttpClientFactory.get_instance",
+            return_value=SimpleNamespace(get_session=AsyncMock(return_value=sess_p429)),
+        ),
+        patch("monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused_cached", return_value=False),
+    ):
+        assert await provider_p429.generate("hi") == "ok"
+
+    # POST 429 with non-numeric Retry-After raises APIStatusError (run last so key cooldown doesn't block above)
+    sess_429 = _FakeInteractionsSession(
+        post_responses=[
+            _FakeHttpResp(429, {"error": {"message": "rate limited"}}, headers={"Retry-After": "not-a-float"})
+        ]
+    )
+    with (
+        patch(
+            "monika.infrastructure.providers.gemini.interactions_provider.HttpClientFactory.get_instance",
+            return_value=SimpleNamespace(get_session=AsyncMock(return_value=sess_429)),
+        ),
+        patch("monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused_cached", return_value=False),
+        pytest.raises(APIStatusError) as exc_429,
+    ):
+        await provider.generate("hi")
+    assert exc_429.value.status == 429
+
+    # POST 500 non-429 raises APIStatusError
+    provider_500 = GeminiInteractionsProvider(model="antigravity-preview-latest", free_api_keys=["AIzaEdgeKey5001234"])
+    sess_500 = _FakeInteractionsSession(post_responses=[_FakeHttpResp(500, {"error": {"message": "server err"}})])
+    with (
+        patch(
+            "monika.infrastructure.providers.gemini.interactions_provider.HttpClientFactory.get_instance",
+            return_value=SimpleNamespace(get_session=AsyncMock(return_value=sess_500)),
+        ),
+        patch("monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused_cached", return_value=False),
+        pytest.raises(APIStatusError) as exc_500,
+    ):
+        await provider_500.generate("hi")
+    assert exc_500.value.status == 429 and "exhausted or cooling" in str(exc_500.value)

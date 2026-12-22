@@ -242,3 +242,176 @@ async def test_deterministic_quant_sizing_and_s4_risk_gate_exemption() -> None:
     )
     ok, msg = await checks.check_timesfm_expectancy(None, "BTCUSD", "buy", sizing, is_backtest=True, proposal=prop)
     assert ok is True and "crypto_donchian_h4" in msg
+
+
+def test_timesfm_math_strategy_sizing_and_3frame_branches() -> None:
+    """Cover remaining strategy sizing rules and 3-frame evaluation branches in timesfm_math."""
+    from monika.domain.risk.timesfm_math import evaluate_strategy_timesfm_sizing
+
+    assert (
+        evaluate_causal_wf_decision(
+            strategy_id="index_ibs_pullback",
+            frame_metrics={"dt_ens3": 1.0, "vr_ens2": 0.85, "clean_sota_score": 0.0},
+            prior_scores=[],
+        )[2]
+        == "defensive_smooth"
+    )
+    assert evaluate_causal_wf_decision(
+        strategy_id="index_ibs_pullback",
+        frame_metrics={"dt_ens3": 1.0, "vr_ens2": 0.85, "clean_sota_score": 0.0},
+        prior_scores=[],
+        sizing_cfg={"defensive_only_strategies": []},
+    )[1:] == (1.00, "index_ibs_neutral")
+    assert evaluate_causal_wf_decision(
+        strategy_id="index_ibs_pullback",
+        frame_metrics={"dt_ens3": 2.0, "vr_ens2": 1.0, "clean_sota_score": 0.0},
+        prior_scores=[],
+        sizing_cfg={"defensive_only_strategies": []},
+    )[1:] == (0.50, "index_ibs_extreme_vol")
+    assert evaluate_causal_wf_decision(
+        strategy_id="index_ibs_pullback",
+        frame_metrics={"dt_ens3": 1.0, "vr_ens2": 1.0, "clean_sota_score": 0.0},
+        prior_scores=[],
+        sizing_cfg={"defensive_only_strategies": []},
+    )[1:] == (1.20, "index_ibs_favorable_vol")
+    assert evaluate_causal_wf_decision(
+        strategy_id="index_ibs_pullback",
+        frame_metrics={"dt_ens3": 1.0, "vr_ens2": 0.85, "clean_sota_score": -0.9},
+        prior_scores=[],
+        sizing_cfg={"defensive_only_strategies": []},
+    )[1:] == (0.80, "index_ibs_weak_score")
+    assert (
+        evaluate_causal_wf_decision(
+            strategy_id="connors_rsi2_equity",
+            frame_metrics={"dt_ens3": 1.0, "d1_ens3": -0.1, "vr_ens2": 1.0, "clean_sota_score": 0.2},
+            prior_scores=[],
+            gate_cfg={"per_strategy_drop_quantile": {"connors_rsi2_equity": 0.0}},
+        )[2]
+        == "s1_crash_only_tiered"
+    )
+    assert (
+        evaluate_causal_wf_decision(
+            strategy_id="equity_intraday_gap_fade",
+            frame_metrics={"dt_ens3": 1.0, "d1_ens3": 0.0, "vr_ens2": 1.0, "clean_sota_score": 0.5},
+            prior_scores=[0.1] * 25,
+        )[2]
+        == "causal_wf_accept"
+    )
+    assert (
+        evaluate_causal_wf_decision(
+            strategy_id="equity_intraday_gap_fade",
+            frame_metrics={"dt_ens3": 1.0, "d1_ens3": 0.0, "vr_ens2": 1.0, "clean_sota_score": 0.5},
+            prior_scores=[],
+        )[2]
+        == "warmup_accept"
+    )
+
+    assert evaluate_strategy_timesfm_sizing(strategy_id="") is None
+    assert evaluate_strategy_timesfm_sizing(strategy_id="unknown_strat") is None
+    assert evaluate_strategy_timesfm_sizing(strategy_id="london_gold_breakout") == (1.0, "london_gold_neutral")
+    assert evaluate_strategy_timesfm_sizing(strategy_id="fx_yield_carry_jpy") == (1.0, "fx_yield_carry_jpy_neutral")
+    assert evaluate_strategy_timesfm_sizing(strategy_id="metals_donchian_trend") is None
+    assert evaluate_strategy_timesfm_sizing(
+        strategy_id="metals_donchian_trend", sota_meta={"horizon_matched_vol_ratio": float("nan")}
+    ) == (0.0, "metals_nonfinite_vr_veto")
+    assert (
+        evaluate_strategy_timesfm_sizing(
+            strategy_id="metals_donchian_trend", sota_meta={"horizon_matched_vol_ratio": 2.5}
+        )[0]
+        == 0.50
+    )
+    assert (
+        evaluate_strategy_timesfm_sizing(
+            strategy_id="metals_donchian_trend",
+            sota_meta={"horizon_matched_vol_ratio": 1.0, "miscoverage_riskoff": True},
+        )[0]
+        == 0.85
+    )
+    assert (
+        evaluate_strategy_timesfm_sizing(
+            strategy_id="metals_donchian_trend", sota_meta={"horizon_matched_vol_ratio": 0.5}
+        )[0]
+        < 1.0
+    )
+    assert (
+        evaluate_strategy_timesfm_sizing(
+            strategy_id="metals_donchian_trend", sota_meta={"horizon_matched_vol_ratio": 1.5}
+        )[0]
+        > 1.0
+    )
+    assert evaluate_strategy_timesfm_sizing(strategy_id="metals_donchian_trend", fallback_vol_ratio=0.95)[0] == 1.0
+
+    assert evaluate_strategy_timesfm_sizing(strategy_id="crypto_donchian_h4") is None
+    assert evaluate_strategy_timesfm_sizing(
+        strategy_id="crypto_donchian_h4", sota_meta={"raw_drift_atr": float("nan")}
+    ) == (0.50, "crypto_nonfinite_drift_defensive")
+    assert (
+        evaluate_strategy_timesfm_sizing(strategy_id="crypto_donchian_h4", sota_meta={"raw_drift_atr": 0.9})[0] == 0.50
+    )
+    assert (
+        evaluate_strategy_timesfm_sizing(strategy_id="crypto_donchian_h4", sota_meta={"raw_drift_atr": -0.1})[0] == 1.15
+    )
+    assert (
+        evaluate_strategy_timesfm_sizing(strategy_id="crypto_donchian_h4", sota_meta={"raw_drift_atr": 0.25})[0] == 1.0
+    )
+
+    # 3-frame modes: missing fm, non-finite, equity_mr_crash_only, index_ibs_tiered, gap_fade_3frame, unknown mode
+    assert evaluate_strategy_timesfm_sizing(strategy_id="connors_rsi2_equity", frame_metrics=None) is None
+    assert evaluate_strategy_timesfm_sizing(
+        strategy_id="connors_rsi2_equity",
+        frame_metrics={"dt_ens3": float("nan"), "d1_ens3": 0.0, "vr_ens2": 1.0, "clean_sota_score": 0.0},
+    ) == (0.0, "3frame_nonfinite_veto")
+    assert (
+        evaluate_strategy_timesfm_sizing(
+            strategy_id="connors_rsi2_equity",
+            frame_metrics={"dt_ens3": 2.0, "d1_ens3": 0.0, "vr_ens2": 1.0, "clean_sota_score": 0.0},
+        )[0]
+        == 0.0
+    )
+    assert evaluate_strategy_timesfm_sizing(
+        strategy_id="connors_rsi2_equity",
+        frame_metrics={"dt_ens3": 1.0, "d1_ens3": -0.1, "vr_ens2": 1.0, "clean_sota_score": 0.2},
+    ) == (1.25, "s1_favorable")
+    assert evaluate_strategy_timesfm_sizing(
+        strategy_id="connors_rsi2_equity",
+        frame_metrics={"dt_ens3": 1.0, "d1_ens3": 0.1, "vr_ens2": 1.0, "clean_sota_score": -0.5},
+    ) == (0.85, "s1_cautious")
+    assert evaluate_strategy_timesfm_sizing(
+        strategy_id="index_ibs_pullback",
+        frame_metrics={"dt_ens3": 2.0, "d1_ens3": 0.0, "vr_ens2": 1.0, "clean_sota_score": 0.0},
+    ) == (0.50, "s2_extreme_vol_throttle")
+    assert evaluate_strategy_timesfm_sizing(
+        strategy_id="index_ibs_pullback",
+        frame_metrics={"dt_ens3": 1.0, "d1_ens3": 0.0, "vr_ens2": 1.0, "clean_sota_score": 0.0},
+    ) == (1.20, "s2_favorable_vol")
+    assert evaluate_strategy_timesfm_sizing(
+        strategy_id="index_ibs_pullback",
+        frame_metrics={"dt_ens3": 1.0, "d1_ens3": 0.0, "vr_ens2": 0.5, "clean_sota_score": -0.9},
+    ) == (0.80, "s2_weak_score")
+    assert evaluate_strategy_timesfm_sizing(
+        strategy_id="index_ibs_pullback",
+        frame_metrics={"dt_ens3": 1.0, "d1_ens3": 0.0, "vr_ens2": 0.5, "clean_sota_score": 0.0},
+    ) == (1.00, "s2_neutral")
+    assert evaluate_strategy_timesfm_sizing(
+        strategy_id="equity_intraday_gap_fade",
+        rule_override={"mode": "gap_fade_3frame"},
+        frame_metrics={"dt_ens3": 1.0, "d1_ens3": 0.0, "vr_ens2": 1.0, "clean_sota_score": 0.0, "risk_multiplier": 0.0},
+    ) == (0.0, "s5_veto")
+    assert evaluate_strategy_timesfm_sizing(
+        strategy_id="equity_intraday_gap_fade",
+        rule_override={"mode": "gap_fade_3frame"},
+        frame_metrics={"dt_ens3": 1.0, "d1_ens3": 0.0, "vr_ens2": 1.0, "clean_sota_score": 0.0, "risk_multiplier": 1.5},
+    ) == (1.25, "s5_3frame_bounded")
+    assert evaluate_strategy_timesfm_sizing(
+        strategy_id="equity_intraday_gap_fade",
+        rule_override={"mode": "gap_fade_3frame"},
+        frame_metrics={"dt_ens3": 1.0, "d1_ens3": 0.0, "vr_ens2": 1.0, "clean_sota_score": 0.0},
+    ) == (1.00, "s5_neutral")
+    assert (
+        evaluate_strategy_timesfm_sizing(
+            strategy_id="x",
+            rule_override={"mode": "nonexistent_mode"},
+            frame_metrics={"dt_ens3": 1.0, "d1_ens3": 0.0, "vr_ens2": 1.0, "clean_sota_score": 0.0},
+        )
+        is None
+    )

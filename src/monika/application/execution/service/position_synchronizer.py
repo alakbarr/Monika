@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import json
 import logging
 import math
+import re
 import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -227,7 +228,7 @@ class PositionSynchronizerComponent(_ExecutionServiceBase):
                             exit_reason_mapped = "tp_hit"
                         elif "trailing" in pos_comment or "trail" in pos_comment:
                             exit_reason_mapped = "trailing_sl"
-                        elif "breakeven" in pos_comment or "be" in pos_comment:
+                        elif "breakeven" in pos_comment or re.search(r"(?:^|[^a-z])be(?:$|[^a-z])", pos_comment):
                             exit_reason_mapped = "breakeven_sl"
                         elif "partial" in pos_comment:
                             exit_reason_mapped = "partial_tp"

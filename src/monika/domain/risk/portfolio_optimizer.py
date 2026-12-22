@@ -536,11 +536,7 @@ class PortfolioOptimizer:
                         next_clusters.append(c2)
                 clusters = next_clusters
 
-            sum_w = float(np.sum(w))
-            if sum_w <= 0.0 or not np.isfinite(sum_w):
-                w = np.full(n, 1.0 / n)
-            else:
-                w = w / sum_w
+            w = w / float(np.sum(w))
 
         port_ret = float(np.dot(w, self.expected_returns))
         port_vol = float(np.sqrt(max(0.0, float(w @ cov @ w))))

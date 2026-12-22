@@ -391,6 +391,8 @@ class TrancheOrderComponent(_ExecutionServiceBase):
                     return {"success": False, "reason": f"Leg 2 order failed: {res_leg2.get('error')}"}
 
             # Save both positions to DB with pair_group_id safely wrapped
+            order_leg1_id = getattr(order_leg1, "id", None) if order_leg1 is not None else None
+            order_leg2_id = getattr(order_leg2, "id", None) if order_leg2 is not None else None
             try:
                 from copy import deepcopy
                 from types import SimpleNamespace
@@ -439,25 +441,12 @@ class TrancheOrderComponent(_ExecutionServiceBase):
 
                 await order_store.commit_tx(tx=session)
             except Exception as db_save_err:
-                logger.critical(f"Failed to persist tranche positions to DB: {db_save_err}", exc_info=True)
-                await order_store.rollback_tx(tx=session)
-                adapter = getattr(self, "broker_adapter", None)
-                for leg_label, leg_res in (("L1", res_leg1), ("L2", res_leg2)):
-                    ticket = leg_res.get("ticket")
-                    if not self.dry_run and ticket:
-                        try:
-                            if adapter and hasattr(adapter, "close_position"):
-                                await adapter.close_position(int(ticket))
-                            elif self.mt5:
-                                await self.mt5.close_position(int(ticket))
-                        except Exception as rb_err:
-                            logger.critical(
-                                "EMERGENCY: Failed to rollback %s ticket=%s after DB save failure: %s",
-                                leg_label,
-                                ticket,
-                                rb_err,
-                            )
-                return {"success": False, "reason": f"Database save failed: {db_save_err}"}
+                return await self._rollback_tranche_after_db_failure(
+                    session=session,
+                    order_store=order_store,
+                    db_save_err=db_save_err,
+                    legs=(("L1", order_leg1_id, res_leg1), ("L2", order_leg2_id, res_leg2)),
+                )
 
             mark_analysis_executed(analysis.id, bool(getattr(self, "dry_run", True)))
             await OrderSubmissionGateway.mark_idempotency_completed(guard, idem_key, ticket=res_leg1.get("ticket"))
@@ -475,6 +464,65 @@ class TrancheOrderComponent(_ExecutionServiceBase):
                 "lots": [lots_1, lots_2],
                 "tps": [tp_price, tp_2],
             }
+
+    async def _rollback_tranche_after_db_failure(
+        self,
+        *,
+        session: object,
+        order_store: ExecutionOrderStorePort,
+        db_save_err: Exception,
+        legs: tuple[tuple[str, object, dict[str, Any]], ...],
+    ) -> dict[str, Any]:
+        """Roll back live tranche legs after DB persistence failure and cancel closed SUBMITTED orders."""
+        logger.critical(f"Failed to persist tranche positions to DB: {db_save_err}", exc_info=True)
+        await order_store.rollback_tx(tx=session)
+        adapter = getattr(self, "broker_adapter", None)
+        for leg_label, leg_order_id, leg_res in legs:
+            ticket = leg_res.get("ticket")
+            close_ok = bool(self.dry_run)
+            if not self.dry_run and ticket:
+                try:
+                    if adapter and hasattr(adapter, "close_position"):
+                        close_res = await adapter.close_position(int(ticket))
+                    elif self.mt5:
+                        close_res = await self.mt5.close_position(int(ticket))
+                    else:
+                        close_res = {"success": False, "error": "No broker adapter available"}
+                    close_ok = bool(close_res and close_res.get("success"))
+                    if not close_ok:
+                        logger.critical(
+                            "EMERGENCY: Rollback close for %s ticket=%s returned failure: %s",
+                            leg_label,
+                            ticket,
+                            close_res,
+                        )
+                except Exception as rb_err:
+                    logger.critical(
+                        "EMERGENCY: Failed to rollback %s ticket=%s after DB save failure: %s",
+                        leg_label,
+                        ticket,
+                        rb_err,
+                    )
+            if close_ok and leg_order_id is not None:
+                try:
+                    order_row = await order_store.get_order_by_id(leg_order_id, tx=session)
+                    if order_row is not None and getattr(order_row, "status", None) == OrderStatus.SUBMITTED:
+                        await self._transition_order_state(
+                            session,
+                            order_row,
+                            OrderStatus.CANCELLED,
+                            reason=f"Tranche {leg_label} rolled back after DB save failure: {db_save_err}",
+                        )
+                        await order_store.commit_tx(tx=session)
+                except Exception as cancel_err:
+                    logger.critical(
+                        "Failed to cancel rolled-back %s order_id=%s: %s",
+                        leg_label,
+                        leg_order_id,
+                        cancel_err,
+                    )
+                    await order_store.rollback_tx(tx=session)
+        return {"success": False, "reason": f"Database save failed: {db_save_err}"}
 
 
 TrancheOrderMixin = TrancheOrderComponent
