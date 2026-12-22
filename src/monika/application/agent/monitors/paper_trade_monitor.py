@@ -152,7 +152,9 @@ async def run_paper_trade_monitor(agent: Any) -> None:
                 if closed:
                     logger.info(
                         f"[PaperMonitor] Closed {len(closed)} paper trades: "
-                        + ", ".join([f"{t.get('symbol')} {t.get('exit_reason')}" for t in closed[:5]])
+                        + ", ".join(
+                            [f"{t.get('symbol')} {t.get('exit_reason')}" for t in closed[:5] if isinstance(t, dict)]
+                        )
                     )
 
                     sched = getattr(agent, "cycle_scheduler", None)

@@ -3308,6 +3308,7 @@ Monika/
 │   │   │   │   ├── test_commit0c_streaming_and_harness_hygiene.py
 │   │   │   │   ├── test_p1_decision_router_and_kv_invariance.py
 │   │   │   │   ├── test_p3d_omnichannel_parity.py
+│   │   │   │   ├── test_paper_trade_monitor_bugfix.py
 │   │   │   │   ├── test_phase1_grounding_and_streaming.py
 │   │   │   │   ├── test_phase2_prompt_and_self_awareness.py
 │   │   │   │   ├── test_phase3_safety_and_routing.py
@@ -4906,4 +4907,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4407
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4408
