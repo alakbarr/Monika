@@ -3325,6 +3325,7 @@ Monika/
 │   │   │   │   ├── test_wave14d_ptm_and_lifecycle_100.py
 │   │   │   │   ├── test_wave14f_prompt_and_verifier_100.py
 │   │   │   │   ├── test_wave15a_domain_router_100.py
+│   │   │   │   ├── test_wave15e_agent_guards_100.py
 │   │   │   │   ├── test_wave3c2b_root_orchestration.py
 │   │   │   │   ├── test_wave3c2b_root_small_medium.py
 │   │   │   │   └── test_wave3c2b_startup_checks.py
@@ -3657,6 +3658,8 @@ Monika/
 │   │   │   │   ├── test_wave13a_connors_sota_perf_100.py
 │   │   │   │   ├── test_wave14a_auditor_and_ibs_100.py
 │   │   │   │   ├── test_wave14c_preflight_mdt_oe_100.py
+│   │   │   │   ├── test_wave15f_analysis_tools_100.py
+│   │   │   │   ├── test_wave15f_verification_connors_100.py
 │   │   │   │   └── test_wave9_analysis_micro_gaps_100.py
 │   │   │   ├── analytics/
 │   │   │   │   ├── test_analysis_tracker.py
@@ -4911,4 +4914,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4412
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4415
