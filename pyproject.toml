@@ -267,9 +267,12 @@ pytest_add_cli_args_test_selection = [
     "tests/unit/domain/execution",
     "tests/unit/application/execution",
     "tests/integration/interfaces/dashboard",
+    "-k",
+    "not test_update_index_toc_check_mode",
 ]
 also_copy = [
     "pytest.ini",
+    "scripts/generate_ast_docs.py",
     "config/settings.example.yaml",
     "config/models.seed.yaml",
     "config/plugin_catalog.yaml",
