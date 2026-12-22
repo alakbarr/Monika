@@ -37,7 +37,7 @@ def test_cross_os_trade_trajectory_win32_lock_and_pairing_nt(monkeypatch: pytest
             pass
     assert calls == [(1, 1), (2, 1)]
 
-    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(ps_mod, "os", SimpleNamespace(name="nt", chmod=os.chmod, path=os.path))
     mgr = ps_mod.PairingManager(store_path=str(tmp_path / "pair.json"))
     out = mgr.create_pairing_request(platform="telegram", user_id="u1", username="alice")
     assert out and (tmp_path / "pairing_challenge.txt").exists()
@@ -162,7 +162,7 @@ def test_acp_worker_create_no_window_branch(monkeypatch: pytest.MonkeyPatch, tmp
         return _FakeProc()
 
     monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
-    monkeypatch.setattr(aw_mod, "resolve_opencode_binary", lambda *_a, **_k: "opencode", raising=False)
+    monkeypatch.setattr(aw_mod, "find_opencode_binary", lambda *_a, **_k: "opencode")
     w = aw_mod.OpenCodeACPWorker(
         cli_path="opencode",
         process_factory=_fake_factory,
