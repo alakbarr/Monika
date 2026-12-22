@@ -34,7 +34,22 @@ def test_chat_agent_facade_setattr(monkeypatch: pytest.MonkeyPatch) -> None:
         return "sentinel"
 
     orig_chat_attr = getattr(sys.modules["monika.application.agent.chat"], "get_session", None)
-    orig_coord_attr = getattr(sys.modules["monika.application.agent.chat.coordinator"], "get_session", None)
+    sub_mods = (
+        "coordinator",
+        "action_state",
+        "action_execution",
+        "history",
+        "tiers",
+        "streaming",
+        "prompt_builder",
+    )
+    orig_sub_attrs = {
+        f"monika.application.agent.chat.{sub}": getattr(
+            sys.modules[f"monika.application.agent.chat.{sub}"], "get_session", None
+        )
+        for sub in sub_mods
+        if f"monika.application.agent.chat.{sub}" in sys.modules
+    }
     try:
         chat_agent.other_custom_attr = 123
         assert chat_agent.other_custom_attr == 123
@@ -55,8 +70,9 @@ def test_chat_agent_facade_setattr(monkeypatch: pytest.MonkeyPatch) -> None:
     finally:
         if orig_chat_attr is not None:
             setattr(sys.modules["monika.application.agent.chat"], "get_session", orig_chat_attr)
-        if orig_coord_attr is not None:
-            setattr(sys.modules["monika.application.agent.chat.coordinator"], "get_session", orig_coord_attr)
+        for mod_name, orig_fn in orig_sub_attrs.items():
+            if orig_fn is not None and mod_name in sys.modules:
+                setattr(sys.modules[mod_name], "get_session", orig_fn)
         if hasattr(chat_agent, "other_custom_attr"):
             delattr(chat_agent, "other_custom_attr")
 
