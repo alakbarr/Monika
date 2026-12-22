@@ -3660,6 +3660,8 @@ Monika/
 │   │   │   │   ├── test_wave14c_preflight_mdt_oe_100.py
 │   │   │   │   ├── test_wave15f_analysis_tools_100.py
 │   │   │   │   ├── test_wave15f_verification_connors_100.py
+│   │   │   │   ├── test_wave16a_stage2_100.py
+│   │   │   │   ├── test_wave16a_toolkit_100.py
 │   │   │   │   └── test_wave9_analysis_micro_gaps_100.py
 │   │   │   ├── analytics/
 │   │   │   │   ├── test_analysis_tracker.py
@@ -3707,7 +3709,8 @@ Monika/
 │   │   │   │   ├── test_paired_evaluator.py
 │   │   │   │   ├── test_prompt_evolution.py
 │   │   │   │   ├── test_task_specs_full_coverage.py
-│   │   │   │   └── test_trade_trajectory.py
+│   │   │   │   ├── test_trade_trajectory.py
+│   │   │   │   └── test_wave16a_scorer_gold_100.py
 │   │   │   ├── calibration/
 │   │   │   │   ├── test_calibration_full_coverage.py
 │   │   │   │   ├── test_cds_threshold_calibrator.py
@@ -3756,7 +3759,8 @@ Monika/
 │   │   │   │   ├── test_wave14d_exec_managers_100.py
 │   │   │   │   ├── test_wave15b_be_and_exec_100.py
 │   │   │   │   ├── test_wave15d_exec_100.py
-│   │   │   │   └── test_wave15g_preflight_sizing_100.py
+│   │   │   │   ├── test_wave15g_preflight_sizing_100.py
+│   │   │   │   └── test_wave16a_preplanned_multi_100.py
 │   │   │   ├── governance/
 │   │   │   │   └── test_run_manifest_full_coverage.py
 │   │   │   ├── graph/
@@ -4919,4 +4923,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4420
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4424
