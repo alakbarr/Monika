@@ -269,6 +269,7 @@ pytest_add_cli_args_test_selection = [
     "tests/integration/interfaces/dashboard",
 ]
 also_copy = [
+    "pytest.ini",
     "config/settings.example.yaml",
     "config/models.seed.yaml",
     "config/plugin_catalog.yaml",

@@ -1000,9 +1000,8 @@ jobs:
           pip install -e ".[dev]"
 
       - name: Run Tier-0 Mutation Gate (>= 90% Kill Rate)
-        env:
-          PYTHONPATH: src
         run: |
+          pip uninstall -y monika-trading-agent
           python - << 'PY'
           import pathlib, tomllib
           mm = tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))["tool"]["mutmut"]
@@ -1012,7 +1011,7 @@ jobs:
           PY
           python -m mutmut run --max-children 2 || true
           python - << 'PY'
-          import re, subprocess, sys
+          import pathlib, re, subprocess, sys
           out = subprocess.check_output([sys.executable, "-m", "mutmut", "results"], text=True, stderr=subprocess.STDOUT)
           print(out)
           killed = len(re.findall(r":\s*killed\b", out))
@@ -1027,6 +1026,11 @@ jobs:
           )
           total = killed + survived
           if total == 0:
+              print("Diagnostics:", {
+                  "mutants_monika_init": pathlib.Path("mutants/src/monika/__init__.py").exists(),
+                  "mutants_pytest_ini": pathlib.Path("mutants/pytest.ini").exists(),
+                  "mutants_root_entries": sorted(p.name for p in pathlib.Path("mutants").iterdir()) if pathlib.Path("mutants").exists() else [],
+              })
               raise SystemExit("mutmut produced zero scored mutants")
           rate = (killed / total) * 100.0
           print(f"Tier-0 mutation kill rate: {killed}/{total} ({rate:.2f}%)")
