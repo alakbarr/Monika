@@ -368,6 +368,7 @@ class ZomaVisualAuditorConfig(SubscriptableConfig):
     llm_outage_fallback_multiplier: float = Field(default=0.50, ge=0.0, le=1.0)
     single_chart_qps_seconds: float = Field(default=1.5, ge=0.0, le=10.0)
     visual_conviction_sizing_mode: Literal["shadow_telemetry", "soft_sizing"] = "shadow_telemetry"
+    visual_conviction_auto_promote_approved: bool = False
     image_resolution: Literal["low", "medium", "high"] = "medium"
     max_calls_per_minute: float | None = Field(default=None, ge=1.0, le=1000.0)
 

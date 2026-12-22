@@ -203,6 +203,12 @@ class RiskConfig(SubscriptableConfig):
     ai_council_max_concurrent: int | None = Field(default=None, ge=1, le=14)
     ai_council_risk_percent_per_trade: float | None = Field(default=None, ge=0.1, le=2.0)
     ai_council_use_judge_tier_sizing: bool | None = None
+    quant_max_concurrent: int | None = Field(default=None, ge=1, le=100)
+    quant_daily_new_entry_heat_pct: float | None = Field(default=None, ge=0.5, le=50.0)
+    ai_daily_new_entry_heat_pct: float | None = Field(default=None, ge=0.25, le=50.0)
+    quant_max_daily_trades: int | None = Field(default=None, ge=1, le=200)
+    ai_max_daily_trades: int | None = Field(default=None, ge=1, le=200)
+    max_single_trade_risk_pct: float | None = Field(default=None, ge=0.25, le=5.0)
     strategy_min_rr_overrides: dict[str, float] | None = None
     max_spread_to_tp_ratio: float | None = Field(default=None, gt=0.0, le=0.25)
     group_position_limits: dict[str, int] | None = None
@@ -252,6 +258,30 @@ class RiskConfig(SubscriptableConfig):
             for grp, w_list in self.group_slot_decay_weights.items():
                 if not w_list or any(not math.isfinite(w) or w <= 0.0 or w > 1.0 for w in w_list):
                     raise ValueError(f"group_slot_decay_weights['{grp}'] must contain non-empty weights in (0.0, 1.0]")
+        if (
+            self.quant_max_concurrent is not None
+            and self.ai_council_max_concurrent is not None
+            and self.max_concurrent_positions is not None
+            and (self.quant_max_concurrent + self.ai_council_max_concurrent) > self.max_concurrent_positions
+        ):
+            raise ValueError("quant_max_concurrent + ai_council_max_concurrent must be <= max_concurrent_positions")
+        if (
+            self.quant_daily_new_entry_heat_pct is not None
+            and self.ai_daily_new_entry_heat_pct is not None
+            and self.max_daily_new_entry_heat_pct is not None
+            and (self.quant_daily_new_entry_heat_pct + self.ai_daily_new_entry_heat_pct)
+            > (self.max_daily_new_entry_heat_pct + 1e-9)
+        ):
+            raise ValueError(
+                "quant_daily_new_entry_heat_pct + ai_daily_new_entry_heat_pct must be <= max_daily_new_entry_heat_pct"
+            )
+        if (
+            self.quant_max_daily_trades is not None
+            and self.ai_max_daily_trades is not None
+            and self.max_daily_trades is not None
+            and (self.quant_max_daily_trades + self.ai_max_daily_trades) > self.max_daily_trades
+        ):
+            raise ValueError("quant_max_daily_trades + ai_max_daily_trades must be <= max_daily_trades")
         return self
 
     @field_validator("group_position_limits", mode="before")
@@ -374,6 +404,8 @@ class CostTrackingConfig(SubscriptableConfig):
         description="Optional legacy daily token cap alias (0 = disabled)",
     )
     trading: CostBucketConfig | None = None
+    quant_audit: CostBucketConfig | None = None
+    quant_audit_daily_budget_usd: float = Field(default=0.60, ge=0.0)
     general: CostBucketConfig | None = None
     autonomous: CostBucketConfig | None = None
 
@@ -414,6 +446,7 @@ class LLMConfig(SubscriptableConfig):
 
 class SchedulerConfig(SubscriptableConfig):
     cycle_interval_hours: float | None = Field(default=8.0, ge=0.1, le=72.0)
+    brief_reuse_hours: float = Field(default=2.0, ge=0.25, le=24.0)
     news_check_minutes: int | None = Field(default=5, ge=1, le=120)
     trigger_check_minutes: int | None = Field(default=2, ge=1, le=60)
     cron_expression: str | None = Field(default=None)
@@ -632,6 +665,7 @@ class TradingScheduleConfig(SubscriptableConfig):
     tick_stream_interval_seconds: float = Field(default=5.0, ge=0.5)
     tick_poller_interval_seconds: float = Field(default=0.25, ge=0.05)
     global_brief_always_enabled: bool = False
+    brief_reuse_hours: float = Field(default=2.0, ge=0.25, le=24.0)
     news_watcher_state_file: str | None = None
 
 
@@ -642,6 +676,7 @@ class TriggerCheckerConfig(SubscriptableConfig):
 
 class TrailingStopConfig(SubscriptableConfig):
     enabled: bool = True
+    sleeve_exit_engine_enabled: bool = True
     breakeven_atr_multiple: float = Field(default=1.8, ge=0.0)
     trail_atr_multiple: float = Field(default=1.8, ge=0.0)
     trailing_activation_atr_multiple: float | None = Field(default=None, gt=0.0)
@@ -711,6 +746,8 @@ class TradingConfig(SubscriptableConfig):
     strategy_profile: str | None = Field(default="penta_multi_asset")
     previous_strategy_profile: str | None = Field(default=None)
     decision_mode: Literal["ai_only", "hybrid", "quant_profile"] | None = Field(default="hybrid")
+    previous_decision_mode: Literal["ai_only", "hybrid", "quant_profile"] | None = Field(default=None)
+    macro_conditional_rebuttal_enabled: bool = True
     specialist_decision_pretriage_enabled: bool = True
     ai_engine: Literal["classic_confluence", "macro_regime_council"] | None = Field(default=DEFAULT_AI_ENGINE)
     allow_hedging: bool | None = Field(default=DEFAULT_ALLOW_HEDGING)

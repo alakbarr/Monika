@@ -162,6 +162,10 @@ class TimesFMConfig(_TimesFMSubConfig):
     vol_shock: TimesFMVolShockConfig | None = None
     volatility_trailing_adjustment: bool = True
     allow_statistical_fallback: bool = False
+    outage_policy: Literal["fail_closed", "defensive_scale"] = "defensive_scale"
+    prewarm_enabled: bool = True
+    prewarm_abort_et: str = "09:25"
+    prewarm_max_equities: int = Field(default=36, ge=1, le=60)
 
 
 __all__ = [

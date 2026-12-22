@@ -7,6 +7,7 @@ learning:
 trading:
   strategy_profile: penta_multi_asset
   decision_mode: quant_profile
+  macro_conditional_rebuttal_enabled: true
   specialist_decision_pretriage_enabled: true
   ai_engine: macro_regime_council
   allow_hedging: false
@@ -321,11 +322,13 @@ trading:
     run_immediately_on_first_start: false
     catch_up_missed_cycles: true
     catch_up_overdue_multiplier: 1.5
+    brief_reuse_hours: 2.0
   trigger_checker:
     max_trigger_age_hours: 18.0
     auto_close_on_invalidation: false
   trailing_stop:
     enabled: true
+    sleeve_exit_engine_enabled: true
     breakeven_atr_multiple: 1.8
     trail_atr_multiple: 1.8
     timeframe: H1
@@ -359,6 +362,10 @@ trading:
     use_linear_detrending: false
     use_batch_endpoint: true
     allow_statistical_fallback: false
+    outage_policy: defensive_scale
+    prewarm_enabled: true
+    prewarm_abort_et: "09:25"
+    prewarm_max_equities: 36
     multivariate_covariates:
       - DXY
       - VIX
@@ -785,6 +792,12 @@ cost_tracking:
     daily_budget_usd: 3.0
     weekly_budget_usd: 18.0
     monthly_budget_usd: 60.0
+  quant_audit_daily_budget_usd: 0.60
+  quant_audit:
+    enforce: true
+    daily_budget_usd: 0.60
+    weekly_budget_usd: 3.60
+    monthly_budget_usd: 15.0
   general:
     enforce: true
     daily_budget_usd: 10.0
@@ -887,6 +900,7 @@ analysis:
     llm_outage_fallback_multiplier: 0.50
     single_chart_qps_seconds: 1.5
     visual_conviction_sizing_mode: shadow_telemetry
+    visual_conviction_auto_promote_approved: false
     image_resolution: medium
 agent_architecture:
   specialist_decomposition: true
