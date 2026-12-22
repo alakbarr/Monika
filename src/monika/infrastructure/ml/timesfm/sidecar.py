@@ -543,7 +543,8 @@ async def predict_via_sidecar_http(
     try:
         timeout = aiohttp.ClientTimeout(total=sidecar_timeout)
         client = await HttpClientFactory.get_instance().get_local_session()
-        for attempt in range(2):
+        token_retried = False
+        while True:
             headers = {"Authorization": f"Bearer {token}"} if token else {}
             async with client.post(url, json=payload, headers=headers, timeout=timeout) as resp:
                 if resp.status == 200:
@@ -558,10 +559,11 @@ async def predict_via_sidecar_http(
                         if len(shape) == 2 and shape[1] >= 9:
                             return {f"q{d * 10}": [float(val) for val in q_arr[:, d - 1]] for d in range(1, 10)}
                     return None
-                if resp.status == 401 and attempt == 0:
+                if resp.status == 401 and not token_retried:
                     refreshed = token_fn()
                     if refreshed and refreshed != token:
                         token = refreshed
+                        token_retried = True
                         continue
                 text_err = await resp.text()
                 if resp.status in (401, 503):
@@ -607,8 +609,9 @@ async def predict_batch_via_sidecar_http(
         client = await HttpClientFactory.get_instance().get_local_session()
         for start in range(0, len(items), _MAX_CLIENT_BATCH_ITEMS):
             chunk = items[start : start + _MAX_CLIENT_BATCH_ITEMS]
-            chunk_results: Optional[List[Dict[str, List[float]]]] = None
-            for attempt in range(2):
+            chunk_results: List[Dict[str, List[float]]] = []
+            token_retried = False
+            while True:
                 headers = {"Authorization": f"Bearer {token}"} if token else {}
                 async with client.post(url, json={"items": chunk}, headers=headers, timeout=timeout) as resp:
                     if resp.status == 200:
@@ -619,10 +622,11 @@ async def predict_batch_via_sidecar_http(
                             chunk_results = raw_results
                             break
                         return None
-                    if resp.status == 401 and attempt == 0:
+                    if resp.status == 401 and not token_retried:
                         refreshed = token_fn()
                         if refreshed and refreshed != token:
                             token = refreshed
+                            token_retried = True
                             continue
                     if resp.status == 404:
                         use_fallback_predict = True
@@ -634,8 +638,6 @@ async def predict_batch_via_sidecar_http(
                     return None
             if use_fallback_predict:
                 break
-            if chunk_results is None:
-                return None
             assembled.extend(chunk_results)
     except TimeoutError:
         trip_sidecar_circuit(sidecar_url, cooldown_seconds=30.0)
