@@ -3326,6 +3326,7 @@ Monika/
 │   │   │   │   ├── test_wave14f_prompt_and_verifier_100.py
 │   │   │   │   ├── test_wave15a_domain_router_100.py
 │   │   │   │   ├── test_wave15e_agent_guards_100.py
+│   │   │   │   ├── test_wave16d_agent_analysis_100.py
 │   │   │   │   ├── test_wave3c2b_root_orchestration.py
 │   │   │   │   ├── test_wave3c2b_root_small_medium.py
 │   │   │   │   └── test_wave3c2b_startup_checks.py
@@ -3870,6 +3871,9 @@ Monika/
 │   │   │   │   ├── test_wave14f_macro_sched_100.py
 │   │   │   │   ├── test_wave15c_order_rec_100.py
 │   │   │   │   ├── test_wave15g_playbook_100.py
+│   │   │   │   ├── test_wave16b_cycle_post_skill_100.py
+│   │   │   │   ├── test_wave16b_edge_trailing_100.py
+│   │   │   │   ├── test_wave16e_sched_core_100.py
 │   │   │   │   └── test_wave3_warmup_and_storm_guards.py
 │   │   │   ├── services/
 │   │   │   │   ├── test_dashboard_risk_approvals_wave11b_100.py
@@ -3974,6 +3978,7 @@ Monika/
 │   │   │   │   ├── test_settings_llm.py
 │   │   │   │   ├── test_shared_model_anchor.py
 │   │   │   │   ├── test_strategy_profiles.py
+│   │   │   │   ├── test_wave16c_config_100.py
 │   │   │   │   └── test_wave3_ssot.py
 │   │   │   ├── container/
 │   │   │   │   └── test_container_hierarchical.py
@@ -4188,7 +4193,9 @@ Monika/
 │   │   │   │   ├── test_timesfm_math_and_sizing.py
 │   │   │   │   ├── test_timesfm_sizing_edge_100.py
 │   │   │   │   ├── test_trade_proposal.py
-│   │   │   │   └── test_w3d_fortress_security.py
+│   │   │   │   ├── test_w3d_fortress_security.py
+│   │   │   │   ├── test_wave16c_risk_100.py
+│   │   │   │   └── test_wave16f_math_and_tools_100.py
 │   │   │   ├── test_domain_python_fallbacks_100.py
 │   │   │   ├── test_wave12_domain_fallbacks_100.py
 │   │   │   ├── test_wave12_risk_edges_100.py
@@ -4253,7 +4260,8 @@ Monika/
 │   │   │   │   ├── test_system_wiring_audit.py
 │   │   │   │   ├── test_wave12_idempotency_and_gateway_100.py
 │   │   │   │   ├── test_wave15c_brokers_100.py
-│   │   │   │   └── test_wave15d_ibkr_mt5_100.py
+│   │   │   │   ├── test_wave15d_ibkr_mt5_100.py
+│   │   │   │   └── test_wave16c_brokers_and_tfm_100.py
 │   │   │   ├── browser/
 │   │   │   │   ├── test_browser_full_coverage.py
 │   │   │   │   └── test_session_browser.py
@@ -4613,6 +4621,7 @@ Monika/
 │   │   │   │   ├── test_p2d_ui_bridge_and_preferences.py
 │   │   │   │   ├── test_response_schema_normalization.py
 │   │   │   │   ├── test_settings_ux_overhaul.py
+│   │   │   │   ├── test_wave16c_routes_and_oc_100.py
 │   │   │   │   ├── test_websocket_stream_scrubber.py
 │   │   │   │   └── test_ws_connection_cap_concurrency.py
 │   │   │   ├── gateway/
@@ -4923,4 +4932,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4424
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4433
