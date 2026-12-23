@@ -125,14 +125,28 @@ def build_stage1_pack_questions() -> dict[str, Union[Choice, Noul]]:
                 "deep_research": "Comprehensive multi-source market/academic/fundamental investigation",
             },
         ),
-        "is_urgent": Noul(instructions="Does this request involve urgency or time-sensitive market action?"),
+        "is_urgent": Noul(
+            instructions="Does this request involve urgency or time-sensitive market action?",
+            criteria={
+                "true": "Requests immediate trade action, emergency kill/close, live breaking event, or urgent alert.",
+                "false": "Routine research, coding, status query, or non-urgent analysis.",
+            },
+        ),
         "requires_confirmation": Noul(
-            instructions="Does this involve trade orders, rule changes, or mutating ops requiring user confirmation?"
+            instructions="Does this involve trade orders, rule changes, or mutating ops requiring user confirmation?",
+            criteria={
+                "true": "Modifies live/paper orders, risk limits, config, DB state, or sends external actions.",
+                "false": "Read-only inspection, analysis, calculation, or explanation.",
+            },
         ),
     }
     for pack in CapabilityPackRegistry.all_packs():
         questions[f"pack_{pack.pack_id}"] = Noul(
-            instructions=f"Needs '{pack.pack_id}' capability pack: {pack.description}"
+            instructions=f"Needs '{pack.pack_id}' capability pack: {pack.description}",
+            criteria={
+                "true": f"User task directly requires tools from '{pack.pack_id}' ({pack.description[:80]}).",
+                "false": f"User task can be answered without '{pack.pack_id}' tools.",
+            },
         )
     return questions
 

@@ -466,7 +466,12 @@ class UnifiedSkillsRuntime(metaclass=ContainerSingletonMeta):
         if not catalog:
             return det_matches[:top_k]
 
-        from monika.core.primitives.decision_primitives import Choice, normalize_decisions_questions
+        from monika.core.primitives.decision_primitives import (
+            Choice,
+            Noul,
+            extract_binary_prob,
+            normalize_decisions_questions,
+        )
         from monika.domain.ports.runtime_ports import resolve_native_decision_client
 
         dec_client = resolve_native_decision_client(
@@ -479,21 +484,76 @@ class UnifiedSkillsRuntime(metaclass=ContainerSingletonMeta):
             return det_matches[:top_k]
 
         criteria: Dict[str, str] = {}
+        categories_by_skill: Dict[str, str] = {}
         for item in catalog:
             name = str(item.get("name") or "").strip()
             if not name:
                 continue
             desc = str(item.get("description") or "").replace("\n", " ").strip()
             criteria[name] = desc[:120] or f"Procedural skill '{name}'"
+            cat = str(item.get("category") or "general").strip().lower() or "general"
+            categories_by_skill[name] = cat
         if not criteria:
             return det_matches[:top_k]
 
+        active_criteria = criteria
+        if len(criteria) > 20:
+            unique_cats = sorted(set(categories_by_skill.values()))
+            cat_criteria = {c: f"Specialized skills in the '{c}' domain" for c in unique_cats}
+            cat_criteria["other"] = "Greeting, casual chat, or general query needing no specialized skill"
+            stage1_q = normalize_decisions_questions(
+                {
+                    "needs_specialized_skill": Noul(
+                        instructions="Does `user_prompt` require a specialized procedural skill rather than casual chat or simple lookup?",
+                        criteria={
+                            "true": "Requests domain-specific trading, coding, research, or operational workflow.",
+                            "false": "Simple greeting, thanks, chitchat, or trivial direct question.",
+                        },
+                    ),
+                    "skill_category": Choice(
+                        instructions="Select the primary skill category for `user_prompt` (or 'other' if none applies):",
+                        criteria=cat_criteria,
+                    ),
+                },
+                allow_indeterminate=False,
+            )
+            try:
+                async with asyncio.timeout(timeout_seconds):
+                    s1_res = await dec_client.classify_json(
+                        prompt="",
+                        state={"user_prompt": clean_prompt[:1800], "domain_profile": domain_profile or "general"},
+                        decision_questions=stage1_q,
+                        task_role="decision_chat_intent",
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                return det_matches[:top_k]
+            if isinstance(s1_res, dict) and s1_res:
+                p_need = extract_binary_prob(s1_res, "needs_specialized_skill")
+                chosen_cat = str(s1_res.get("skill_category") or "").strip().lower()
+                if (p_need is not None and p_need < 0.50) or chosen_cat == "other":
+                    return det_matches[:top_k]
+                if chosen_cat in unique_cats:
+                    filtered = {k: v for k, v in criteria.items() if categories_by_skill.get(k) == chosen_cat}
+                    if filtered:
+                        active_criteria = filtered
+
+        choice_criteria = dict(active_criteria)
+        choice_criteria["other"] = "None of the listed skills match; general chat or greeting"
         questions = normalize_decisions_questions(
             {
+                "needs_specialized_skill": Noul(
+                    instructions="Does `user_prompt` require a specialized procedural skill?",
+                    criteria={
+                        "true": "Needs a specialized domain workflow or SOP.",
+                        "false": "Greeting, casual chat, or no specialized skill needed.",
+                    },
+                ),
                 "best_skill": Choice(
-                    instructions="Select the single best specialization skill matching the user's primary operational intent:",
-                    criteria=criteria,
-                )
+                    instructions="Select the single best specialization skill matching the user's primary operational intent (or 'other'):",
+                    criteria=choice_criteria,
+                ),
             },
             allow_indeterminate=False,
         )
@@ -513,13 +573,18 @@ class UnifiedSkillsRuntime(metaclass=ContainerSingletonMeta):
         if not isinstance(res, dict) or not res:
             return det_matches[:top_k]
 
+        p_need_s2 = extract_binary_prob(res, "needs_specialized_skill")
+        top_choice = str(res.get("best_skill") or "").strip()
+        if (p_need_s2 is not None and p_need_s2 < 0.50) or top_choice == "other":
+            return det_matches[:top_k]
+
         probs_raw = res.get("_probabilities")
         prob_map = probs_raw.get("best_skill") if isinstance(probs_raw, dict) else None
         ranked: List[str] = []
         if isinstance(prob_map, dict):
             scored_items: List[tuple[float, str]] = []
             for name, raw_p in prob_map.items():
-                if name in criteria and isinstance(raw_p, (int, float)):
+                if name in active_criteria and isinstance(raw_p, (int, float)):
                     scored_items.append((float(raw_p), name))
             scored_items.sort(key=lambda pair: pair[0], reverse=True)
             for idx, (prob_val, name) in enumerate(scored_items):
@@ -528,8 +593,7 @@ class UnifiedSkillsRuntime(metaclass=ContainerSingletonMeta):
                 if len(ranked) >= top_k:
                     break
 
-        top_choice = str(res.get("best_skill") or "").strip()
-        if top_choice in criteria and top_choice not in ranked:
+        if top_choice in active_criteria and top_choice not in ranked:
             ranked.insert(0, top_choice)
 
         for d_name in det_matches:

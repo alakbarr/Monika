@@ -14,12 +14,12 @@ def build_risk_gate_neutral_questions(symbol: str = "", direction: str = "") -> 
     """
     return {
         "risk_reward_balance": Score(
-            instructions="Rate the risk-reward balance of this proposed trade on the target symbol",
+            instructions="Rate the risk-reward balance of this proposed trade on the target symbol (0=Unfavorable to 3=Strongly favorable):",
             criteria=[
-                "Strongly favorable — clear asymmetric opportunity with well-defined risk",
-                "Mildly favorable — reasonable setup with acceptable risk parameters",
-                "Neutral — no clear edge, risk and reward roughly balanced",
-                "Unfavorable — risk outweighs potential reward given current conditions",
+                "0 - Unfavorable: risk outweighs potential reward given current conditions",
+                "1 - Neutral: no clear edge, risk and reward roughly balanced",
+                "2 - Mildly favorable: reasonable setup with acceptable risk parameters",
+                "3 - Strongly favorable: clear asymmetric opportunity with well-defined risk",
             ],
         ),
         "position_sizing_appropriate": Noul(
@@ -442,12 +442,20 @@ def build_thinking_tier_questions(symbol: str = "") -> dict[str, Union[Choice, S
             },
         ),
         "reasoning_budget_tokens": Score(
-            instructions="Target reasoning thinking budget token ceiling (between 1000 and 16000 tokens):",
+            instructions="Rate required reasoning depth tier on a linear 0-to-3 ordinal scale:",
             criteria=[
-                "1000 - Minimal thinking for clean clear setup",
-                "4000 - Moderate thinking for standard technical/macro evaluation",
-                "8000 - Deep thinking for nuanced multi-factor conflict resolution",
-                "16000 - Maximum exhaustive thinking for extreme crisis volatility",
+                "0 - Minimal: clean, straightforward lookup or unambiguous setup",
+                "1 - Low: standard technical/macro evaluation with low conflict",
+                "2 - Medium: elevated volatility, mixed signals, or multi-factor synthesis",
+                "3 - High: crisis regime, severe conflict, or deep multi-step arbitration",
             ],
         ),
     }
+
+
+THINKING_TIER_SCORE_TO_LEVEL: dict[int, str] = {
+    0: "minimal",
+    1: "low",
+    2: "medium",
+    3: "high",
+}

@@ -164,15 +164,24 @@ def _build_news_item_questions(
             criteria=_INFLATION_CRITERIA,
         ),
         f"{prefix}is_fresh_catalyst": Noul(
-            instructions=f"{anchor_pfx}Does this introduce a genuinely new unpriced market catalyst?"
+            f"{anchor_pfx}Does this introduce a genuinely new unpriced market catalyst?",
+            {"true": "New unpriced surprise/shift.", "false": "Recap, preview, or priced-in."},
         ),
         f"{prefix}is_deescalation": Noul(
-            instructions=f"{anchor_pfx}Does this signal de-escalation of active market/geopolitical tension?"
+            f"{anchor_pfx}Does this signal de-escalation of active market/geopolitical tension?",
+            {"true": "Ceasefire, rollback, or relief.", "false": "Ongoing tension or routine."},
         ),
-        f"{prefix}is_risk_off": Noul(instructions=f"{anchor_pfx}Does this trigger risk-off flight to safety?"),
-        f"{prefix}is_risk_on": Noul(instructions=f"{anchor_pfx}Does this trigger risk-on market optimism?"),
+        f"{prefix}is_risk_off": Noul(
+            f"{anchor_pfx}Does this trigger risk-off flight to safety?",
+            {"true": "Flight into USD/JPY/Gold/Treasuries.", "false": "Neutral, routine, or risk-on."},
+        ),
+        f"{prefix}is_risk_on": Noul(
+            f"{anchor_pfx}Does this trigger risk-on market optimism?",
+            {"true": "Stimulus/relief lifting risk assets.", "false": "Neutral, routine, or risk-off."},
+        ),
         f"{prefix}is_geopolitical_risk": Noul(
-            instructions=f"{anchor_pfx}Does this indicate active war, sanctions, or heightened geopolitical risk?"
+            f"{anchor_pfx}Does this indicate active war, sanctions, or heightened geopolitical risk?",
+            {"true": "Conflict, chokepoint, or sanctions.", "false": "Routine diplomacy or macro data."},
         ),
         f"{prefix}key_asset_classes": Choice(
             instructions=f"{anchor_pfx}Primary asset class directly impacted:",

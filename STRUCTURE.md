@@ -3669,6 +3669,7 @@ Monika/
 │   │   │   │   ├── test_analysis_root_eval_journal_full_coverage.py
 │   │   │   │   ├── test_analysis_tools_gap_closure_100.py
 │   │   │   │   ├── test_browser_session_tools.py
+│   │   │   │   ├── test_commit3_prompt_ssot_invariants.py
 │   │   │   │   ├── test_computer_use_normalized.py
 │   │   │   │   ├── test_debate_prefix_cache_sharing.py
 │   │   │   │   ├── test_forked_subagent_cache.py
@@ -5026,4 +5027,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4526
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4527
