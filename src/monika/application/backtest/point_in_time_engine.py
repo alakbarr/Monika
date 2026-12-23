@@ -213,7 +213,9 @@ class PointInTimeBacktestEngine:
     @staticmethod
     def _evaluation_kwargs_for_trade(trade: BacktestTrade, *, decision_mode: str = "") -> Dict[str, Any]:
         pit_exit = getattr(trade, "__dict__", {}).get("_pit_exit_mode")
-        if isinstance(pit_exit, str) and pit_exit in ("equity_sma5_d1", "d1_atr_trail"):
+        if isinstance(pit_exit, str) and pit_exit in ("equity_sma5_d1", "d1_atr_trail", "equity_intraday_eod"):
+            if pit_exit == "equity_intraday_eod":
+                return {"timeframe": "M15", "exit_mode": "equity_intraday_eod", "max_holding_hours": 12}
             pit_hold = int(getattr(trade, "__dict__", {}).get("_pit_max_hold_hours") or 24 * 15)
             return {"timeframe": "D1", "exit_mode": pit_exit, "max_holding_hours": pit_hold}
         sid = str(getattr(trade, "source_strategy_id", "") or "").lower()
@@ -250,6 +252,8 @@ class PointInTimeBacktestEngine:
             or ((eval_settings or {}).get("trading") or {}).get("decision_mode", "")
         ).lower()
         eval_kwargs = self._evaluation_kwargs_for_trade(trade, decision_mode=eff_dm)
+        if getattr(trade, "entry_equity", None) is None and self.equity > 0:
+            setattr(trade, "entry_equity", float(self.equity))
         outcome = await self._evaluator.evaluate_trade(trade, apply_costs=True, **eval_kwargs)
         trade.exit_time = outcome["exit_time"]
         trade.exit_price = outcome["exit_price"]
@@ -292,6 +296,8 @@ class PointInTimeBacktestEngine:
             trade,
             decision_mode=str(getattr(self, "_active_decision_mode", "") or "").lower(),
         )
+        if getattr(trade, "entry_equity", None) is None and self.equity > 0:
+            setattr(trade, "entry_equity", float(self.equity))
         outcome = await evaluator.evaluate_trade(trade, apply_costs=True, **eval_kwargs)
         trade.exit_time = outcome["exit_time"]
         trade.exit_price = outcome["exit_price"]

@@ -46,6 +46,16 @@ def filter_d1_prior_bars(bars: list[Any], entry_time: datetime) -> list[Any]:
     return [b for b in bars if (bd := bar_et_date(getattr(b, "timestamp", None))) is not None and bd < cutoff]
 
 
+def resolve_bar_exit_time(bar_ts: datetime, entry_time: datetime, req_tf: str) -> datetime:
+    """Return causal D1 bar close timestamp (MT5 21..23 UTC +24h; never earlier than entry_time)."""
+    if req_tf.upper() != "D1":
+        return bar_ts
+    bt = bar_ts.replace(tzinfo=timezone.utc) if bar_ts.tzinfo is None else bar_ts.astimezone(timezone.utc)
+    et = entry_time.replace(tzinfo=timezone.utc) if entry_time.tzinfo is None else entry_time.astimezone(timezone.utc)
+    close_ts = bt + timedelta(hours=24) if bt.hour in (21, 22, 23) else bt + timedelta(hours=23, minutes=59)
+    return close_ts if close_ts >= et else et + timedelta(minutes=1)
+
+
 def _clamp_unit(raw: Any, *, high: float) -> float | None:
     if isinstance(raw, (int, float)) and not isinstance(raw, bool):
         return max(0.0, min(high, float(raw)))
@@ -152,4 +162,5 @@ __all__ = [
     "evaluate_backtest_proposal",
     "filter_d1_entry_bars",
     "filter_d1_prior_bars",
+    "resolve_bar_exit_time",
 ]

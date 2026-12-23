@@ -13071,6 +13071,7 @@
   - `d1_query_start(entry_time: datetime, req_tf: str) -> datetime`: Shift D1 start_date back 24h so MT5 21..23 UTC entry-session bars are not skipped.
   - `filter_d1_entry_bars(bars: list[Any], entry_time: datetime) -> list[Any]`: Keep D1 bars on or after entry's canonical ET session date.
   - `filter_d1_prior_bars(bars: list[Any], entry_time: datetime) -> list[Any]`: Keep strictly causal D1 warmup bars before entry's canonical ET session date.
+  - `resolve_bar_exit_time(bar_ts: datetime, entry_time: datetime, req_tf: str) -> datetime`: Return causal D1 bar close timestamp (MT5 21..23 UTC +24h; never earlier than entry_time).
   - `async evaluate_backtest_proposal(gate: Any) -> Any`: Route backtest RiskGate checks through evaluate_proposal(), falling back only for legacy mock gates.
 
 #### `_london_gold_outcome.py` - *Backtest outcome replay helper for london_gold_breakout (14h max hold + Friday 20:30 UTC cutoff).*

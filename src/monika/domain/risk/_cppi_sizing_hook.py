@@ -225,6 +225,7 @@ async def resolve_session_risk_and_cppi(
             source_strategy_id=source_strategy_id,
             timesfm_meta=timesfm_meta,
             skip_vix_scaling=shield_applies,
+            is_backtest_run=is_backtest_run,
         )
     else:
         risk_pct, risk_ceiling = await apply_timesfm_sizing_multiplier(
@@ -241,6 +242,7 @@ async def resolve_session_risk_and_cppi(
             source_strategy_id=source_strategy_id,
             timesfm_meta=timesfm_meta,
             deterministic_quant=True,
+            is_backtest_run=is_backtest_run,
         )
 
     if shield_applies:

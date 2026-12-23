@@ -15,6 +15,7 @@ from monika.application.backtest._d1_session_helpers import (
     evaluate_backtest_proposal,
     filter_d1_entry_bars,
     filter_d1_prior_bars,
+    resolve_bar_exit_time,
 )
 from monika.application.backtest._london_gold_outcome import (
     evaluate_d1_atr_trail_bars,
@@ -490,7 +491,7 @@ class OutcomeEvaluator:
                 if sl_hit or tp_hit:
                     outcome = self._calculate_outcome(
                         trade,
-                        bar.timestamp,
+                        resolve_bar_exit_time(bar.timestamp, trade_entry_time, req_tf),
                         cur_sl if sl_hit else trade.take_profit,
                         ("be_sl_hit" if cur_sl != float(trade.stop_loss) else "sl_hit") if sl_hit else "tp_hit",
                         bar=bar,
@@ -506,7 +507,7 @@ class OutcomeEvaluator:
                 if sl_hit or tp_hit:
                     outcome = self._calculate_outcome(
                         trade,
-                        bar.timestamp,
+                        resolve_bar_exit_time(bar.timestamp, trade_entry_time, req_tf),
                         cur_sl if sl_hit else trade.take_profit,
                         ("be_sl_hit" if cur_sl != float(trade.stop_loss) else "sl_hit") if sl_hit else "tp_hit",
                         bar=bar,
@@ -597,7 +598,7 @@ class OutcomeEvaluator:
                 if eq_reason:
                     outcome = self._calculate_outcome(
                         trade,
-                        bar.timestamp,
+                        resolve_bar_exit_time(bar.timestamp, trade_entry_time, req_tf),
                         float(bar.close),
                         eq_reason,
                         bar=bar,
@@ -610,7 +611,7 @@ class OutcomeEvaluator:
             last_bar = bars[-1]
             outcome = self._calculate_outcome(
                 trade,
-                last_bar.timestamp,
+                resolve_bar_exit_time(last_bar.timestamp, trade_entry_time, req_tf),
                 last_bar.close,
                 "timeout",
                 bar=last_bar,

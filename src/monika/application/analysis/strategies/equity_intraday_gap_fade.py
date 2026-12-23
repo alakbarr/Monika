@@ -50,6 +50,7 @@ class EquityIntradayGapFadeStrategy(EdgeStrategy):
         self.max_open_gap_atr: float = float(self.cfg.get("max_open_gap_atr", -0.75))
         self.min_rvol: float = float(self.cfg.get("min_rvol", 1.0))
         self.max_vol_shock: float = float(self.cfg.get("max_vol_shock", 1.70))
+        self.require_close_above_sma50: bool = bool(self.cfg.get("require_close_above_sma50", False))
 
     def is_enabled(self, symbol: str) -> bool:
         if "enabled" in self.cfg:
@@ -171,6 +172,10 @@ class EquityIntradayGapFadeStrategy(EdgeStrategy):
             return self._invalid(symbol, f"Stock close {prev_close:.2f} below min_price_usd {min_price_usd:.2f}")
         if prev_close <= sma150:
             return self._invalid(symbol, f"Stock close {prev_close:.2f} <= SMA150 {sma150:.2f}")
+        if self.require_close_above_sma50:
+            sma50 = float(np.mean(eq_closes[-50:]))
+            if prev_close <= sma50:
+                return self._invalid(symbol, f"Stock close {prev_close:.2f} <= SMA50 {sma50:.2f}")
 
         atr14 = EdgeStrategy.compute_atr(closed_eq[-30:], period=14)
         if not math.isfinite(atr14) or atr14 <= 0.0:

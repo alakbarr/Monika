@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from monika.application.backtest._d1_session_helpers import resolve_bar_exit_time
 from monika.core.risk.quant_scorecard import is_ai_discretionary_source, is_macro_council_source
 from monika.core.risk.trailing_math import (
     AI_R_RATCHET_MODE,
@@ -197,7 +198,7 @@ def evaluate_d1_atr_trail_bars(
             )
             return evaluator._calculate_outcome(
                 trade,
-                bar.timestamp,
+                resolve_bar_exit_time(bt, trade_entry_time, "D1"),
                 cur_sl if sl_hit else tp,
                 ("be_sl_hit" if is_be else "sl_hit") if sl_hit else "tp_hit",
                 bar=bar,
@@ -225,7 +226,7 @@ def evaluate_d1_atr_trail_bars(
         if max_cal is not None and (bt.date() - trade_entry_time.date()).days >= max_cal:
             return evaluator._calculate_outcome(
                 trade,
-                bar.timestamp,
+                resolve_bar_exit_time(bt, trade_entry_time, "D1"),
                 b_close,
                 "d1_atr_trail_max_hold",
                 bar=bar,
@@ -235,7 +236,7 @@ def evaluate_d1_atr_trail_bars(
         if max_td is not None and td_held >= max_td:
             return evaluator._calculate_outcome(
                 trade,
-                bar.timestamp,
+                resolve_bar_exit_time(bt, trade_entry_time, "D1"),
                 b_close,
                 "d1_atr_trail_max_hold",
                 bar=bar,

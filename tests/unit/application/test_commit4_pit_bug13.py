@@ -630,10 +630,10 @@ def test_track_a_champion_detector_all_archetypes_and_fail_closed_branches() -> 
     flat_bars = _make_d1_trend_bars([100.0] * 210, spread_hl=0.0)
     assert detect_track_a_champion_setup("XAGUSD", d1_bars=flat_bars, dxy_vals=[], vix_vals=[]) is None
 
-    # A1 Metals Pullback (uptrend + sharp 2-day pullback + low IBS)
+    # A1 Metals Pullback (XAUUSD only when not reserved: uptrend + sharp 2-day pullback + low IBS)
     up_pb = [100.0 + i * 0.5 for i in range(210)] + [202.0, 200.0]
     a1_bars = _make_d1_trend_bars(up_pb, spread_hl=1.5, last_high=205.0, last_low=199.5)
-    a1 = detect_track_a_champion_setup("XAGUSD", d1_bars=a1_bars, dxy_vals=[100.0] * 50, vix_vals=[18.0])
+    a1 = detect_track_a_champion_setup("XAUUSD", d1_bars=a1_bars, dxy_vals=[100.0] * 50, vix_vals=[18.0])
     assert a1 is not None and a1["archetype_id"] == "A1_METALS_PB" and a1["exit_mode"] == "equity_sma5_d1"
 
     # A2 Metals Breakout (uptrend + new 20D high)
@@ -645,21 +645,36 @@ def test_track_a_champion_detector_all_archetypes_and_fail_closed_branches() -> 
         detect_track_a_champion_setup("XAGUSD", d1_bars=a2_bars, dxy_vals=[105.0] + [100.0] * 49, vix_vals=[]) is None
     )
 
-    # A4 FX Majors BUY & SELL + no-match
-    a4_buy = detect_track_a_champion_setup("EURUSD", d1_bars=a2_bars, dxy_vals=[98.0] + [100.0] * 49, vix_vals=[18.0])
-    assert a4_buy is not None and a4_buy["archetype_id"] == "A4_FX_MAJORS_MACRO_TREND" and a4_buy["direction"] == "BUY"
-    dn_brk = [300.0 - i * 0.5 for i in range(215)] + [170.0]
-    dn_bars = _make_d1_trend_bars(dn_brk, spread_hl=1.0)
+    # A4 FX Majors Secular DXY Macro-Trend Pullback BUY & SELL + no-match
+    a4_buy = detect_track_a_champion_setup("EURUSD", d1_bars=a1_bars, dxy_vals=[98.0] + [100.0] * 49, vix_vals=[18.0])
+    assert (
+        a4_buy is not None
+        and a4_buy["archetype_id"] == "A4_FX_MAJORS_MACRO_TREND"
+        and a4_buy["direction"] == "BUY"
+        and a4_buy["exit_mode"] == "equity_sma5_d1"
+    )
+    dn_pb = [300.0 - i * 0.5 for i in range(210)] + [198.0, 200.0]
+    dn_bars = _make_d1_trend_bars(dn_pb, spread_hl=1.5, last_high=200.5, last_low=195.0)
     a4_sell = detect_track_a_champion_setup("EURUSD", d1_bars=dn_bars, dxy_vals=[102.0] + [100.0] * 49, vix_vals=[18.0])
     assert (
         a4_sell is not None and a4_sell["archetype_id"] == "A4_FX_MAJORS_MACRO_TREND" and a4_sell["direction"] == "SELL"
     )
     assert detect_track_a_champion_setup("EURUSD", d1_bars=dn_bars, dxy_vals=[98.0] + [100.0] * 49, vix_vals=[]) is None
 
-    # A5 Crypto Panic Dip & VIX gate
+    # A5 Crypto Panic Dip (BTCUSD primary) & VIX gate
     a5 = detect_track_a_champion_setup("BTCUSD", d1_bars=a1_bars, dxy_vals=[], vix_vals=[20.0])
     assert a5 is not None and a5["archetype_id"] == "A5_CRYPTO_PANIC_DIP" and a5["exit_mode"] == "equity_sma5_d1"
     assert detect_track_a_champion_setup("BTCUSD", d1_bars=a1_bars, dxy_vals=[], vix_vals=[30.0]) is None
+    assert detect_track_a_champion_setup("SOLUSD", d1_bars=a1_bars, dxy_vals=[], vix_vals=[20.0]) is None
+
+    # PointInTimeBacktestEngine._evaluation_kwargs_for_trade respects _pit_exit_mode (incl. equity_intraday_eod)
+    tr_eod = SimpleNamespace(source_strategy_id="equity_gap_fade_bear_short", decision_source="quant_hybrid")
+    tr_eod.__dict__["_pit_exit_mode"] = "equity_intraday_eod"
+    assert PointInTimeBacktestEngine._evaluation_kwargs_for_trade(tr_eod, decision_mode="hybrid") == {
+        "timeframe": "M15",
+        "exit_mode": "equity_intraday_eod",
+        "max_holding_hours": 12,
+    }
 
     # PointInTimeBacktestEngine._evaluation_kwargs_for_trade respects _pit_exit_mode
     tr = SimpleNamespace(source_strategy_id="macro_regime_council", decision_source="macro_regime_council")
@@ -759,13 +774,13 @@ async def test_build_grounding_packet_hybrid_track_a_paths() -> None:
         )
         is None
     )
-    # 5. Valid XAGUSD A1_METALS_PB returns grounded packet with equity_sma5_d1 trailing_override
+    # 5. Valid XAUUSD A1_METALS_PB (when london_gold disabled) returns grounded packet with equity_sma5_d1 override
     pkt = await build_grounding_packet(
-        symbol="XAGUSD",
+        symbol="XAUUSD",
         decision_time_utc=now,
         analysis_data=_FakeAnalysis(a1_bars),
         macro_data=_FakeMacro(),
-        settings=hybrid_cfg,
+        settings=hybrid_no_lg,
     )
     assert pkt is not None
     assert pkt["archetype_id"] == "A1_METALS_PB"
@@ -779,14 +794,17 @@ async def test_s5_d1_eod_same_session_exit_catalog_v5_and_guardian_budget_bypass
     from monika.core.config.strategy_profiles import StrategyProfileService
     from monika.infrastructure.providers.failover import slot_runner
 
-    # 1. HF9 catalog preserves calibrated v5.0 S5/E8/E5/E3 params (no stale override)
+    # 1. HF9 catalog preserves calibrated 4.5-year verified S5/E8/E5/E3 params
     strats = StrategyProfileService.get_profile("hyper_fortress_9").strategies
     assert strats["equity_intraday_gap_fade"]["atr_sl_mult"] == 1.6
-    assert strats["equity_intraday_gap_fade"]["max_vol_shock"] == 1.70
-    assert strats["equity_gap_fade_bear_short"]["atr_sl_mult"] == 2.5
-    assert strats["equity_gap_fade_bear_short"]["max_hold_trading_days"] == 5
+    assert strats["equity_intraday_gap_fade"]["max_vol_shock"] == 1.60
+    assert strats["equity_intraday_gap_fade"]["require_close_above_sma50"] is True
+    assert strats["equity_gap_fade_bear_short"]["require_spx_below_sma200"] is True
+    assert strats["equity_gap_fade_bear_short"]["exit_style"] == "equity_intraday_eod"
+    assert strats["equity_gap_fade_bear_short"]["atr_sl_mult"] == 1.6
     assert strats["fx_yield_carry_jpy"]["atr_tp_mult"] == 4.5
     assert strats["fx_yield_carry_jpy"]["trail_trigger_r"] == 1.6
+    assert strats["crypto_asymmetric_trend"]["applicable_symbols"] == ["BTCUSD", "ETHUSD"]
     assert strats["crypto_asymmetric_trend"]["trail_trigger_r"] == 1.8
 
     # 2. equity_intraday_eod on MT5 D1 fallback exits on Day-0 session close (NEVER holds into Day-1 overnight!)
@@ -854,3 +872,206 @@ async def test_s5_d1_eod_same_session_exit_catalog_v5_and_guardian_budget_bypass
     monkeypatch.setattr(slot_runner, "resolve_candidate_models", lambda _w: [])
     await slot_runner.execute_with_fallback(_FakeWrapper(), "classify_json")
     assert seen_bypass == [True]
+
+    # 4. TimesFM missing historical DB forecast stays neutral in backtest (is_backtest_run=True)
+    #    while remaining fail-closed (0.0x on E8) in live/paper mode (is_backtest_run=False).
+    from monika.application.backtest._d1_session_helpers import resolve_bar_exit_time
+    import monika.domain.ports as domain_ports_mod
+    import monika.domain.risk._timesfm_sizing as tfm_sizing_mod
+
+    class _EmptyTfmProvider:
+        async def get_latest_timesfm_forecast(self, **_kwargs: Any) -> None:
+            return None
+
+    monkeypatch.setattr(domain_ports_mod, "get_default_risk_data_provider", lambda **_kwargs: _EmptyTfmProvider())
+    tfm_cfg = {"timesfm": {"outage_policy": "defensive_scale", "sizing": {"enabled": True}}}
+    bt_pct, _ = await tfm_sizing_mod.apply_timesfm_sizing_multiplier(
+        session=None,
+        symbol="AMAZON",
+        direction="sell",
+        entry_price=120.0,
+        risk_pct=1.0,
+        risk_ceiling=1.85,
+        risk_cfg={},
+        settings_dict=tfm_cfg,
+        as_of=datetime(2022, 10, 4, 13, 35, tzinfo=timezone.utc),
+        enforce_ceiling=True,
+        source_strategy_id="equity_gap_fade_bear_short",
+        deterministic_quant=True,
+        is_backtest_run=True,
+    )
+    live_pct, _ = await tfm_sizing_mod.apply_timesfm_sizing_multiplier(
+        session=None,
+        symbol="AMAZON",
+        direction="sell",
+        entry_price=120.0,
+        risk_pct=1.0,
+        risk_ceiling=1.85,
+        risk_cfg={},
+        settings_dict=tfm_cfg,
+        as_of=None,
+        enforce_ceiling=True,
+        source_strategy_id="equity_gap_fade_bear_short",
+        deterministic_quant=True,
+        is_backtest_run=False,
+    )
+    assert bt_pct == pytest.approx(1.0)
+    assert live_pct == 0.0
+
+    # 5. D1 bar exit timestamp is causal (MT5 22:00 UTC -> next-day 22:00 UTC; never < entry_time)
+    e_ts = datetime(2023, 3, 9, 0, 0, tzinfo=timezone.utc)
+    assert resolve_bar_exit_time(datetime(2023, 3, 8, 22, 0, tzinfo=timezone.utc), e_ts, "D1") == datetime(
+        2023, 3, 9, 22, 0, tzinfo=timezone.utc
+    )
+    assert resolve_bar_exit_time(datetime(2023, 3, 9, 0, 0), e_ts, "D1") == datetime(
+        2023, 3, 9, 23, 59, tzinfo=timezone.utc
+    )
+    assert resolve_bar_exit_time(datetime(2023, 3, 7, 22, 0, tzinfo=timezone.utc), e_ts, "D1") == datetime(
+        2023, 3, 9, 0, 1, tzinfo=timezone.utc
+    )
+    assert resolve_bar_exit_time(datetime(2023, 3, 9, 5, 0, tzinfo=timezone.utc), e_ts, "H1") == datetime(
+        2023, 3, 9, 5, 0, tzinfo=timezone.utc
+    )
+
+    # 6. S5 require_close_above_sma50 gate & E8 require_spx_below_sma200 + equity_intraday_eod exit
+    from datetime import timedelta
+    from unittest.mock import AsyncMock
+
+    from monika.application.analysis.strategies import (
+        equity_gap_fade_bear_short as e8_mod,
+        equity_intraday_gap_fade as s5_mod,
+    )
+    from monika.application.analysis.strategies.base_strategy import CandleDict
+
+    mon_open = datetime(2026, 8, 10, 13, 35, tzinfo=timezone.utc)
+
+    def _mk_bars(closes: list[float], spread: float = 4.0) -> list[CandleDict]:
+        out_b: list[CandleDict] = []
+        d = mon_open - timedelta(days=len(closes) * 2)
+        for cl in closes:
+            while d.weekday() >= 5:
+                d += timedelta(days=1)
+            out_b.append(CandleDict(timestamp=d, open=cl, high=cl + spread, low=cl - spread, close=cl, volume=1000.0))
+            d += timedelta(days=1)
+        return out_b
+
+    # S5: close > SMA150 but <= SMA50 -> rejected when require_close_above_sma50=True; > SMA50 proceeds past SMA50 check
+    s5_strat = s5_mod.EquityIntradayGapFadeStrategy(
+        settings={
+            "trading": {
+                "edge_strategy": {"strategies": {"equity_intraday_gap_fade": {"require_close_above_sma50": True}}}
+            }
+        }
+    )
+    spx_bull = _mk_bars([5000.0 + i for i in range(220)], spread=20.0)
+    spx_today = CandleDict(timestamp=mon_open, open=5219.0, high=5225.0, low=5215.0, close=5220.0, volume=1000.0)
+    eq_below50 = _mk_bars([100.0] * 110 + [160.0] * 49 + [140.0], spread=4.0)
+    eq_above50 = _mk_bars([100.0] * 110 + [140.0] * 49 + [160.0], spread=4.0)
+    eq_today = CandleDict(timestamp=mon_open, open=152.0, high=156.0, low=150.0, close=155.0, volume=1000.0)
+
+    async def _s5_rej(_s: object, sym: str, *_a: object, **_k: object) -> list[CandleDict]:
+        return spx_bull + [spx_today] if sym == "US500" else eq_below50 + [eq_today]
+
+    monkeypatch.setattr(s5_strat, "get_historical_candles", _s5_rej)
+    sig_s5_rej = await s5_strat.evaluate(None, "#AAPL", as_of=mon_open)
+    assert sig_s5_rej.valid is False and "SMA50" in sig_s5_rej.rationale
+
+    async def _s5_pass(_s: object, sym: str, *_a: object, **_k: object) -> list[CandleDict]:
+        return spx_bull + [spx_today] if sym == "US500" else eq_above50 + [eq_today]
+
+    monkeypatch.setattr(s5_strat, "get_historical_candles", _s5_pass)
+    sig_s5_pass = await s5_strat.evaluate(None, "#AAPL", as_of=mon_open)
+    assert "SMA50" not in sig_s5_pass.rationale
+
+    # E8: require_spx_below_sma200 + exit_style="equity_intraday_eod"
+    e8_strat = e8_mod.EquityGapFadeBearShortStrategy(
+        settings={
+            "trading": {
+                "edge_strategy": {
+                    "strategies": {
+                        "equity_gap_fade_bear_short": {
+                            "require_spx_below_sma200": True,
+                            "exit_style": "equity_intraday_eod",
+                            "atr_sl_mult": 1.6,
+                            "atr_tp_mult": 2.4,
+                        }
+                    }
+                }
+            }
+        }
+    )
+    eq_bear = _mk_bars([120.0] * 160 + [100.0] * 49 + [90.0], spread=4.0)
+    eq_bear_today = CandleDict(timestamp=mon_open, open=100.0, high=101.0, low=99.0, close=100.0, volume=1000.0)
+    spx_bear = _mk_bars([5500.0 - i * 2.0 for i in range(210)], spread=25.0)
+    spx_bear_today = CandleDict(timestamp=mon_open, open=5080.0, high=5090.0, low=5070.0, close=5080.0, volume=1000.0)
+    monkeypatch.setattr(e8_mod, "get_instrument_spec", lambda _s: SimpleNamespace(pip_size=0.01, digits=2))
+    monkeypatch.setattr(e8_mod, "default_friction_for_symbol", lambda _s: {"spread_pips": 1.0})
+    monkeypatch.setattr(
+        e8_mod,
+        "get_macro_data_port",
+        lambda _s: SimpleNamespace(
+            get_vix_series=AsyncMock(
+                return_value=[{"date": "2026-08-10", "close": 24.0}, {"date": "2026-08-07", "close": 24.0}]
+            )
+        ),
+    )
+
+    async def _e8_bull_spx(_s: object, sym: str, *_a: object, **_k: object) -> list[CandleDict]:
+        return spx_bull + [spx_today] if sym == "US500" else eq_bear + [eq_bear_today]
+
+    monkeypatch.setattr(e8_strat, "get_historical_candles", _e8_bull_spx)
+    sig_e8_bull = await e8_strat.evaluate(None, "#AAPL", as_of=mon_open)
+    assert sig_e8_bull.valid is False and "not bear regime" in sig_e8_bull.rationale
+
+    async def _e8_bear_spx(_s: object, sym: str, *_a: object, **_k: object) -> list[CandleDict]:
+        return spx_bear + [spx_bear_today] if sym == "US500" else eq_bear + [eq_bear_today]
+
+    monkeypatch.setattr(e8_strat, "get_historical_candles", _e8_bear_spx)
+    sig_e8_ok = await e8_strat.evaluate(None, "#AAPL", as_of=mon_open)
+    assert sig_e8_ok.valid is True
+    assert sig_e8_ok.force_session_close is True
+    assert sig_e8_ok.exit_style == "equity_intraday_eod"
+    assert sig_e8_ok.max_hold_minutes == 420
+    assert sig_e8_ok.meta["trailing_override"]["mode"] == "equity_intraday_eod"
+
+    # 7. _attach_pit_exit_override & PointInTimeBacktestEngine entry_equity preservation
+    from monika.application.backtest.pit_quant_runner import _attach_pit_exit_override
+
+    tr_a = SimpleNamespace()
+    _attach_pit_exit_override(tr_a, SimpleNamespace(exit_style="equity_intraday_eod"), "equity_gap_fade_bear_short")
+    assert tr_a.__dict__["_pit_exit_mode"] == "equity_intraday_eod"
+    tr_b = SimpleNamespace()
+    _attach_pit_exit_override(tr_b, SimpleNamespace(exit_style="equity_sma5_d1"), "equity_gap_fade_bear_short")
+    assert "_pit_exit_mode" not in tr_b.__dict__
+
+    eng_eq = PointInTimeBacktestEngine(
+        start_date=mon_open,
+        end_date=mon_open + timedelta(days=2),
+        settings={},
+        initial_equity=10000.0,
+    )
+
+    class _StubEval:
+        async def evaluate_trade(self, trade: Any, **_kw: Any) -> dict[str, Any]:
+            return {
+                "exit_time": mon_open + timedelta(hours=2),
+                "exit_price": 101.0,
+                "exit_reason": "tp_hit",
+                "pnl_pips": 10.0,
+                "pnl_pct": 1.0,
+                "pnl_usd": 100.0,
+            }
+
+    eng_eq._evaluator = _StubEval()
+    tr_preset = SimpleNamespace(
+        symbol="EURUSD",
+        direction="buy",
+        entry_time=mon_open,
+        entry_equity=12000.0,
+        source_strategy_id="connors_rsi2_equity",
+        decision_source="quant_hybrid",
+    )
+    await eng_eq._record_and_evaluate_trade(tr_preset)
+    assert tr_preset.entry_equity == 12000.0
+    await eng_eq._resolve_trade(tr_preset, _StubEval())
+    assert tr_preset.entry_equity == 12000.0

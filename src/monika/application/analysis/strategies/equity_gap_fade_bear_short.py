@@ -73,6 +73,8 @@ class EquityGapFadeBearShortStrategy(EdgeStrategy):
         self.min_vix_1d_chg: float = float(self.cfg.get("min_vix_1d_chg", -0.06))
         self.max_hold_trading_days: int = int(self.cfg.get("max_hold_trading_days", 5))
         self.require_macro_filter: bool = bool(self.cfg.get("require_macro_filter", True))
+        self.require_spx_below_sma200: bool = bool(self.cfg.get("require_spx_below_sma200", False))
+        self.exit_style_mode: str = str(self.cfg.get("exit_style", "equity_sma5_d1") or "equity_sma5_d1")
 
     def is_enabled(self, symbol: str) -> bool:
         if "enabled" in self.cfg:
@@ -105,7 +107,8 @@ class EquityGapFadeBearShortStrategy(EdgeStrategy):
         eff_settings: Mapping[str, Any] | dict[str, Any],
         trading_cfg: Mapping[str, Any] | dict[str, Any],
     ) -> tuple[bool, float, str]:
-        spx_bars = await self.get_historical_candles(session, "US500", "D1", 35, as_of=utc_now, closed_only=False)
+        fetch_n = 225 if self.require_spx_below_sma200 else 35
+        spx_bars = await self.get_historical_candles(session, "US500", "D1", fetch_n, as_of=utc_now, closed_only=False)
         spx_today: Optional[CandleDict] = None
         closed_spx: list[CandleDict] = []
         for b in spx_bars or ():
@@ -114,9 +117,14 @@ class EquityGapFadeBearShortStrategy(EdgeStrategy):
                 closed_spx.append(b)
             elif sbd == et_date:
                 spx_today = b
-        if len(closed_spx) < 16:
-            return False, 0.0, f"Insufficient US500 closed D1 history ({len(closed_spx)} < 16)"
+        min_spx = 200 if self.require_spx_below_sma200 else 16
+        if len(closed_spx) < min_spx:
+            return False, 0.0, f"Insufficient US500 closed D1 history ({len(closed_spx)} < {min_spx})"
         spx_close = float(closed_spx[-1].close)
+        if self.require_spx_below_sma200:
+            spx_sma200 = float(np.mean([float(b.close) for b in closed_spx[-200:]]))
+            if not math.isfinite(spx_sma200) or spx_close >= spx_sma200:
+                return False, 0.0, f"US500 {spx_close:.2f} >= SMA200 {spx_sma200:.2f} (not bear regime)"
         spx_atr14 = EdgeStrategy.compute_atr(closed_spx[-30:], period=14)
         if not math.isfinite(spx_close) or spx_close <= 0.0 or not math.isfinite(spx_atr14) or spx_atr14 <= 0.0:
             return False, 0.0, "Invalid US500 close or ATR14 (fail-closed)"
@@ -266,6 +274,23 @@ class EquityGapFadeBearShortStrategy(EdgeStrategy):
             return self._invalid(symbol, f"Invalid short SL/TP geometry entry={entry_px} sl={sl} tp={tp}")
 
         hold_days = max(1, int(self.max_hold_trading_days))
+        is_eod = self.exit_style_mode == "equity_intraday_eod"
+        trailing_ov: dict[str, Any] = (
+            {
+                "mode": "equity_intraday_eod",
+                "skip_trade_plan": True,
+                "exempt_friday_close": True,
+                "exempt_usd_news_close": True,
+            }
+            if is_eod
+            else {
+                "mode": "equity_sma5_d1",
+                "max_hold_trading_days": hold_days,
+                "skip_trade_plan": True,
+                "exempt_friday_close": True,
+                "exempt_usd_news_close": True,
+            }
+        )
         return EdgeSignal(
             strategy_id=self.strategy_id,
             symbol=symbol,
@@ -275,35 +300,29 @@ class EquityGapFadeBearShortStrategy(EdgeStrategy):
             entry_price=entry_px,
             stop_loss=sl,
             take_profit=tp,
-            max_hold_minutes=hold_days * 1440,
+            max_hold_minutes=420 if is_eod else hold_days * 1440,
             ttl_minutes=60,
             factor_family=self.factor_family,
-            force_session_close=False,
-            exit_style="equity_sma5_d1",
+            force_session_close=is_eod,
+            exit_style="equity_intraday_eod" if is_eod else "equity_sma5_d1",
             rationale=(
-                f"E8 Bear Swing Short {gap_atr:+.2f} ATR "
-                f"(Close {prev_close:.2f}<SMA50 {sma50:.2f}<SMA200 {sma200:.2f}, SMA5/{hold_days}D)"
+                f"E8 Bear {'Intraday EOD' if is_eod else 'Swing'} Short {gap_atr:+.2f} ATR "
+                f"(Close {prev_close:.2f}<SMA50 {sma50:.2f}<SMA200 {sma200:.2f}, {'15:55 ET' if is_eod else f'SMA5/{hold_days}D'})"
             ),
-            tags=["equity_cfd", "bear_swing_short_sma5"],
+            tags=["equity_cfd", "bear_eod_short" if is_eod else "bear_swing_short_sma5"],
             meta={
                 "pretrade_profile": "equity_intraday_gap",
                 "macro_gate_exempt": True,
                 "slot_decay_eligible": True,
-                "regime": "bear_swing_short",
+                "regime": "bear_eod_short" if is_eod else "bear_swing_short",
                 "ranking_score": round(gap_atr, 6),
                 "atr": round(atr14, 4),
                 "gap_atr": round(gap_atr, 3),
                 "vol_shock": round(vol_shock, 4),
                 "spx_gap_atr": round(spx_gap_atr, 3),
                 "vix_1d_chg": round(vix_1d_chg, 4),
-                "max_hold_trading_days": hold_days,
-                "trailing_override": {
-                    "mode": "equity_sma5_d1",
-                    "max_hold_trading_days": hold_days,
-                    "skip_trade_plan": True,
-                    "exempt_friday_close": True,
-                    "exempt_usd_news_close": True,
-                },
+                "max_hold_trading_days": 1 if is_eod else hold_days,
+                "trailing_override": trailing_ov,
             },
         )
 

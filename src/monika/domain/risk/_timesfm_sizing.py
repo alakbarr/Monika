@@ -43,6 +43,7 @@ async def apply_timesfm_sizing_multiplier(
     source_strategy_id: str | None = None,
     timesfm_meta: dict[str, Any] | None = None,
     deterministic_quant: bool = False,
+    is_backtest_run: bool = False,
 ) -> tuple[float, float | None]:
     """Apply bounded strategy-aware TimesFM 3.0 sizing & Cross-Asset Vol-Shock throttle."""
     from monika.core.config.risk_defaults import get_timesfm_config
@@ -127,8 +128,10 @@ async def apply_timesfm_sizing_multiplier(
             if isinstance(tfm_fc, dict) and tfm_fc and tfm_fc.get("is_fallback", False):
                 om = resolve_timesfm_outage_multiplier(outage_policy, strategy_id=source_strategy_id, vix=vix_val)
                 return (0.0, risk_ceiling) if om <= 0.0 else (risk_pct * om, risk_ceiling)
-            if (tfm_fc is None or not tfm_fc) and (
-                explicit_outage_policy is not None or source_strategy_id == "equity_gap_fade_bear_short"
+            if (
+                not is_backtest_run
+                and (tfm_fc is None or not tfm_fc)
+                and (explicit_outage_policy is not None or source_strategy_id == "equity_gap_fade_bear_short")
             ):
                 om = resolve_timesfm_outage_multiplier(outage_policy, strategy_id=source_strategy_id, vix=vix_val)
                 return (0.0, risk_ceiling) if om <= 0.0 else (risk_pct * om, risk_ceiling)

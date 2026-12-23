@@ -250,9 +250,7 @@ async def get_regime_size_multiplier(
         return 1.0
 
 
-from monika.domain.risk._timesfm_sizing import (
-    apply_timesfm_sizing_multiplier as apply_timesfm_sizing_multiplier,
-)
+from monika.domain.risk._timesfm_sizing import apply_timesfm_sizing_multiplier as apply_timesfm_sizing_multiplier
 
 
 async def apply_dynamic_session_risk_multipliers_with_ceiling(
@@ -273,6 +271,7 @@ async def apply_dynamic_session_risk_multipliers_with_ceiling(
     source_strategy_id: str | None = None,
     timesfm_meta: dict[str, Any] | None = None,
     skip_vix_scaling: bool = False,
+    is_backtest_run: bool = False,
 ) -> tuple[float, float | None, bool, float]:
     """Apply VIX, ADX regime, TimesFM 3.0, EVT fat-tail, streak loss, and churn multipliers without final ceiling clamp."""
     streak_applied = False
@@ -301,6 +300,7 @@ async def apply_dynamic_session_risk_multipliers_with_ceiling(
         source_strategy_id=source_strategy_id,
         timesfm_meta=timesfm_meta,
         deterministic_quant=False,
+        is_backtest_run=is_backtest_run,
     )
     if risk_pct <= 0.0:
         return 0.0, risk_ceiling, streak_applied, streak_scale_mult

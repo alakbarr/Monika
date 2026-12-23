@@ -91,6 +91,11 @@ def _pit_quant_runner__resolve_quant_universe(
     return list(dict.fromkeys(symbols))
 
 
+def _attach_pit_exit_override(trade: Any, sig: Any, sid: str) -> None:
+    if getattr(sig, "exit_style", None) == "equity_intraday_eod" and sid == "equity_gap_fade_bear_short":
+        trade.__dict__["_pit_exit_mode"] = "equity_intraday_eod"
+
+
 async def _pit_quant_runner__preload_quant_candle_series(
     self: "PointInTimeBacktestEngine", session: Any, eq_symbols: List[str], metals_symbols: List[str]
 ) -> None:
@@ -718,6 +723,7 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
                         decision_source=quant_decision_source,
                     )
                     trade.executed_lots = sizing.recommended_lots
+                    _attach_pit_exit_override(trade, sig, sid)
                     max_h = (float(sig.max_hold_minutes) / 60.0) if sig.max_hold_minutes else 72.0
                     expiry_dt = current_time + timedelta(hours=max_h)
                     if self._evaluator is not None:

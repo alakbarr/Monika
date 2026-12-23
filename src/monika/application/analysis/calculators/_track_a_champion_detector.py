@@ -113,11 +113,10 @@ def detect_track_a_champion_setup(
     close_s = pd.Series(df["close"], dtype=float)
     atr14 = _last_val(compute_atr(high_s, low_s, close_s, period=14))
     rsi2 = _last_val(compute_rsi(close_s, period=2))
-    mas = compute_moving_averages(close_s, sma_periods=(200,), ema_periods=(20, 50))
-    ema20 = _last_val(mas["EMA_20"])
+    mas = compute_moving_averages(close_s, sma_periods=(200,), ema_periods=(50,))
     ema50 = _last_val(mas["EMA_50"])
     sma200 = _last_val(mas["SMA_200"])
-    if atr14 is None or atr14 <= 0.0 or rsi2 is None or ema20 is None or ema50 is None or sma200 is None:
+    if atr14 is None or atr14 <= 0.0 or rsi2 is None or ema50 is None or sma200 is None:
         return None
 
     prev_c = float(close_s.iloc[-1])
@@ -125,7 +124,6 @@ def detect_track_a_champion_setup(
     prev_l = float(low_s.iloc[-1])
     ibs = (prev_c - prev_l) / max(1e-9, prev_h - prev_l)
     hi20 = float(high_s.iloc[-21:-1].max())
-    lo20 = float(low_s.iloc[-21:-1].min())
     entry_px = float(entry_price_override) if (entry_price_override and entry_price_override > 0.0) else prev_c
     dxy_ratio = _compute_dxy_ratio(dxy_vals)
     vix_spot = vix_vals[0] if vix_vals else 18.0
@@ -141,40 +139,34 @@ def detect_track_a_champion_setup(
 
     if norm_sym in TRACK_A_FX_MAJORS:
         usd_q = norm_sym.endswith("USD")
-        if (
-            prev_c > ema20 > ema50 > sma200
-            and prev_c > hi20
-            and ((usd_q and dxy_ratio < 0.995) or ((not usd_q) and dxy_ratio > 1.005))
-        ):
+        dxy_bull_usd = dxy_ratio >= 1.018
+        dxy_bear_usd = dxy_ratio <= 0.982
+        if prev_c > ema50 > sma200 and rsi2 <= 15.0 and ibs <= 0.25 and (dxy_bear_usd if usd_q else dxy_bull_usd):
             return _build_packet(
                 asset_class="FX_Majors",
                 archetype_id="A4_FX_MAJORS_MACRO_TREND",
                 direction="BUY",
-                sl_mult=2.0,
+                sl_mult=2.5,
                 tp_mult=4.5,
-                exit_mode="d1_atr_trail",
-                max_hold_days=20,
+                exit_mode="equity_sma5_d1",
+                max_hold_days=8,
                 **common,
             )
-        if (
-            prev_c < ema20 < ema50 < sma200
-            and prev_c < lo20
-            and ((usd_q and dxy_ratio > 1.005) or ((not usd_q) and dxy_ratio < 0.995))
-        ):
+        if prev_c < ema50 < sma200 and rsi2 >= 85.0 and ibs >= 0.75 and (dxy_bull_usd if usd_q else dxy_bear_usd):
             return _build_packet(
                 asset_class="FX_Majors",
                 archetype_id="A4_FX_MAJORS_MACRO_TREND",
                 direction="SELL",
-                sl_mult=2.0,
+                sl_mult=2.5,
                 tp_mult=4.5,
-                exit_mode="d1_atr_trail",
-                max_hold_days=20,
+                exit_mode="equity_sma5_d1",
+                max_hold_days=8,
                 **common,
             )
         return None
 
     if norm_sym in TRACK_A_METALS:
-        if prev_c > ema50 > sma200 and dxy_ratio <= 1.015 and rsi2 <= 20.0 and ibs <= 0.30:
+        if norm_sym == "XAUUSD" and prev_c > ema50 > sma200 and dxy_ratio <= 1.015 and rsi2 <= 20.0 and ibs <= 0.30:
             return _build_packet(
                 asset_class="Metals",
                 archetype_id="A1_METALS_PB",
@@ -198,7 +190,7 @@ def detect_track_a_champion_setup(
             )
         return None
 
-    if prev_c > ema50 > sma200 and vix_spot < 25.0 and rsi2 <= 15.0:
+    if norm_sym == "BTCUSD" and prev_c > ema50 > sma200 and vix_spot < 25.0 and rsi2 <= 15.0:
         return _build_packet(
             asset_class="Crypto",
             archetype_id="A5_CRYPTO_PANIC_DIP",
