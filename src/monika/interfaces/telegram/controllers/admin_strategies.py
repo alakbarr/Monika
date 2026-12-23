@@ -4,8 +4,10 @@ Strategy Registry Inspection & Strategy Profile Switching Controllers for Telegr
 
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
+from pathlib import Path
 from typing import Any
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -15,6 +17,47 @@ from telegram.ext import ContextTypes
 from monika.interfaces.telegram.controllers.common import store_nonce
 
 logger = logging.getLogger(__name__)
+
+
+def _read_rollback_snapshot_sync(cfg_path: Path, bot_settings: Any) -> tuple[dict[str, Any], str | None]:
+    from monika.core.config._profile_mode_preserve import resolve_rollback_decision_mode
+    from monika.core.config.settings import load_yaml_dict_fast
+
+    pre_cfg = load_yaml_dict_fast(str(cfg_path)) if cfg_path.exists() else {}
+    if not pre_cfg.get("trading") and isinstance(bot_settings, dict):
+        pre_cfg = bot_settings
+    pre_trading = (
+        pre_cfg.get("trading", {}) if isinstance(pre_cfg, dict) and isinstance(pre_cfg.get("trading"), dict) else {}
+    )
+    restore_dm = resolve_rollback_decision_mode(pre_cfg if isinstance(pre_cfg, dict) else {})
+    return pre_trading, restore_dm
+
+
+def _restore_rollback_mode_sync(
+    cfg_path: Path,
+    pre_trading: dict[str, Any],
+    restore_dm: str | None,
+) -> dict[str, Any] | None:
+    from monika.core.config._profile_mode_preserve import normalize_decision_mode
+    from monika.core.config.atomic_writer import AtomicConfigWriter
+    from monika.core.config.settings import load_settings, load_yaml_dict_fast
+
+    if restore_dm is None or not cfg_path.exists():
+        return None
+    post_cfg = load_yaml_dict_fast(str(cfg_path))
+    post_trading = post_cfg.get("trading", {}) if isinstance(post_cfg, dict) else {}
+    if not isinstance(post_trading, dict):
+        return None
+    post_dm = normalize_decision_mode(post_trading.get("decision_mode"))
+    pre_dm = normalize_decision_mode(pre_trading.get("decision_mode"))
+    mutated = post_trading.get("strategy_profile") != pre_trading.get("strategy_profile") or post_dm != pre_dm
+    if not mutated or post_dm == restore_dm:
+        return None
+    restore_patch: dict[str, Any] = {"decision_mode": restore_dm}
+    if post_dm is not None:
+        restore_patch["previous_decision_mode"] = post_dm
+    AtomicConfigWriter.update_in_place(cfg_path, {"trading": restore_patch})
+    return load_settings(str(cfg_path))
 
 
 async def cmd_strategies(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -36,30 +79,31 @@ async def cmd_strategies(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYP
             if hasattr(bot, "settings") and isinstance(bot.settings, dict) and bot.settings
             else load_settings()
         )
+        from monika.core.config._profile_mode_preserve import (
+            HF9_SLEEVE_IDS,
+            extract_dual_track_budgets,
+            format_dual_track_budget_line,
+        )
         from monika.core.config.trading_mode import resolve_trading_mode
 
         trading_cfg = settings.get("trading", {}) if isinstance(settings, dict) else {}
         risk_cfg = trading_cfg.get("risk", {}) if isinstance(trading_cfg, dict) else {}
         is_paper = resolve_trading_mode(settings).is_paper
+        budgets = extract_dual_track_budgets(settings)
         active_profile = html.escape(str(trading_cfg.get("strategy_profile") or "penta_multi_asset"))
-        decision_mode = html.escape(str(trading_cfg.get("decision_mode") or "hybrid"))
+        decision_mode = html.escape(str(budgets["decision_mode"]))
         ai_engine = html.escape(str(trading_cfg.get("ai_engine") or "macro_regime_council"))
         strats_cfg = trading_cfg.get("edge_strategy", {}).get("strategies", {})
+        budget_line = html.escape(format_dual_track_budget_line(settings))
 
         lines = [
             "<b>● ACTIVE STRATEGY CONFIGURATION &amp; REGISTRY</b>\n"
             f"• Active Profile: <code>{active_profile}</code> · Mode: <code>{decision_mode}</code> · Engine: <code>{ai_engine}</code>\n"
             f"• Execution: <b>{'PAPER' if is_paper else 'LIVE'}</b> · Risk/Trade: <b>{risk_cfg.get('risk_percent_per_trade', 1.25)}%</b>\n"
+            f"• Dual-Track Budgets: <code>{budget_line}</code>\n"
         ]
-        core_ids = (
-            "connors_rsi2_equity",
-            "index_ibs_pullback",
-            "metals_donchian_trend",
-            "crypto_donchian_h4",
-            "equity_intraday_gap_fade",
-        )
-        all_ids = list(core_ids) + [s for s in StrategyRegistry.list_strategies() if s not in core_ids]
-        lines.append("<b>Core &amp; Registered Edge Strategies</b>")
+        all_ids = list(HF9_SLEEVE_IDS) + [s for s in StrategyRegistry.list_strategies() if s not in HF9_SLEEVE_IDS]
+        lines.append("<b>Core HF9 (8 Sleeves) &amp; Registered Edge Strategies</b>")
         for sid in all_ids[:12]:
             scfg = strats_cfg.get(sid, {}) if isinstance(strats_cfg, dict) else {}
             enabled = bool(scfg.get("enabled", decision_mode != "ai_only")) if isinstance(scfg, dict) else False
@@ -137,10 +181,24 @@ async def cmd_profile(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
         return await bot._reject_non_admin(update)
 
     if args and args[0].strip().lower() == "rollback":
+        from monika.core.config.settings import resolve_config_path
         from monika.interfaces.telegram.controllers.admin_missions import handle_profile_rollback_command
 
+        cfg_path = Path(resolve_config_path())
+        pre_trading, restore_dm = await asyncio.to_thread(
+            _read_rollback_snapshot_sync, cfg_path, getattr(bot, "settings", None)
+        )
         await handle_profile_rollback_command(bot, update, ctx)
+        refreshed = await asyncio.to_thread(_restore_rollback_mode_sync, cfg_path, pre_trading, restore_dm)
+        if refreshed is not None and hasattr(bot, "settings") and isinstance(bot.settings, dict):
+            bot.settings.clear()
+            bot.settings.update(refreshed)
         return
+
+    from monika.core.config._profile_mode_preserve import (
+        normalize_decision_mode,
+        resolve_preserved_decision_mode,
+    )
 
     force_flag = any(a in ("-y", "--force") for a in args)
     clean_args = [a for a in args if a not in ("-y", "--force")]
@@ -153,21 +211,25 @@ async def cmd_profile(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
         await update.message.reply_text(f"Invalid profile: {err}")
         return
 
-    dm_override: DecisionMode | None = None
+    explicit_dm: DecisionMode | None = None
     if dm_arg is not None:
-        if dm_arg == "quant_profile":
-            dm_override = "quant_profile"
-        elif dm_arg == "hybrid":
-            dm_override = "hybrid"
-        elif dm_arg == "ai_only":
-            dm_override = "ai_only"
-        else:
+        explicit_dm = normalize_decision_mode(dm_arg)
+        if explicit_dm is None:
             await update.message.reply_text(
                 f"Invalid decision_mode: <code>{html.escape(dm_arg)}</code>. Choose <code>quant_profile</code>, <code>hybrid</code>, or <code>ai_only</code>.",
                 parse_mode=ParseMode.HTML,
             )
             return
 
+    if explicit_dm is not None:
+        dm_override: DecisionMode | None = explicit_dm
+    else:
+        curr_settings = (
+            bot.settings
+            if hasattr(bot, "settings") and isinstance(bot.settings, dict) and bot.settings
+            else load_settings()
+        )
+        dm_override = resolve_preserved_decision_mode(curr_settings)
     eff_dm = dm_override or spec.decision_mode
     if not force_flag:
         uid = update.effective_user.id if update.effective_user else 0
@@ -177,7 +239,7 @@ async def cmd_profile(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
             payload={
                 "action": "profile",
                 "profile_id": spec.profile_id,
-                "decision_mode": eff_dm if dm_override is not None else None,
+                "decision_mode": explicit_dm,
             },
         )
         keyboard = InlineKeyboardMarkup(
@@ -213,9 +275,12 @@ async def cmd_profile(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
             bot.settings.clear()
             bot.settings.update(updated)
         ConfigManagementService.reload_runtime_components(updated)
+        applied_dm = (
+            str(updated.get("trading", {}).get("decision_mode") or eff_dm) if isinstance(updated, dict) else eff_dm
+        )
         await update.message.reply_text(
             f"Active profile updated to <code>{html.escape(spec.profile_id)}</code> "
-            f"(decision_mode=<code>{html.escape(eff_dm)}</code>, paper/live preserved).",
+            f"(decision_mode=<code>{html.escape(applied_dm)}</code>, paper/live preserved).",
             parse_mode=ParseMode.HTML,
         )
     except Exception as exc:

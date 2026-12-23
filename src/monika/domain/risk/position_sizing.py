@@ -29,6 +29,7 @@ from monika.domain.risk._cppi_sizing_hook import resolve_session_risk_and_cppi
 from monika.domain.risk._sizing_core import (
     apply_vix_multiplier,
     calculate_core_sizing,
+    clamp_single_trade_risk_cap,
     get_regime_size_multiplier,
     resolve_ai_risk_multiplier,
     resolve_bounded_risk_percent,
@@ -412,6 +413,7 @@ class PositionSizer:
             vix3m_level=kwargs.get("vix3m_level"),
             vix3m_trading_days_age=kwargs.get("vix3m_trading_days_age"),
         )
+        risk_pct, risk_ceiling = clamp_single_trade_risk_cap(risk_pct, risk_ceiling, risk_cfg)
 
         spec = await self._get_instrument_spec_dynamic(
             session,
@@ -566,6 +568,7 @@ class PositionSizer:
         risk_pct = apply_vix_multiplier(risk_pct, risk_cfg, vix_level, default_defensive=False)
         if risk_ceiling is not None and risk_pct > risk_ceiling:
             risk_pct = risk_ceiling
+        risk_pct, risk_ceiling = clamp_single_trade_risk_cap(risk_pct, risk_ceiling, risk_cfg)
 
         spec = self._get_instrument_spec(symbol)
         if spec is None:

@@ -137,7 +137,11 @@ class StrategyProfileService(StrategyProfileCatalogBase):
             certification_verified=certification_verified,
         )
 
-        from monika.core.config.migrations import migrate_config
+        from monika.core.config.migrations import CURRENT_CONFIG_VERSION, get_config_version, migrate_config
+
+        if get_config_version(existing) < CURRENT_CONFIG_VERSION:
+            patch["_config_version"] = CURRENT_CONFIG_VERSION
+            merged["_config_version"] = CURRENT_CONFIG_VERSION
 
         migrated_merged, _ = migrate_config(merged)
         TradingAgentConfig.model_validate(migrated_merged)
@@ -163,13 +167,23 @@ class StrategyProfileService(StrategyProfileCatalogBase):
         target_path: str | Path | None = None,
         publish_reload: bool = True,
     ) -> tuple[str, Path]:
-        """Roll back to trading.previous_strategy_profile recorded before the last profile switch."""
-        from monika.core.config._custom_profile_bridge import read_previous_profile_for_rollback
+        """Roll back to trading.previous_strategy_profile (restoring previous_decision_mode if recorded)."""
+        from monika.core.config._custom_profile_bridge import (
+            read_previous_decision_mode_for_rollback,
+            read_previous_profile_for_rollback,
+        )
+        from monika.core.config._profile_mode_preserve import normalize_decision_mode
         from monika.core.config.settings import resolve_config_path
 
         resolved_path = Path(target_path) if target_path is not None else Path(resolve_config_path())
         prev_pid = read_previous_profile_for_rollback(resolved_path)
-        written = cls.apply_profile(prev_pid, target_path=resolved_path, publish_reload=publish_reload)
+        prev_dm = normalize_decision_mode(read_previous_decision_mode_for_rollback(resolved_path))
+        written = cls.apply_profile(
+            prev_pid,
+            target_path=resolved_path,
+            publish_reload=publish_reload,
+            decision_mode_override=prev_dm,
+        )
         return prev_pid, written
 
 

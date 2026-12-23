@@ -89,7 +89,10 @@ async def _pit_replay_runner__run_replay_mode(self: "PointInTimeBacktestEngine")
 
                 if self.gate is not None and self.settings.get("backtest", {}).get("enforce_risk_gate", True):
                     try:
-                        verdict = await self.gate.check(
+                        from monika.application.backtest._d1_session_helpers import evaluate_backtest_proposal
+
+                        verdict = await evaluate_backtest_proposal(
+                            self.gate,
                             session=session,
                             symbol=analysis.symbol,
                             direction=analysis.decision,
@@ -101,8 +104,8 @@ async def _pit_replay_runner__run_replay_mode(self: "PointInTimeBacktestEngine")
                                 replay_active_positions, analysis.generated_at
                             ),
                             simulated_daily_pnl=self._get_daily_pnl_for_dt(analysis.generated_at),
-                            simulated_equity=self.equity,
                             is_backtest=True,
+                            is_paper=True,
                         )
                         if not verdict.approved:
                             logger.debug(
@@ -124,6 +127,8 @@ async def _pit_replay_runner__run_replay_mode(self: "PointInTimeBacktestEngine")
                 confluence_score=analysis.confluence_score or 14,
                 rationale=analysis.rationale or "Replay decision",
                 model_used="replay",
+                source_strategy_id=getattr(analysis, "source_strategy_id", None),
+                decision_source=getattr(analysis, "decision_source", None),
             )
             trade.executed_lots = sizing.recommended_lots
             expiry_dt = analysis.generated_at + timedelta(hours=72)
@@ -286,13 +291,24 @@ async def _pit_replay_runner__run_langgraph_parity_mode(self: "PointInTimeBackte
                                         "enforce_risk_gate", True
                                     ):
                                         try:
+                                            from monika.application.backtest._d1_session_helpers import (
+                                                evaluate_backtest_proposal,
+                                            )
+
+                                            lg_sid = (
+                                                res.get("source_strategy_id")
+                                                or res.get("strategy_id")
+                                                or AI_DISCRETIONARY_SLOT
+                                            )
+                                            lg_dec = res.get("decision_source") or "langgraph_parity"
                                             lg_analysis = SimpleNamespace(
                                                 symbol=sym,
                                                 decision=direction,
                                                 confluence_score=int(res.get("confluence_score", 14)),
                                                 confidence=conf / 100.0 if conf > 1.0 else conf,
                                                 priced_in_score=int(res.get("priced_in_score", 3)),
-                                                decision_source="langgraph_parity",
+                                                decision_source=lg_dec,
+                                                source_strategy_id=lg_sid,
                                                 entry_price=entry_p,
                                                 stop_loss=sl_p,
                                                 take_profit=tp_p,
@@ -306,7 +322,8 @@ async def _pit_replay_runner__run_langgraph_parity_mode(self: "PointInTimeBackte
                                                 }
                                                 for t, _ in self._unsettled_trades
                                             ]
-                                            gate_verdict = await self.gate.check(
+                                            gate_verdict = await evaluate_backtest_proposal(
+                                                self.gate,
                                                 session=session,
                                                 symbol=sym,
                                                 direction=direction,
@@ -315,9 +332,9 @@ async def _pit_replay_runner__run_langgraph_parity_mode(self: "PointInTimeBackte
                                                 analysis=lg_analysis,
                                                 as_of=current_time,
                                                 simulated_daily_pnl=self._get_daily_pnl_for_dt(current_time),
-                                                simulated_equity=self.equity,
                                                 simulated_positions=sim_positions,
                                                 is_backtest=True,
+                                                is_paper=True,
                                             )
                                             if not gate_verdict.approved:
                                                 logger.debug(
@@ -339,6 +356,10 @@ async def _pit_replay_runner__run_langgraph_parity_mode(self: "PointInTimeBackte
                                         confluence_score=res.get("confluence_score", 14),
                                         rationale=res.get("rationale", "LangGraph parity execution"),
                                         model_used="langgraph_parity",
+                                        source_strategy_id=res.get("source_strategy_id")
+                                        or res.get("strategy_id")
+                                        or AI_DISCRETIONARY_SLOT,
+                                        decision_source=res.get("decision_source") or "langgraph_parity",
                                     )
                                     trade.executed_lots = sizing.recommended_lots
                                     if self._evaluator is not None:

@@ -8,7 +8,7 @@
 ## 1. Architectural Grounding & Safety Invariants
 
 1. **AI Proposes, Mechanical Fortress Disposes (`AGENTS.md §1`):**
-   - `MacroCouncilRunner` (`src/monika/application/analysis/council/macro_council_runner.py`) runs an isolated 8-agent structured reasoning pipeline via `ModelProviderGatewayPort` + `GeminiClient(response_schema=...)` + `GeminiRateLimiter` across 8 existing canonical task roles (`stage1_fundamental`, `specialist_technical`, `specialist_sentiment`, `specialist_macro`, `stage2_adjudicator`, `debate_bull`, `debate_bear`, `debate_judge`).
+   - The Macro-Regime Council (`ai_engine="macro_regime_council"`, grounded via `src/monika/application/analysis/council/` and orchestrated through the canonical LangGraph debate/per-asset pipeline) runs a structured reasoning pipeline via `ModelProviderGatewayPort` + `GeminiClient(response_schema=...)` + `GeminiRateLimiter` across 8 existing canonical task roles (`stage1_fundamental`, `specialist_technical`, `specialist_sentiment`, `specialist_macro`, `stage2_adjudicator`, `debate_bull`, `debate_bear`, `debate_judge`).
    - It emits a canonical `AssetAnalysis` (`source_strategy_id = decision_source = "macro_regime_council"`) and NEVER talks to broker sockets directly. Every trade passes `ExecutionService` + deterministic `RiskGate`.
 2. **Fail-Closed Everywhere:**
    - Missing, stale, `NaN`, zero, negative, or future-dated OHLCV/macro/COT/calendar/spread data strictly returns `REJECT` / `WAIT`.

@@ -145,7 +145,7 @@ class _FakeSizer:
         self.lots = lots
 
     async def calculate_with_session(self, **kwargs):
-        return SimpleNamespace(is_valid=self.valid, recommended_lots=self.lots)
+        return SimpleNamespace(is_valid=self.valid, recommended_lots=self.lots, risk_percent=self.risk_percent)
 
 
 class _FakeGate:

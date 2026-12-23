@@ -50,9 +50,35 @@ class TelegramQueryService:
         return stats, equity_curve
 
     @staticmethod
-    async def get_status_data(execution_service: Any = None) -> Dict[str, Any]:
+    async def get_status_data(
+        execution_service: Any = None,
+        settings: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        from collections.abc import Mapping
+
+        from monika.core.config._profile_mode_preserve import (
+            extract_dual_track_budgets,
+            format_dual_track_budget_line,
+        )
+
         now = datetime.now(timezone.utc)
         today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        cfg: Mapping[str, Any] = {}
+        if isinstance(settings, Mapping):
+            cfg = settings
+        elif isinstance(getattr(execution_service, "settings", None), Mapping):
+            cfg = execution_service.settings
+        else:
+            try:
+                from monika.core.config.settings import load_settings
+
+                loaded = load_settings()
+                if isinstance(loaded, Mapping):
+                    cfg = loaded
+            except Exception as exc:
+                logger.debug("Telegram status settings lookup skipped: %s", exc)
+        budgets = extract_dual_track_budgets(cfg)
+
         async with _op_store().open_tx() as session:
             snap = await _tg_store().get_status_db_snapshot(tx=session, today=today)
             pos_count = snap.get("pos_count", 0)
@@ -83,6 +109,9 @@ class TelegramQueryService:
                 "balance": balance_str,
                 "equity": equity_str,
                 "margin_level": margin_level_str,
+                "strategy_profile": budgets["strategy_profile"],
+                "decision_mode": budgets["decision_mode"],
+                "dual_track_summary": format_dual_track_budget_line(cfg),
             }
 
     @staticmethod

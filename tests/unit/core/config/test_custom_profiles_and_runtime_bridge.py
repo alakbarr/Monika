@@ -263,7 +263,7 @@ def test_mode_aware_preservation_and_rollback_errors(tmp_path: Path) -> None:
     )
     assert m1 == {}
 
-    # Live nested + root with custom unverified -> fail closed to enabled=True
+    # Live nested + root with custom unverified -> fail closed to canonical root enabled=True
     p2: dict = {"trading": {}}
     m2: dict = {}
     mt2: dict = {}
@@ -278,10 +278,12 @@ def test_mode_aware_preservation_and_rollback_errors(tmp_path: Path) -> None:
         account_fr53_graduated=False,
         certification_verified=False,
     )
-    assert p2["trading"]["paper_trading"]["enabled"] is True
+    assert "paper_trading" not in p2["trading"]
+    assert "paper_trading" not in mt2
     assert p2["paper_trading"]["enabled"] is True
+    assert m2["paper_trading"]["enabled"] is True
 
-    # Live nested only with custom unverified -> fail closed
+    # Live nested only with custom unverified -> fail closed to canonical root only
     p3_nested: dict = {"trading": {}}
     m3_nested: dict = {}
     mt3_nested: dict = {}
@@ -296,7 +298,10 @@ def test_mode_aware_preservation_and_rollback_errors(tmp_path: Path) -> None:
         account_fr53_graduated=False,
         certification_verified=False,
     )
-    assert p3_nested["trading"]["paper_trading"]["enabled"] is True
+    assert "paper_trading" not in p3_nested["trading"]
+    assert "paper_trading" not in mt3_nested
+    assert p3_nested["paper_trading"]["enabled"] is True
+    assert m3_nested["paper_trading"]["enabled"] is True
 
     # Live root only with custom unverified -> fail closed
     p3: dict = {"trading": {}}
@@ -315,7 +320,7 @@ def test_mode_aware_preservation_and_rollback_errors(tmp_path: Path) -> None:
     )
     assert p3["paper_trading"]["enabled"] is True
 
-    # Live root only with custom graduated + certified -> keeps live
+    # Live root only with custom graduated + certified -> keeps live at root only
     p4_root: dict = {"trading": {}}
     m4_root: dict = {}
     mt4_root: dict = {}
@@ -331,8 +336,9 @@ def test_mode_aware_preservation_and_rollback_errors(tmp_path: Path) -> None:
         certification_verified=True,
     )
     assert m4_root["paper_trading"]["enabled"] is False
+    assert "paper_trading" not in mt4_root
 
-    # Live nested with custom graduated + certified -> keeps live
+    # Live nested with custom graduated + certified -> keeps live promoted to canonical root only
     p4: dict = {"trading": {}}
     m4: dict = {}
     mt4: dict = {}
@@ -347,7 +353,9 @@ def test_mode_aware_preservation_and_rollback_errors(tmp_path: Path) -> None:
         account_fr53_graduated=True,
         certification_verified=True,
     )
-    assert mt4["paper_trading"]["enabled"] is False
+    assert m4["paper_trading"]["enabled"] is False
+    assert p4["paper_trading"]["enabled"] is False
+    assert "paper_trading" not in mt4
 
     # Paper root only -> preserved
     p5: dict = {"trading": {}}
@@ -768,3 +776,18 @@ async def test_runtime_bridge_cooldown_orthogonal_preflight_reload_and_lifecycle
             broker_gateway=broker_gw,
         )
         assert res_nosec is not None and "custom_profile_certification_failed" in res_nosec.risk_checks_failed
+
+
+def test_load_custom_profile_map_skips_blank_and_colliding_aliases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from monika.core.config import custom_strategy_profiles as csp_mod
+    from monika.core.config._strategy_profile_catalog import StrategyProfileSpec
+
+    monkeypatch.setattr(csp_mod, "get_data_dir", lambda: tmp_path)
+    spec = _make_custom_profile(profile_id="custom_alias_demo", aliases=["", "hf9", "dup_a", "dup_a"])
+    save_custom_profile(spec)
+    specs, aliases = load_custom_profile_map(StrategyProfileSpec, {"hf9": "hyper_fortress_9"})
+    assert "custom_alias_demo" in specs
+    assert aliases["dup_a"] == "custom_alias_demo"
+    assert "hf9" not in aliases

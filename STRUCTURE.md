@@ -601,6 +601,7 @@ Monika/
 │       │   │   └── trade_autopsy.py
 │       │   ├── backtest/
 │       │   │   ├── __init__.py
+│       │   │   ├── _d1_session_helpers.py
 │       │   │   ├── _london_gold_outcome.py
 │       │   │   ├── alpha_validation.py
 │       │   │   ├── batch_scenario_runner.py
@@ -1068,6 +1069,7 @@ Monika/
 │       │   │   ├── _custom_profile_bridge.py
 │       │   │   ├── _dict_utils.py
 │       │   │   ├── _operator_surfaces.py
+│       │   │   ├── _profile_mode_preserve.py
 │       │   │   ├── _schemas_cppi.py
 │       │   │   ├── _schemas_orchestration.py
 │       │   │   ├── _schemas_platform.py
@@ -2741,7 +2743,8 @@ Monika/
 │   │   │   │   │   └── useCockpitEquity.ts
 │   │   │   │   ├── config/
 │   │   │   │   │   ├── __tests__/
-│   │   │   │   │   │   └── SchemaConfigEngine.test.tsx
+│   │   │   │   │   │   ├── SchemaConfigEngine.test.tsx
+│   │   │   │   │   │   └── StrategyProfileGovernanceCard.test.tsx
 │   │   │   │   │   ├── ConfigDiffModal.tsx
 │   │   │   │   │   ├── ConfigEditorMasthead.tsx
 │   │   │   │   │   ├── engineDataCatalog.ts
@@ -3953,6 +3956,7 @@ Monika/
 │   │   │   ├── test_commit2_quant_wiring_t3.py
 │   │   │   ├── test_commit3_decay_memory.py
 │   │   │   ├── test_commit3_outbox_7paths.py
+│   │   │   ├── test_commit4_pit_bug13.py
 │   │   │   ├── test_data_integrity_app_remediation.py
 │   │   │   ├── test_hitl_mt5_pnl_integrity_regressions.py
 │   │   │   ├── test_incident_2026_12_09_regressions.py
@@ -4723,6 +4727,7 @@ Monika/
 │   │   │   │   ├── test_wave14f_admin_strategies_100.py
 │   │   │   │   └── test_wave16g_brokers_news_tg_100.py
 │   │   │   ├── test_chat_session_reset_regressions.py
+│   │   │   ├── test_commit4_control_plane_parity.py
 │   │   │   ├── test_hitl_stop_orders_and_channels.py
 │   │   │   ├── test_phase4c_runtime_wiring.py
 │   │   │   └── test_wave17j_tot2_ui_100.py
@@ -4999,4 +5004,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4500
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4505

@@ -645,4 +645,52 @@ describe('Declarative Settings Engine, Global Search & PluginConfigDrawer', () =
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(onClose).toHaveBeenCalledTimes(2);
   });
+
+  it('validates group_slot_decay_weights as JSON arrays of finite numbers in (0, 1] and fails closed', () => {
+    const field = findFieldDefById('trading.risk.group_slot_decay_weights');
+    expect(field).toBeDefined();
+    expect(field?.mapValueType).toBe('json');
+    expect(field?.mapValueSchema).toBe('decay_weight_array');
+
+    const onChange = vi.fn();
+    render(
+      <FieldControlRenderer
+        field={field as SettingsFieldDef}
+        value={{ US_EQUITIES: [1.0, 0.88, 0.78] }}
+        isDirty={false}
+        canEdit={true}
+        onChange={onChange}
+        onReset={vi.fn()}
+      />,
+    );
+
+    // Invalid JSON on blur fails closed
+    const existingInput = screen.getByLabelText('Group Slot Decay Weights value for US_EQUITIES');
+    fireEvent.change(existingInput, { target: { value: 'not-json' } });
+    fireEvent.blur(existingInput);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByText(/Enter valid JSON/i)).toBeInTheDocument();
+
+    // Non-array, empty, string element, out-of-range (0, -0.2, 1.5), and non-finite (1e309) all fail closed
+    const keyInput = screen.getByLabelText('New key for Group Slot Decay Weights');
+    const valInput = screen.getByLabelText('New value for Group Slot Decay Weights');
+    const setBtn = screen.getByRole('button', { name: /Set/i });
+
+    for (const bad of ['0.85', '[]', '["0.8"]', '[0]', '[-0.2]', '[1.5]', '[1e309]']) {
+      fireEvent.change(keyInput, { target: { value: 'FX_MAJORS' } });
+      fireEvent.change(valInput, { target: { value: bad } });
+      fireEvent.click(setBtn);
+      expect(onChange).not.toHaveBeenCalled();
+      expect(screen.getByText(/non-empty JSON array of finite numbers in \(0, 1\]/i)).toBeInTheDocument();
+    }
+
+    // Valid array updates state cleanly
+    fireEvent.change(keyInput, { target: { value: 'FX_MAJORS' } });
+    fireEvent.change(valInput, { target: { value: '[1.0, 0.9, 0.75]' } });
+    fireEvent.click(setBtn);
+    expect(onChange).toHaveBeenCalledWith({
+      US_EQUITIES: [1.0, 0.88, 0.78],
+      FX_MAJORS: [1.0, 0.9, 0.75],
+    });
+  });
 });

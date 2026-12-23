@@ -75,6 +75,7 @@ def sizing_result_to_dict(res: Any) -> dict[str, Any]:
 
 
 from monika.domain.risk._quant_sleeve_sizing import (
+    clamp_single_trade_risk_cap as clamp_single_trade_risk_cap,
     resolve_quant_sleeve_multiplier as resolve_quant_sleeve_multiplier,
 )
 
@@ -104,7 +105,7 @@ def resolve_bounded_risk_percent(
             if (signal_mult is None or slot_decay_mult is None)
             else max(upward_sig, upward_slot)
         )
-        return eff_pct * downside_factor * upside_factor, None
+        return clamp_single_trade_risk_cap(eff_pct * downside_factor * upside_factor, None, risk_cfg)
 
     raw_dyn_max = risk_cfg.get("dynamic_risk_max_pct") if isinstance(risk_cfg, dict) else None
     cfg_base = float(
@@ -146,7 +147,9 @@ def resolve_bounded_risk_percent(
         upside_factor = 1.0
         ceiling_pct = max_base_cap * downside_factor
 
-    return min(eff_pct * downside_factor * upside_factor, ceiling_pct), ceiling_pct
+    return clamp_single_trade_risk_cap(
+        min(eff_pct * downside_factor * upside_factor, ceiling_pct), ceiling_pct, risk_cfg
+    )
 
 
 def resolve_ai_risk_multiplier(

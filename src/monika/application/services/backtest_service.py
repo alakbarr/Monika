@@ -76,16 +76,24 @@ class BacktestService:
 
         settings = load_all_config()
         if strategy_profile:
-            dm_override: Optional[DecisionMode] = None
-            if decision_mode in ("quant_profile", "hybrid", "ai_only"):
-                dm_override = (
-                    "quant_profile"
-                    if decision_mode == "quant_profile"
-                    else ("hybrid" if decision_mode == "hybrid" else "ai_only")
-                )
+            from monika.core.config._profile_mode_preserve import (
+                normalize_decision_mode,
+                record_previous_decision_mode,
+                resolve_preserved_decision_mode,
+            )
+
+            dm_override: Optional[DecisionMode] = resolve_preserved_decision_mode(
+                settings,
+                explicit_mode=decision_mode,
+            )
             patch = StrategyProfileService.build_settings_patch(
                 strategy_profile,
                 decision_mode_override=dm_override,
+            )
+            record_previous_decision_mode(
+                settings,
+                patch["trading"],
+                new_mode=normalize_decision_mode(patch["trading"].get("decision_mode")),
             )
             settings.setdefault("trading", {}).update(patch["trading"])
         end_date = datetime.now(timezone.utc)

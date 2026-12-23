@@ -280,11 +280,24 @@ export const FieldControlRenderer: React.FC<FieldControlRendererProps> = ({
           return Number.isFinite(n) ? { ok: true, val: n } : { ok: false, err: 'Enter a whole integer.' };
         }
         if (field.mapValueType === 'json') {
+          let parsed: unknown;
           try {
-            return { ok: true, val: JSON.parse(raw) };
+            parsed = JSON.parse(raw);
           } catch {
             return { ok: false, err: 'Enter valid JSON (e.g. true, 1.5, or {"enabled": true}).' };
           }
+          if (
+            field.mapValueSchema === 'decay_weight_array' &&
+            (!Array.isArray(parsed) ||
+              parsed.length === 0 ||
+              parsed.some((w) => typeof w !== 'number' || !Number.isFinite(w) || w <= 0 || w > 1))
+          ) {
+            return {
+              ok: false,
+              err: 'Enter a non-empty JSON array of finite numbers in (0, 1], e.g. [1.0, 0.88, 0.78].',
+            };
+          }
+          return { ok: true, val: parsed };
         }
         return { ok: true, val: raw };
       };

@@ -132,7 +132,7 @@ Seluruh angka dan batasan di dokumen ini diverifikasi melalui **10 iterasi probe
   1. `DASHBOARD_API_KEY` tunggal, `LocalAdminTokenManager` (cookie `HttpOnly; SameSite=Strict`), `DASHBOARD_ALLOWED_IPS`, `resolve_client_locality()`, `WsTicketManager` (hanya hapus field `role`; pertahankan `user_id`, `device_id`, `fingerprint`, single-use TTL 60s), CSRF (`Sec-Fetch-Site` + `Origin`), dan reject `?token=`/`?api_key=`.
   2. **Telegram Stranger Guard**: `_is_authorized`, `TELEGRAM_ADMIN_CHAT_ID`, `TELEGRAM_ALLOWED_USERS`.
   3. **AI Agent Self-Defense Fence**: `api_route_policy.py`, `ToolSafetyPolicy` (`tool_safety_policy.py`), HITL Approval, `RiskGate`, Paper Graduation Gate FR-5.3, serta flag internal `is_admin` pada `ChatAgent`/`memory_tool.py`/`monika_api_tool.py`/`_guardrail_evaluators.py` (selalu `True` untuk sesi Owner terautentikasi, `False` untuk subagent/untrusted).
-  4. `owner_principal.py` & semua **LLM/Agent Task Roles** (`llm.task_roles`, `role_profiles.py`, `role_wall_clock.py`, `turn_budget.py`, `macro_council_runner.py`, `prompt_evolution.py`, `agent_role`, `sender_role`, `target_role`, `chat_message.role`).
+  4. `owner_principal.py` & semua **LLM/Agent Task Roles** (`llm.task_roles`, `role_profiles.py`, `role_wall_clock.py`, `turn_budget.py`, `application/analysis/council/`, `prompt_evolution.py`, `agent_role`, `sender_role`, `target_role`, `chat_message.role`).
 
 #### B. Signature Python Eksak Fase 0
 ```python

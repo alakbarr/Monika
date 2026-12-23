@@ -25,7 +25,29 @@ const CORE_STRATEGIES = [
   { id: 'crypto_asymmetric_trend', title: 'E3: Crypto Asymmetric D1 Trend', scope: 'BTC / ETH / SOL · Long-only EMA + 45d trail' },
 ];
 
-const PROFILE_RESET_RISK_KEYS = ['cppi_governor', 'selective_vix_shield', 'max_usd_exposure', 'max_jpy_exposure'] as const;
+const PROFILE_RESET_RISK_KEYS = [
+  'index_ibs_max_concurrent',
+  'ai_council_max_concurrent',
+  'ai_council_risk_percent_per_trade',
+  'ai_council_use_judge_tier_sizing',
+  'quant_max_concurrent',
+  'quant_daily_new_entry_heat_pct',
+  'ai_daily_new_entry_heat_pct',
+  'quant_max_daily_trades',
+  'ai_max_daily_trades',
+  'max_single_trade_risk_pct',
+  'max_spread_to_tp_ratio',
+  'group_position_limits',
+  'index_overlap_policy',
+  'sleeve_vol_parity_multipliers',
+  'group_slot_decay_weights',
+  'metals_trend_max_concurrent',
+  'crypto_max_concurrent',
+  'cppi_governor',
+  'selective_vix_shield',
+  'max_usd_exposure',
+  'max_jpy_exposure',
+] as const;
 
 function compactMetric(raw: string | number | null | undefined, fallback = '—'): string {
   if (raw === null || raw === undefined || raw === '') return fallback;
@@ -90,7 +112,11 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
       const trading =
         next.trading && typeof next.trading === 'object' ? (next.trading as Record<string, unknown>) : {};
       trading.strategy_profile = prof.profile_id;
-      trading.decision_mode = prof.decision_mode;
+      const activeMode =
+        typeof trading.decision_mode === 'string' && trading.decision_mode.trim()
+          ? trading.decision_mode.trim()
+          : '';
+      trading.decision_mode = activeMode || prof.decision_mode;
       trading.ai_engine = prof.ai_engine || 'classic_confluence';
       trading.allow_hedging = false;
       if (typeof prof.auto_execute_min_confluence === 'number') {
@@ -98,6 +124,9 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
       }
       trading.asset_universe = [...(prof.asset_universe || [])];
       trading.symbols = [...(prof.asset_universe || [])];
+      const incomingQuantUniverse = (prof as StrategyProfileSchema & { quant_universe_file?: string | null })
+        .quant_universe_file;
+      trading.quant_universe_file = incomingQuantUniverse ?? null;
       const existingRisk = trading.risk && typeof trading.risk === 'object' ? (trading.risk as Record<string, unknown>) : {};
       const incomingRisk = prof.risk && typeof prof.risk === 'object' ? (prof.risk as Record<string, unknown>) : {};
       const nextRisk: Record<string, unknown> = { ...existingRisk, ...incomingRisk };
@@ -135,11 +164,6 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
         }
       }
       trading.edge_strategy = nextEdge;
-      const prevTrading =
-        prev?.trading && typeof prev.trading === 'object' ? (prev.trading as Record<string, unknown>) : null;
-      if (prevTrading?.paper_trading !== undefined) {
-        trading.paper_trading = JSON.parse(JSON.stringify(prevTrading.paper_trading));
-      }
       next.trading = trading;
       return next;
     });

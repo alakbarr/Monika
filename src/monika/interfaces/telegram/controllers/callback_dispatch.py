@@ -107,16 +107,23 @@ async def handle_callback_query(bot: Any, update: Update, ctx: ContextTypes.DEFA
 
         from monika.application.services.config_management_service import ConfigManagementService
         from monika.application.services.telegram_command_service import TelegramCommandService
+        from monika.core.config._profile_mode_preserve import (
+            normalize_decision_mode,
+            resolve_preserved_decision_mode,
+        )
         from monika.core.config.settings import load_settings
         from monika.core.config.strategy_profiles import DecisionMode, StrategyProfileService
 
-        dm_override: DecisionMode | None = None
-        if raw_dm == "quant_profile":
-            dm_override = "quant_profile"
-        elif raw_dm == "hybrid":
-            dm_override = "hybrid"
-        elif raw_dm == "ai_only":
-            dm_override = "ai_only"
+        curr_settings = (
+            bot.settings
+            if hasattr(bot, "settings") and isinstance(bot.settings, dict) and bot.settings
+            else load_settings()
+        )
+        explicit_dm: DecisionMode | None = normalize_decision_mode(raw_dm)
+        dm_override: DecisionMode | None = resolve_preserved_decision_mode(
+            curr_settings,
+            explicit_mode=explicit_dm,
+        )
 
         written = StrategyProfileService.apply_profile(
             profile_id,

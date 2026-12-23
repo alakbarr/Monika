@@ -138,17 +138,28 @@ def record_previous_profile_if_changed(
     merged_trading: dict[str, Any],
     new_profile_id: str,
 ) -> None:
-    """Record trading.previous_strategy_profile before overwriting when switching profiles."""
+    """Record previous_strategy_profile and previous_decision_mode before overwriting."""
+    from monika.core.config._profile_mode_preserve import (
+        normalize_decision_mode,
+        record_previous_decision_mode,
+    )
+
     existing_trading = existing.get("trading")
-    if not isinstance(existing_trading, Mapping):
-        return
-    prev_raw = existing_trading.get("strategy_profile")
-    if not isinstance(prev_raw, str):
-        return
-    prev_clean = prev_raw.strip().lower()
-    if prev_clean and prev_clean != new_profile_id:
-        patch_trading["previous_strategy_profile"] = prev_clean
-        merged_trading["previous_strategy_profile"] = prev_clean
+    if isinstance(existing_trading, Mapping):
+        prev_raw = existing_trading.get("strategy_profile")
+        if isinstance(prev_raw, str):
+            prev_clean = prev_raw.strip().lower()
+            if prev_clean and prev_clean != new_profile_id:
+                patch_trading["previous_strategy_profile"] = prev_clean
+                merged_trading["previous_strategy_profile"] = prev_clean
+
+    prev_dm = record_previous_decision_mode(
+        existing,
+        merged_trading,
+        new_mode=normalize_decision_mode(patch_trading.get("decision_mode")),
+    )
+    if prev_dm is not None:
+        patch_trading["previous_decision_mode"] = prev_dm
 
 
 def apply_mode_aware_paper_preservation(
@@ -163,41 +174,39 @@ def apply_mode_aware_paper_preservation(
     account_fr53_graduated: bool,
     certification_verified: bool,
 ) -> None:
-    """Enforce fail-closed paper_trading preservation when applying a profile."""
+    """Enforce fail-closed canonical root paper_trading preservation when applying a profile."""
     if not preserve_paper_trading:
         return
 
-    root_pt = existing.get("paper_trading")
-    existing_trading = existing.get("trading")
-    nested_pt = existing_trading.get("paper_trading") if isinstance(existing_trading, Mapping) else None
+    raw_pt = existing.get("paper_trading")
+    if raw_pt is not None and not isinstance(raw_pt, Mapping):
+        merged["paper_trading"] = raw_pt
+        return
 
-    if isinstance(nested_pt, Mapping) and "enabled" in nested_pt:
-        existing_is_live = not bool(nested_pt["enabled"])
-    elif isinstance(root_pt, Mapping) and "enabled" in root_pt:
-        existing_is_live = not bool(root_pt["enabled"])
-    else:
-        existing_is_live = False
+    from monika.core.config.trading_mode import resolve_trading_mode
+
+    mode_spec = resolve_trading_mode(existing)
+    existing_is_live = not mode_spec.is_paper
+    canonical_pt = mode_spec.to_config_dict()
+
+    merged_trading.pop("paper_trading", None)
+    patch_trading = patch.get("trading")
+    if isinstance(patch_trading, dict):
+        patch_trading.pop("paper_trading", None)
 
     if existing_is_live:
         keep_live = (not is_custom) or (
             preserve_live_if_graduated and account_fr53_graduated and certification_verified
         )
         if not keep_live:
-            if isinstance(nested_pt, Mapping):
-                merged_trading["paper_trading"] = {**dict(nested_pt), "enabled": True}
-                patch["trading"]["paper_trading"] = {**dict(nested_pt), "enabled": True}
-            if isinstance(root_pt, Mapping):
-                merged["paper_trading"] = {**dict(root_pt), "enabled": True}
-                patch["paper_trading"] = {**dict(root_pt), "enabled": True}
+            forced_paper = {**canonical_pt, "enabled": True}
+            merged["paper_trading"] = forced_paper
+            patch["paper_trading"] = copy.deepcopy(forced_paper)
             return
 
-    if isinstance(nested_pt, Mapping):
-        merged_trading["paper_trading"] = copy.deepcopy(dict(nested_pt))
-    elif isinstance(root_pt, Mapping):
-        merged["paper_trading"] = copy.deepcopy(dict(root_pt))
-    elif root_pt is None and nested_pt is None:
-        merged.setdefault("paper_trading", {"enabled": True})
-        merged_trading.setdefault("paper_trading", {"enabled": True})
+    merged["paper_trading"] = copy.deepcopy(canonical_pt)
+    if existing.get("paper_trading") is None:
+        patch["paper_trading"] = copy.deepcopy(canonical_pt)
 
 
 def read_previous_profile_for_rollback(resolved_path: Path) -> str:
@@ -217,3 +226,18 @@ def read_previous_profile_for_rollback(resolved_path: Path) -> str:
     if not isinstance(prev, str) or not prev.strip():
         raise ValueError("No previous strategy profile recorded for rollback")
     return prev.strip().lower()
+
+
+def read_previous_decision_mode_for_rollback(resolved_path: Path) -> str | None:
+    """Read decision_mode to restore on rollback from settings YAML, or None when absent."""
+    import yaml
+
+    from monika.core.config._profile_mode_preserve import resolve_rollback_decision_mode
+
+    if not resolved_path.exists():
+        return None
+    with open(resolved_path, encoding="utf-8") as f:
+        loaded = yaml.safe_load(f)
+    if not isinstance(loaded, Mapping):
+        return None
+    return resolve_rollback_decision_mode(loaded)

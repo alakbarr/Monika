@@ -162,19 +162,17 @@ async def select_strategy_profile_impl(
     reload_fn: Callable[[Dict[str, Any]], bool],
 ) -> Any:
     from monika.application.services.dashboard_query_service import DashboardQueryService
-    from monika.core.config.settings import load_settings
+    from monika.core.config._profile_mode_preserve import (
+        normalize_decision_mode,
+        resolve_preserved_decision_mode,
+    )
+    from monika.core.config.settings import load_settings, load_yaml_dict_fast
     from monika.core.config.strategy_profiles import DecisionMode, StrategyProfileService
 
-    dm_override: DecisionMode | None = None
+    explicit_dm: DecisionMode | None = None
     if payload.decision_mode is not None:
-        raw_dm = payload.decision_mode.strip().lower()
-        if raw_dm == "quant_profile":
-            dm_override = "quant_profile"
-        elif raw_dm == "hybrid":
-            dm_override = "hybrid"
-        elif raw_dm == "ai_only":
-            dm_override = "ai_only"
-        else:
+        explicit_dm = normalize_decision_mode(payload.decision_mode)
+        if explicit_dm is None:
             return JSONResponse(
                 status_code=422,
                 content={"status": "validation_error", "message": f"Invalid decision_mode: {payload.decision_mode}"},
@@ -185,10 +183,10 @@ async def select_strategy_profile_impl(
     except ValueError as err:
         return JSONResponse(status_code=422, content={"status": "validation_error", "message": str(err)})
 
+    settings_file = Path(settings_path)
     kwargs: Dict[str, Any] = {
-        "decision_mode_override": dm_override,
         "preserve_paper_trading": True,
-        "target_path": Path(settings_path),
+        "target_path": settings_file,
         "publish_reload": True,
     }
     if payload.clear_max_risk_usd_cap or payload.max_risk_amount_usd == 0.0:
@@ -201,15 +199,28 @@ async def select_strategy_profile_impl(
             )
         kwargs["max_risk_amount_usd_override"] = float(payload.max_risk_amount_usd)
 
-    def _apply_and_load_sync() -> Dict[str, Any]:
-        written = StrategyProfileService.apply_profile(spec.profile_id, **kwargs)
-        return load_settings(str(written))
+    def _apply_and_load_sync() -> tuple[DecisionMode | None, Dict[str, Any]]:
+        existing_settings: Dict[str, Any] = load_yaml_dict_fast(str(settings_file)) if settings_file.exists() else {}
+        dm_override: DecisionMode | None = resolve_preserved_decision_mode(
+            existing_settings,
+            explicit_mode=explicit_dm,
+        )
+        written = StrategyProfileService.apply_profile(
+            spec.profile_id,
+            decision_mode_override=dm_override,
+            **kwargs,
+        )
+        return dm_override, load_settings(str(written))
 
     try:
-        async with config_file_lock(Path(settings_path).parent):
-            updated_settings = await asyncio.to_thread(_apply_and_load_sync)
+        async with config_file_lock(settings_file.parent):
+            dm_override, updated_settings = await asyncio.to_thread(_apply_and_load_sync)
     except Exception as e:
         return JSONResponse(status_code=422, content={"status": "error", "message": f"Failed applying profile: {e}"})
+
+    updated_trading = updated_settings.get("trading", {}) if isinstance(updated_settings, dict) else {}
+    eff_dm = updated_trading.get("decision_mode") or dm_override or spec.decision_mode
+    prev_dm = updated_trading.get("previous_decision_mode")
 
     reloaded = reload_fn(updated_settings)
     await DashboardQueryService.record_activity(
@@ -222,7 +233,8 @@ async def select_strategy_profile_impl(
         {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "strategy_profile": spec.profile_id,
-            "decision_mode": dm_override or spec.decision_mode,
+            "decision_mode": eff_dm,
+            "previous_decision_mode": prev_dm,
             "reason": payload.reason,
             "reloaded": reloaded,
         },
@@ -230,7 +242,8 @@ async def select_strategy_profile_impl(
     return {
         "status": "success",
         "strategy_profile": spec.profile_id,
-        "decision_mode": dm_override or spec.decision_mode,
+        "decision_mode": eff_dm,
+        "previous_decision_mode": prev_dm,
         "ai_engine": getattr(spec, "ai_engine", DEFAULT_AI_ENGINE),
         "paper_trading_enabled": resolve_trading_mode(updated_settings).is_paper,
         "reloaded": reloaded,
@@ -286,18 +299,36 @@ async def rollback_strategy_profile_impl(
     reload_fn: Callable[[Dict[str, Any]], bool],
 ) -> Any:
     from monika.application.services.dashboard_query_service import DashboardQueryService
+    from monika.core.config._custom_profile_bridge import read_previous_decision_mode_for_rollback
+    from monika.core.config._profile_mode_preserve import normalize_decision_mode
+    from monika.core.config.atomic_writer import AtomicConfigWriter
     from monika.core.config.settings import load_settings
     from monika.core.config.strategy_profiles import StrategyProfileService
 
+    settings_file = Path(settings_path)
+
     def _rollback_and_load_sync() -> tuple[str, Dict[str, Any]]:
+        pre_restore_dm = read_previous_decision_mode_for_rollback(settings_file)
         prev_pid, written = StrategyProfileService.rollback_previous_profile(
-            target_path=Path(settings_path),
+            target_path=settings_file,
             publish_reload=True,
         )
-        return prev_pid, load_settings(str(written))
+        loaded = load_settings(str(written))
+        if pre_restore_dm is not None and written.exists():
+            post_trading = loaded.get("trading", {}) if isinstance(loaded, dict) else {}
+            post_dm = (
+                normalize_decision_mode(post_trading.get("decision_mode")) if isinstance(post_trading, dict) else None
+            )
+            if post_dm != pre_restore_dm:
+                restore_patch: Dict[str, Any] = {"decision_mode": pre_restore_dm}
+                if post_dm is not None:
+                    restore_patch["previous_decision_mode"] = post_dm
+                AtomicConfigWriter.update_in_place(written, {"trading": restore_patch})
+                loaded = load_settings(str(written))
+        return prev_pid, loaded
 
     try:
-        async with config_file_lock(Path(settings_path).parent):
+        async with config_file_lock(settings_file.parent):
             prev_pid, updated_settings = await asyncio.to_thread(_rollback_and_load_sync)
     except Exception as e:
         return JSONResponse(status_code=422, content={"status": "error", "message": f"Rollback failed: {e}"})
@@ -305,6 +336,7 @@ async def rollback_strategy_profile_impl(
     reloaded = reload_fn(updated_settings)
     trading_cfg = updated_settings.get("trading", {}) if isinstance(updated_settings, dict) else {}
     previous_profile = trading_cfg.get("previous_strategy_profile") if isinstance(trading_cfg, dict) else None
+    active_dm = trading_cfg.get("decision_mode") if isinstance(trading_cfg, dict) else None
     is_paper = resolve_trading_mode(updated_settings).is_paper
 
     await DashboardQueryService.record_activity(
@@ -318,6 +350,7 @@ async def rollback_strategy_profile_impl(
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "strategy_profile": prev_pid,
             "previous_profile": previous_profile,
+            "decision_mode": active_dm,
             "reloaded": reloaded,
             "rollback": True,
         },
@@ -326,6 +359,7 @@ async def rollback_strategy_profile_impl(
         "status": "success",
         "rolled_back_to": prev_pid,
         "previous_profile": previous_profile,
+        "decision_mode": active_dm,
         "paper_trading_enabled": is_paper,
         "reloaded": reloaded,
         "message": f"Rolled back strategy profile to '{prev_pid}'.",

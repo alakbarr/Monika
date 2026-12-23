@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 _QUANT_SLEEVE_GROUP_MAP: dict[str, str] = {
@@ -53,3 +54,25 @@ def resolve_quant_sleeve_multiplier(
     ]
     decay_w = weights[min(max(0, open_group_count), len(weights) - 1)] if weights else 1.0
     return round(vp_mult * decay_w, 6)
+
+
+def clamp_single_trade_risk_cap(
+    risk_pct: float,
+    risk_ceiling: float | None,
+    risk_cfg: dict[str, Any] | None,
+) -> tuple[float, float | None]:
+    """Clamp sized risk_pct and ceiling to configured max_single_trade_risk_pct (defense-in-depth with RiskGate)."""
+    if not isinstance(risk_cfg, dict):
+        return risk_pct, risk_ceiling
+    raw_cap = risk_cfg.get("max_single_trade_risk_pct")
+    if raw_cap is None or isinstance(raw_cap, bool):
+        return risk_pct, risk_ceiling
+    try:
+        cap = float(raw_cap)
+    except TypeError, ValueError:
+        return risk_pct, risk_ceiling
+    if not math.isfinite(cap) or cap <= 0.0:
+        return risk_pct, risk_ceiling
+    capped_pct = min(risk_pct, cap) if math.isfinite(risk_pct) else risk_pct
+    capped_ceil = min(risk_ceiling, cap) if (risk_ceiling is not None and math.isfinite(risk_ceiling)) else risk_ceiling
+    return capped_pct, capped_ceil

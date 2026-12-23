@@ -10,6 +10,7 @@ if TYPE_CHECKING:
 
 
 import monika.core.primitives.clock as clock
+from monika.application.backtest._d1_session_helpers import evaluate_backtest_proposal
 from monika.core.config.risk_defaults import (
     DEFAULT_ALLOW_HEDGING,
     DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
@@ -19,9 +20,129 @@ from monika.domain.ports.backtest_port import (
     BacktestTradeRecord as BacktestTrade,
     get_backtest_data_port,
 )
+from monika.domain.risk.evaluators.dual_track import (
+    TRACK_AI,
+    count_track_entries,
+    evaluate_track_limit,
+    is_hybrid_mode,
+)
 from monika.domain.risk.position_sizing import PositionSizer
 
 logger = logging.getLogger("TradingAgent.PointInTimeBacktest")
+
+_HYBRID_AI_BUDGET_DEFAULTS: Dict[str, float | int] = {
+    "ai_council_max_concurrent": 4,
+    "ai_daily_new_entry_heat_pct": 2.0,
+    "ai_max_daily_trades": 5,
+    "ai_council_risk_percent_per_trade": 0.90,
+}
+
+
+def _effective_ai_risk_cfg(cfg_settings: Dict[str, Any]) -> Dict[str, Any]:
+    raw = (cfg_settings.get("trading") or {}).get("risk") or {}
+    if not is_hybrid_mode(cfg_settings):
+        return dict(raw)
+    out = dict(raw)
+    for k, v in _HYBRID_AI_BUDGET_DEFAULTS.items():
+        if out.get(k) is None:
+            out[k] = v
+    return out
+
+
+def _ai_daily_budget_store(engine: Any) -> Dict[Any, tuple[int, float]]:
+    store = engine.__dict__.get("_pit_ai_daily_budget")
+    if not isinstance(store, dict):
+        store = {}
+        engine.__dict__["_pit_ai_daily_budget"] = store
+    return store
+
+
+def _check_ai_track_admission(
+    cfg_settings: Dict[str, Any],
+    ai_risk_cfg: Dict[str, Any],
+    open_snap: List[Dict[str, Any]],
+    daily_store: Dict[Any, tuple[int, float]],
+    day_key: Any,
+    proposed_risk_pct: float,
+) -> bool:
+    if not is_hybrid_mode(cfg_settings):
+        return True
+    ai_open = count_track_entries(open_snap, TRACK_AI)
+    ok_c, _ = evaluate_track_limit(ai_risk_cfg, TRACK_AI, "concurrent", ai_open, 1)
+    if not ok_c:
+        return False
+    used_t, used_h = daily_store.get(day_key, (0, 0.0))
+    ok_t, _ = evaluate_track_limit(ai_risk_cfg, TRACK_AI, "trades", used_t, 1)
+    if not ok_t:
+        return False
+    ok_h, _ = evaluate_track_limit(ai_risk_cfg, TRACK_AI, "heat", used_h, proposed_risk_pct)
+    return ok_h
+
+
+def _record_ai_daily_entry(daily_store: Dict[Any, tuple[int, float]], day_key: Any, risk_pct: float) -> None:
+    prev_t, prev_h = daily_store.get(day_key, (0, 0.0))
+    daily_store[day_key] = (prev_t + 1, prev_h + risk_pct)
+
+
+async def _gate_ai_confluence_entry(
+    engine: "PointInTimeBacktestEngine",
+    *,
+    session: Any,
+    cfg_gate: Any,
+    cfg_settings: Dict[str, Any],
+    symbol: str,
+    direction: str,
+    confluence_score: int,
+    entry_price: float,
+    stop_loss: float,
+    take_profit: float,
+    sizing: Any,
+    current_time: datetime,
+    open_snap: List[Dict[str, Any]],
+) -> bool:
+    if cfg_gate is None or not cfg_settings.get("backtest", {}).get("enforce_risk_gate", True):
+        return True
+    try:
+        sim_analysis = SimpleNamespace(
+            symbol=symbol,
+            decision=direction,
+            confluence_score=confluence_score,
+            confidence=0.80,
+            priced_in_score=3,
+            decision_source="point_in_time_pipeline",
+            source_strategy_id=AI_DISCRETIONARY_SLOT,
+            entry_price=entry_price,
+            stop_loss=stop_loss,
+            take_profit=take_profit,
+        )
+        verdict = await evaluate_backtest_proposal(
+            cfg_gate,
+            session=session,
+            symbol=symbol,
+            direction=direction,
+            sizing=sizing,
+            account_equity=engine.equity,
+            analysis=sim_analysis,
+            as_of=current_time,
+            simulated_positions=open_snap,
+            simulated_daily_pnl=engine._get_daily_pnl_for_dt(current_time),
+            is_backtest=True,
+            is_paper=True,
+        )
+        if not verdict.approved:
+            logger.debug(f"RiskGate rejected backtest trade {symbol}: {verdict.rejection_reasons}")
+            return False
+        return True
+    except Exception as gate_err:
+        logger.warning(f"RiskGate check in backtest failed closed: {gate_err}")
+        return False
+
+
+def _tag_sizing_identity(sizing: Any, sid: str, dec_src: str) -> None:
+    meta = getattr(sizing, "metadata", None)
+    if isinstance(meta, dict):
+        meta["source_strategy_id"] = sid
+        meta["decision_source"] = dec_src
 
 
 async def _pit_ai_runner__run_ai_confluence_step(
@@ -62,7 +183,15 @@ async def _pit_ai_runner__run_ai_confluence_step(
         )
         return
     allow_hedging = bool(ai_trading_cfg.get("allow_hedging", DEFAULT_ALLOW_HEDGING))
+    ai_risk_cfg = _effective_ai_risk_cfg(cfg_settings)
     metals_cap = int(ai_risk_cfg.get("metals_max_concurrent", 3) or 3)
+    ai_daily_store = _ai_daily_budget_store(self)
+    ai_day_key = current_time.date()
+    hybrid_ai_risk = (
+        float(ai_risk_cfg["ai_council_risk_percent_per_trade"])
+        if is_hybrid_mode(cfg_settings) and ai_risk_cfg.get("ai_council_risk_percent_per_trade") is not None
+        else None
+    )
 
     for symbol in symbols:
         ai_pos_key = f"{symbol}:{AI_DISCRETIONARY_SLOT}"
@@ -201,6 +330,7 @@ async def _pit_ai_runner__run_ai_confluence_step(
             stop_loss=stop_loss,
             take_profit=take_profit,
             account_equity=self.equity,
+            risk_percent_override=hybrid_ai_risk,
             source_strategy_id=AI_DISCRETIONARY_SLOT,
             decision_source="point_in_time_pipeline",
             is_ai_discretionary=True,
@@ -210,40 +340,28 @@ async def _pit_ai_runner__run_ai_confluence_step(
         )
         if not sizing.is_valid or sizing.recommended_lots <= 0:
             continue
+        _tag_sizing_identity(sizing, AI_DISCRETIONARY_SLOT, "point_in_time_pipeline")
+        ai_risk_pct = float(getattr(sizing, "risk_percent", 0.0) or 0.0)
+        open_snap = self._active_positions_snapshot(active_positions, current_time)
+        if not _check_ai_track_admission(cfg_settings, ai_risk_cfg, open_snap, ai_daily_store, ai_day_key, ai_risk_pct):
+            continue
 
-        if cfg_gate is not None and cfg_settings.get("backtest", {}).get("enforce_risk_gate", True):
-            try:
-                sim_analysis = SimpleNamespace(
-                    symbol=symbol,
-                    decision=direction,
-                    confluence_score=confluence_score,
-                    confidence=0.80,
-                    priced_in_score=3,
-                    decision_source="point_in_time_pipeline",
-                    source_strategy_id=AI_DISCRETIONARY_SLOT,
-                    entry_price=entry_price,
-                    stop_loss=stop_loss,
-                    take_profit=take_profit,
-                )
-                verdict = await cfg_gate.check(
-                    session=session,
-                    symbol=symbol,
-                    direction=direction,
-                    sizing=sizing,
-                    account_equity=self.equity,
-                    analysis=sim_analysis,
-                    as_of=current_time,
-                    simulated_positions=self._active_positions_snapshot(active_positions, current_time),
-                    simulated_daily_pnl=self._get_daily_pnl_for_dt(current_time),
-                    simulated_equity=self.equity,
-                    is_backtest=True,
-                )
-                if not verdict.approved:
-                    logger.debug(f"RiskGate rejected backtest trade {symbol}: {verdict.rejection_reasons}")
-                    continue
-            except Exception as gate_err:
-                logger.warning(f"RiskGate check in backtest failed closed: {gate_err}")
-                continue
+        if not await _gate_ai_confluence_entry(
+            self,
+            session=session,
+            cfg_gate=cfg_gate,
+            cfg_settings=cfg_settings,
+            symbol=symbol,
+            direction=direction,
+            confluence_score=confluence_score,
+            entry_price=entry_price,
+            stop_loss=stop_loss,
+            take_profit=take_profit,
+            sizing=sizing,
+            current_time=current_time,
+            open_snap=open_snap,
+        ):
+            continue
 
         trade = BacktestTrade(
             symbol=symbol,
@@ -270,9 +388,11 @@ async def _pit_ai_runner__run_ai_confluence_step(
                 self.trades.append(trade)
         else:
             self.trades.append(trade)
+        _record_ai_daily_entry(ai_daily_store, ai_day_key, ai_risk_pct)
         active_positions[f"{symbol}:{AI_DISCRETIONARY_SLOT}"] = {
             "symbol": symbol,
             "source_strategy_id": AI_DISCRETIONARY_SLOT,
+            "decision_source": "point_in_time_pipeline",
             "direction": direction,
             "volume": float(sizing.recommended_lots or 0.1),
             "entry_price": float(entry_price),
@@ -301,6 +421,7 @@ async def _pit_ai_runner__run_full_mode(self: "PointInTimeBacktestEngine"):
 
     current_time = self.start_date
     active_positions: Dict[str, Dict[str, Any]] = {}
+    self.__dict__["_pit_ai_daily_budget"] = {}
 
     async with self._open_session() as session:
         while current_time <= self.end_date:
@@ -349,7 +470,13 @@ async def _run_macro_council_pit_step(
     """Deterministic zero-lookahead Macro-Regime Council PIT step with CAP8 + quant_priority_exclusive."""
     import json as _json
 
-    from monika.application.analysis.calculators.macro_regime_grounding import build_grounding_packet
+    from monika.application.analysis.calculators.macro_regime_grounding import (
+        TRACK_A_CHAMPION_ARCHETYPES,
+        TRACK_A_EXCLUDED_ARCHETYPES,
+        build_grounding_packet,
+        evaluate_track_a_archetype_gate,
+        normalize_track_a_archetype,
+    )
     from monika.core.risk.quant_scorecard import (
         MACRO_COUNCIL_SCORECARD_KEY,
         MACRO_COUNCIL_SLOT,
@@ -365,12 +492,26 @@ async def _run_macro_council_pit_step(
     if analysis_port is None or macro_port is None:
         return
 
-    risk_cfg = cfg_settings.get("trading", {}).get("risk", {})
+    risk_cfg = _effective_ai_risk_cfg(cfg_settings)
+    hybrid = is_hybrid_mode(cfg_settings)
     raw_cap8 = risk_cfg.get("ai_council_max_concurrent")
-    cap8 = int(8 if raw_cap8 is None else raw_cap8)
+    cap8 = int((4 if hybrid else 8) if raw_cap8 is None else raw_cap8)
     raw_base_risk = risk_cfg.get("ai_council_risk_percent_per_trade")
-    base_risk = float(0.40 if raw_base_risk is None else raw_base_risk)
+    base_risk = float((0.90 if hybrid else 0.40) if raw_base_risk is None else raw_base_risk)
     open_snap = self._active_positions_snapshot(active_positions, current_time)
+    active_quant_sids = tuple(
+        sorted(
+            {
+                str(p.get("source_strategy_id") or "").strip().lower()
+                for p in open_snap
+                if p.get("source_strategy_id")
+                and not is_macro_council_source(p.get("source_strategy_id"), p.get("decision_source"))
+            }
+        )
+    )
+    london_gold_active = "london_gold_breakout" in active_quant_sids
+    ai_daily_store = _ai_daily_budget_store(self)
+    ai_day_key = current_time.date()
     open_council = sum(
         1 for p in open_snap if is_macro_council_source(p.get("source_strategy_id"), p.get("decision_source"))
     )
@@ -397,9 +538,23 @@ async def _run_macro_council_pit_step(
             analysis_data=analysis_port,
             macro_data=macro_port,
             settings=cfg_settings,
+            london_gold_active=london_gold_active,
+            active_quant_strategies=active_quant_sids,
         )
-        if pkt is not None and not pkt.get("hard_veto"):
-            candidates.append(pkt)
+        if pkt is None or pkt.get("hard_veto"):
+            continue
+        if hybrid:
+            norm_arch = normalize_track_a_archetype(str(pkt.get("archetype_id") or ""))
+            if norm_arch in TRACK_A_EXCLUDED_ARCHETYPES or norm_arch in TRACK_A_CHAMPION_ARCHETYPES:
+                ta_ok, _ = evaluate_track_a_archetype_gate(
+                    symbol=sym,
+                    archetype_id=norm_arch,
+                    london_gold_active=london_gold_active,
+                    active_quant_strategies=active_quant_sids,
+                )
+                if not ta_ok:
+                    continue
+        candidates.append(pkt)
 
     candidates.sort(
         key=lambda g: (int(g["macro_tailwind_score"]) - int(g["macro_risk_score"]), float(g["p_cal"])),
@@ -432,6 +587,11 @@ async def _run_macro_council_pit_step(
         )
         if not sizing.is_valid or sizing.recommended_lots <= 0:
             continue
+        _tag_sizing_identity(sizing, MACRO_COUNCIL_SLOT, MACRO_COUNCIL_SLOT)
+        mc_risk_pct = float(getattr(sizing, "risk_percent", 0.0) or 0.0)
+        mc_open_snap = self._active_positions_snapshot(active_positions, current_time)
+        if not _check_ai_track_admission(cfg_settings, risk_cfg, mc_open_snap, ai_daily_store, ai_day_key, mc_risk_pct):
+            continue
         scorecard = build_macro_council_scorecard(
             asset_class=str(pkt["asset_class"]),
             archetype_id=str(pkt["archetype_id"]),
@@ -460,7 +620,8 @@ async def _run_macro_council_pit_step(
                 take_profit=float(pkt["take_profit"]),
                 confluence_factors_json=_json.dumps({MACRO_COUNCIL_SCORECARD_KEY: scorecard}),
             )
-            verdict = await cfg_gate.check(
+            verdict = await evaluate_backtest_proposal(
+                cfg_gate,
                 session=session,
                 symbol=sym,
                 direction=direction,
@@ -468,10 +629,10 @@ async def _run_macro_council_pit_step(
                 account_equity=self.equity,
                 analysis=sim_analysis,
                 as_of=current_time,
-                simulated_positions=self._active_positions_snapshot(active_positions, current_time),
+                simulated_positions=mc_open_snap,
                 simulated_daily_pnl=self._get_daily_pnl_for_dt(current_time),
-                simulated_equity=self.equity,
                 is_backtest=True,
+                is_paper=True,
             )
             if not verdict.approved:
                 continue
@@ -496,6 +657,7 @@ async def _run_macro_council_pit_step(
             expiry_dt = outcome["exit_time"] or expiry_dt
         else:
             self.trades.append(trade)
+        _record_ai_daily_entry(ai_daily_store, ai_day_key, mc_risk_pct)
         active_positions[f"{sym}:{MACRO_COUNCIL_SLOT}"] = {
             "symbol": sym,
             "source_strategy_id": MACRO_COUNCIL_SLOT,

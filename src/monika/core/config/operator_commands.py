@@ -232,12 +232,14 @@ DEFAULT_COMMAND_SPECS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec("memory", "_cmd_memory", "[Memory] Cari atau tampilkan refleksi & pelajaran trading: /memory [query]"),
     CommandSpec(
-        "strategies", "_cmd_strategies", "[Strategi] Daftar profil & strategi kuantitatif aktif (Core + Playbooks)"
+        "strategies",
+        "_cmd_strategies",
+        "[Strategi] Daftar profil, dual-track budget hybrid, & 8 sleeve HF9 aktif (Core + Playbooks)",
     ),
     CommandSpec(
         "profile",
         "_cmd_profile",
-        "[Admin] Pilih atau rollback profil strategi quant (/profile [penta_multi_asset|rollback] [hybrid|quant_profile])",
+        "[Admin] Pilih/rollback profil strategi quant (mode hybrid preserved otomatis): /profile [penta_multi_asset|hyper_fortress_9|rollback] [hybrid|quant_profile|ai_only]",
         admin_only=True,
         command_type=CommandType.ADMIN,
     ),

@@ -9,12 +9,20 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, Dict, Optional
 
+from monika.application.backtest._d1_session_helpers import (
+    d1_query_start,
+    entry_ny_date,
+    evaluate_backtest_proposal,
+    filter_d1_entry_bars,
+    filter_d1_prior_bars,
+)
 from monika.application.backtest._london_gold_outcome import (
     evaluate_d1_atr_trail_bars,
     evaluate_london_gold_bars,
     resolve_backtest_exit_config,
     step_equity_sma5_d1_bar,
 )
+from monika.core.risk.sleeve_policy import get_sleeve_policy
 from monika.core.risk.ev_rr_policy import resolve_effective_min_rr_float
 from monika.core.risk.quant_scorecard import (
     is_macro_council_source,
@@ -44,6 +52,18 @@ logger = logging.getLogger("TradingAgent.OutcomeEvaluator")
 
 DEFAULT_FRICTION_PROFILE = ASSET_FRICTION_PROFILE
 _default_friction_for_symbol = default_friction_for_symbol
+
+
+_SSOT_EXIT_OVERRIDE_SIDS: frozenset[str] = frozenset(
+    {"equity_gap_fade_bear_short", "fx_yield_carry_jpy", "crypto_asymmetric_trend"}
+)
+
+
+def _resolve_ssot_exit_mode(strat_id: str, exit_mode: Optional[str]) -> Optional[str]:
+    if exit_mode is None and strat_id in _SSOT_EXIT_OVERRIDE_SIDS:
+        pol = get_sleeve_policy(strat_id)
+        return pol.exit_mode if pol is not None else None
+    return exit_mode
 
 
 class OutcomeEvaluator:
@@ -155,7 +175,7 @@ class OutcomeEvaluator:
         if risk_gate is None:
             return True, ""
 
-        if hasattr(risk_gate, "evaluate"):
+        if hasattr(risk_gate, "evaluate_proposal") or hasattr(risk_gate, "check") or hasattr(risk_gate, "evaluate"):
             try:
                 from monika.domain.ports.runtime_ports import get_db_session_scope as get_session
                 from monika.domain.risk.position_sizing import SizingResult
@@ -172,6 +192,11 @@ class OutcomeEvaluator:
                 sl_dist = abs(entry_p - sl_p)
                 tp_dist = abs(tp_p - entry_p) if tp_p is not None else 0.0
                 rr = (tp_dist / sl_dist) if sl_dist > 0 and tp_p is not None else None
+                t_meta: dict[str, Any] = {}
+                for mf in ("source_strategy_id", "decision_source"):
+                    mv = getattr(trade, mf, None)
+                    if mv:
+                        t_meta[mf] = str(mv)
                 sizing = SizingResult(
                     symbol=str(trade.symbol or ""),
                     direction=str(trade.direction or "buy"),
@@ -188,21 +213,25 @@ class OutcomeEvaluator:
                     recommended_lots=lots,
                     rr_ratio=rr,
                     is_valid=True,
+                    metadata=t_meta,
                 )
                 async with get_session() as session:
-                    res = await risk_gate.evaluate(
+                    res = await evaluate_backtest_proposal(
+                        risk_gate,
                         session=session,
-                        symbol=trade.symbol,
-                        direction=trade.direction,
+                        symbol=str(trade.symbol or ""),
+                        direction=str(trade.direction or "buy"),
                         sizing=sizing,
-                        account_equity=getattr(self, "equity", 10000.0) or 10000.0,
+                        account_equity=eq,
+                        as_of=getattr(trade, "entry_time", None),
                         is_backtest=True,
+                        is_paper=True,
                     )
                 if hasattr(res, "approved") and not res.approved:
                     reasons = getattr(res, "rejection_reasons", ["RiskGate rejected"])
                     return False, "; ".join(reasons)
             except Exception as e:
-                logger.debug(f"Simulated RiskGate.evaluate fallback: {e}")
+                logger.debug(f"Simulated RiskGate.evaluate_proposal fallback: {e}")
 
         r_dist = abs(trade.entry_price - trade.stop_loss)
         reward_dist = abs(trade.take_profit - trade.entry_price)
@@ -278,21 +307,18 @@ class OutcomeEvaluator:
             symbol=trade.symbol,
             decision_mode=decision_mode,
             trading_cfg=trading_cfg,
-            exit_mode=exit_mode,
+            exit_mode=_resolve_ssot_exit_mode(strat_id, exit_mode),
             timeframe=timeframe,
             max_holding_hours=max_holding_hours,
             default_max_holding_hours=int(self.max_holding_hours),
         )
-
         end_time = trade_entry_time + timedelta(hours=eff_hold_hours)
         sym_aliases = symbol_query_aliases(trade.symbol)
-
         async with get_session() as session:
             port = get_backtest_data_port(session)
+            s_dt = d1_query_start(trade_entry_time, req_tf)
             raw_bars = (
-                await port.get_ohlcv_bars(
-                    sym_aliases, req_tf, start_date=trade_entry_time, end_date=end_time, ascending=True
-                )
+                await port.get_ohlcv_bars(sym_aliases, req_tf, start_date=s_dt, end_date=end_time, ascending=True)
                 if port is not None
                 else []
             )
@@ -307,14 +333,15 @@ class OutcomeEvaluator:
                 )
             if not raw_bars and is_equity_cfd_symbol(trade.symbol) and req_tf == "H1":
                 req_tf = "D1"
+                d1_s = d1_query_start(trade_entry_time, "D1")
                 raw_bars = (
-                    await port.get_ohlcv_bars(
-                        sym_aliases, "D1", start_date=trade_entry_time, end_date=end_time, ascending=True
-                    )
+                    await port.get_ohlcv_bars(sym_aliases, "D1", start_date=d1_s, end_date=end_time, ascending=True)
                     if port is not None
                     else []
                 )
             bars = [SimpleNamespace(**b) for b in raw_bars]
+            if req_tf == "D1" and bars:
+                bars = filter_d1_entry_bars(bars, trade_entry_time)
 
             prior_bars: list[Any] = []
             if bars and eff_exit_mode in ("equity_sma5_d1", "d1_atr_trail", "metals_h4_ema20_trail"):
@@ -336,6 +363,8 @@ class OutcomeEvaluator:
                     if isinstance(getattr(b, "close", None), (int, float))
                     and not isinstance(getattr(b, "close", None), bool)
                 ]
+                if req_tf == "D1":
+                    prior_bars = filter_d1_prior_bars(prior_bars, trade_entry_time)
 
         if not bars:
             return {
@@ -385,7 +414,7 @@ class OutcomeEvaluator:
         from zoneinfo import ZoneInfo
 
         ny_tz = ZoneInfo("America/New_York")
-        open_ny_date = trade_entry_time.astimezone(ny_tz).date()
+        open_ny_date = entry_ny_date(trade_entry_time)
         strats_cfg = self.settings.get("trading", {}).get("edge_strategy", {}).get("strategies", {})
         default_hold_days = 7 if strat_id == "index_ibs_pullback" else 8
         s1_cfg = strats_cfg.get(strat_id) or strats_cfg.get("connors_rsi2_equity") or {}

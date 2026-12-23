@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 import numpy as np
 
 from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
+from monika.application.backtest._d1_session_helpers import evaluate_backtest_proposal
 from monika.application.backtest.isolated_harness_candle_sim import _CandlePrefixView
 from monika.core.native.rust_bridge import sim_align_timeframes_i64
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol
@@ -408,7 +409,8 @@ async def _isolated_harness_simulation_run_simulation(
                 stop_loss=sl,
                 take_profit=tp,
             )
-            verdict = await parity_gate.check(
+            verdict = await evaluate_backtest_proposal(
+                parity_gate,
                 session=session,
                 symbol=self.symbol,
                 direction=sig.direction,
@@ -416,9 +418,8 @@ async def _isolated_harness_simulation_run_simulation(
                 account_equity=parity_equity,
                 analysis=lg_analysis,
                 as_of=eval_time,
-                simulated_equity=parity_equity,
                 simulated_positions=[],
-                is_backtest=True,
+                is_paper=True,
             )
             if not verdict.approved:
                 i += 1

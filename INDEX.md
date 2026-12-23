@@ -406,9 +406,10 @@
   - `get_profile_with_custom(name: str, builtin_profiles: Mapping[str, StrategyProfileSpec], builtin_aliases: Mapping[str, str], ...) -> StrategyProfileSpec`: Return StrategyProfileSpec for a built-in or custom profile ID / alias.
   - `list_profiles_with_custom(builtin_profiles: Mapping[str, StrategyProfileSpec], builtin_aliases: Mapping[str, str], spec_cls: type[StrategyProfileSpec]) -> list[StrategyProfileSpec]`: Return ordered built-in profiles followed by sorted custom profiles.
   - `get_custom_graduation_strategy_ids(active_prof: str, decision_mode: str) -> list[str]`: Return graduation strategy IDs for an active custom profile.
-  - `record_previous_profile_if_changed(existing: Mapping[str, Any], patch_trading: dict[str, Any], merged_trading: dict[str, Any], ...) -> None`: Record trading.previous_strategy_profile before overwriting when switching profiles.
-  - `apply_mode_aware_paper_preservation(existing: Mapping[str, Any], patch: dict[str, Any], merged: dict[str, Any], ...) -> None`: Enforce fail-closed paper_trading preservation when applying a profile.
+  - `record_previous_profile_if_changed(existing: Mapping[str, Any], patch_trading: dict[str, Any], merged_trading: dict[str, Any], ...) -> None`: Record previous_strategy_profile and previous_decision_mode before overwriting.
+  - `apply_mode_aware_paper_preservation(existing: Mapping[str, Any], patch: dict[str, Any], merged: dict[str, Any], ...) -> None`: Enforce fail-closed canonical root paper_trading preservation when applying a profile.
   - `read_previous_profile_for_rollback(resolved_path: Path) -> str`: Read trading.previous_strategy_profile from settings YAML or raise ValueError fail-closed.
+  - `read_previous_decision_mode_for_rollback(resolved_path: Path) -> str | None`: Read decision_mode to restore on rollback from settings YAML, or None when absent.
 
 #### `_dict_utils.py` - *Pure leaf dictionary merge utilities for configuration loading and atomic validation.*
 - **Path**: [`src/monika/core/config/_dict_utils.py`](src/monika/core/config/_dict_utils.py)
@@ -420,6 +421,16 @@
 - **Classes**:
   - `class DashboardPanelSpec`: Declarative specification for one Web Dashboard navigation tab.
   - `class RestApiSurfaceSpec`: Declarative specification for one Monika REST/WS API surface group.
+
+#### `_profile_mode_preserve.py` - *SSOT helpers for decision_mode preservation and dual-track HF9 telemetry.*
+- **Path**: [`src/monika/core/config/_profile_mode_preserve.py`](src/monika/core/config/_profile_mode_preserve.py)
+- **Top-Level Functions**:
+  - `normalize_decision_mode(raw: Any) -> DecisionModeLiteral | None`: Return canonical decision_mode literal or None when absent/invalid.
+  - `resolve_preserved_decision_mode(existing: Mapping[str, Any] | None) -> DecisionModeLiteral | None`: Honor explicit_mode when valid; otherwise preserve existing active decision_mode.
+  - `record_previous_decision_mode(existing: Mapping[str, Any] | None, target_trading: dict[str, Any]) -> DecisionModeLiteral | None`: Record trading.previous_decision_mode on target_trading when decision_mode changes.
+  - `resolve_rollback_decision_mode(existing: Mapping[str, Any] | None) -> DecisionModeLiteral | None`: Return decision_mode to restore on profile rollback (previous_decision_mode or active).
+  - `extract_dual_track_budgets(settings: Mapping[str, Any] | None) -> dict[str, Any]`: Extract canonical dual-track budgets with calibrated HF9 defaults.
+  - `format_dual_track_budget_line(settings: Mapping[str, Any] | None) -> str`: Format concise single-line dual-track hard budget summary for operator telemetry.
 
 #### `_schemas_cppi.py` - *Strongly-typed Pydantic configuration schema for linear Decimal CPPI drawdown sizing governor.*
 - **Path**: [`src/monika/core/config/_schemas_cppi.py`](src/monika/core/config/_schemas_cppi.py)
@@ -799,7 +810,7 @@
 - **Classes**:
   - `class StrategyProfileService(StrategyProfileCatalogBase)`: Unified Single Source of Truth helper for inspecting and switching active strategy profiles.
     - `apply_profile(profile_name: str) -> Path` - *Persist selected strategy profile strictly to the active settings.yaml via AtomicConfigWriter.*
-    - `rollback_previous_profile() -> tuple[str, Path]` - *Roll back to trading.previous_strategy_profile recorded before the last profile switch.*
+    - `rollback_previous_profile() -> tuple[str, Path]` - *Roll back to trading.previous_strategy_profile (restoring previous_decision_mode if recorded).*
 - **Top-Level Functions**:
   - `get_profile_graduation_strategy_ids(settings: dict[str, Any] | None) -> tuple[str, ...]`: Return active strategy IDs scoped for Paper Graduation under the current profile.
   - `is_macro_regime_council_mode(settings: Mapping[str, Any] | None) -> bool`: Return True when `ai_engine` is configured as `macro_regime_council`.
@@ -6789,6 +6800,7 @@
 - **Path**: [`src/monika/domain/risk/_quant_sleeve_sizing.py`](src/monika/domain/risk/_quant_sleeve_sizing.py)
 - **Top-Level Functions**:
   - `resolve_quant_sleeve_multiplier(risk_cfg: dict[str, Any] | None) -> float | None`: Resolve deterministic Vol-Parity x Group-Slot-Decay multiplier for S1-S5 sleeves.
+  - `clamp_single_trade_risk_cap(risk_pct: float, risk_ceiling: float | None, risk_cfg: dict[str, Any] | None) -> tuple[float, float | None]`: Clamp sized risk_pct and ceiling to configured max_single_trade_risk_pct (defense-in-depth with RiskGate).
 
 #### `_risk_gate_heat_wiring.py` - *Hot-reload & initialization wiring for daily new-entry heat cap and CPPI governor on RiskGate.*
 - **Path**: [`src/monika/domain/risk/_risk_gate_heat_wiring.py`](src/monika/domain/risk/_risk_gate_heat_wiring.py)
@@ -13046,6 +13058,16 @@
 #### `__init__.py`
 - **Path**: [`src/monika/application/backtest/__init__.py`](src/monika/application/backtest/__init__.py)
 
+#### `_d1_session_helpers.py` - *D1 MT5 broker-shifted session alignment (Bug #13) and shared RiskGate proposal helper for backtests.*
+- **Path**: [`src/monika/application/backtest/_d1_session_helpers.py`](src/monika/application/backtest/_d1_session_helpers.py)
+- **Top-Level Functions**:
+  - `entry_ny_date(entry_time: datetime) -> date`: Return canonical ET session date, mapping MT5 21..23 UTC D1 bars and 00:00 UTC cleanly.
+  - `bar_et_date(timestamp: Any) -> date | None`: Map a bar timestamp (datetime or ISO string) to its canonical ET session date.
+  - `d1_query_start(entry_time: datetime, req_tf: str) -> datetime`: Shift D1 start_date back 24h so MT5 21..23 UTC entry-session bars are not skipped.
+  - `filter_d1_entry_bars(bars: list[Any], entry_time: datetime) -> list[Any]`: Keep D1 bars on or after entry's canonical ET session date.
+  - `filter_d1_prior_bars(bars: list[Any], entry_time: datetime) -> list[Any]`: Keep strictly causal D1 warmup bars before entry's canonical ET session date.
+  - `async evaluate_backtest_proposal(gate: Any) -> Any`: Route backtest RiskGate checks through evaluate_proposal(), falling back only for legacy mock gates.
+
 #### `_london_gold_outcome.py` - *Backtest outcome replay helper for london_gold_breakout (14h max hold + Friday 20:30 UTC cutoff).*
 - **Path**: [`src/monika/application/backtest/_london_gold_outcome.py`](src/monika/application/backtest/_london_gold_outcome.py)
 - **Top-Level Functions**:
@@ -16200,7 +16222,7 @@
   - `class TelegramQueryService`: Encapsulates read-only DB and runtime queries for Telegram formatters and voice.
     - `resolve_voice_client_and_keys(settings: Dict[str, Any]) -> Dict[str, Any]`
     - `async get_stats_data() -> Tuple[Dict[str, Any], Any]`
-    - `async get_status_data(execution_service: Any) -> Dict[str, Any]`
+    - `async get_status_data(execution_service: Any, settings: Optional[Dict[str, Any]]) -> Dict[str, Any]`
     - `async get_open_positions() -> List[Any]`
     - `async get_latest_brief() -> Any`
     - `async get_latest_analysis(symbol: str) -> Any`

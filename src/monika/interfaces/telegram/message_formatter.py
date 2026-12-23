@@ -97,6 +97,9 @@ def format_status_slip(
     balance: Optional[str] = None,
     equity: Optional[str] = None,
     margin_level: Optional[str] = None,
+    strategy_profile: Optional[str] = None,
+    decision_mode: Optional[str] = None,
+    dual_track_summary: Optional[str] = None,
     width: int = DEFAULT_SLIP_WIDTH,
 ) -> str:
     """Format agent status as teletype slip."""
@@ -111,6 +114,12 @@ def format_status_slip(
         f"TIME           : {now_str}",
         "-" * width,
     ]
+    if strategy_profile is not None or decision_mode is not None:
+        prof = strategy_profile or "penta_multi_asset"
+        dm = decision_mode or "hybrid"
+        lines.append(f"Profile / Mode : {prof} ({dm})")
+    if dual_track_summary and (decision_mode is None or decision_mode == "hybrid"):
+        lines.append(f"Dual-Track     : {dual_track_summary}")
     if balance is not None:
         lines.append(f"Balance        : {balance}")
     if equity is not None:

@@ -10,7 +10,8 @@ import monika.core.primitives.clock as clock
 from monika.application.backtest.outcome_evaluator import OutcomeEvaluator
 from monika.application.backtest.report_generator import ReportGenerator
 from monika.core.risk.quant_scorecard import is_ai_discretionary_source
-from monika.core.risk.trailing_math import AI_R_RATCHET_MODE, LONDON_GOLD_INTRADAY_MODE
+from monika.core.risk.sleeve_policy import get_sleeve_policy
+from monika.core.risk.trailing_math import AI_R_RATCHET_MODE
 from monika.domain.ports.backtest_port import (
     BacktestRunRecord as BacktestRun,
     BacktestTradeRecord as BacktestTrade,
@@ -213,20 +214,23 @@ class PointInTimeBacktestEngine:
     def _evaluation_kwargs_for_trade(trade: BacktestTrade, *, decision_mode: str = "") -> Dict[str, Any]:
         sid = str(getattr(trade, "source_strategy_id", "") or "").lower()
         dec_src = str(getattr(trade, "decision_source", "") or "").lower()
-        if sid == "connors_rsi2_equity":
-            return {"timeframe": "D1", "exit_mode": "equity_sma5_d1", "max_holding_hours": 24 * 14}
-        if sid == "equity_intraday_gap_fade":
-            return {"timeframe": "M15", "exit_mode": "equity_intraday_eod", "max_holding_hours": 12}
-        if sid == "index_ibs_pullback":
-            return {"timeframe": "D1", "exit_mode": "equity_sma5_d1", "max_holding_hours": 24 * 12}
+        pol = get_sleeve_policy(sid)
+        if sid in ("connors_rsi2_equity", "equity_gap_fade_bear_short") and pol is not None:
+            return {"timeframe": "D1", "exit_mode": pol.exit_mode, "max_holding_hours": 24 * 14}
+        if sid == "equity_intraday_gap_fade" and pol is not None:
+            return {"timeframe": "M15", "exit_mode": pol.exit_mode, "max_holding_hours": 12}
+        if sid == "index_ibs_pullback" and pol is not None:
+            return {"timeframe": "D1", "exit_mode": pol.exit_mode, "max_holding_hours": 24 * 12}
+        if sid in ("fx_yield_carry_jpy", "crypto_asymmetric_trend") and pol is not None:
+            return {"timeframe": "D1", "exit_mode": pol.exit_mode, "max_holding_hours": 24 * 50}
         if sid == "asia_brk_metals":
             return {"timeframe": "M15", "exit_mode": "metals_m15_be65", "max_holding_hours": 12}
         if sid in ("metals_donchian_trend", "crypto_donchian_h4"):
             return {"timeframe": "H4", "exit_mode": "metals_h4_ema20_trail", "max_holding_hours": 192}
         if sid == "cta_d1_trend":
             return {"timeframe": "D1", "exit_mode": "metals_h4_ema20_trail", "max_holding_hours": 24 * 60}
-        if sid == "london_gold_breakout":
-            return {"timeframe": "M15", "exit_mode": LONDON_GOLD_INTRADAY_MODE, "max_holding_hours": 14}
+        if sid == "london_gold_breakout" and pol is not None:
+            return {"timeframe": "M15", "exit_mode": pol.exit_mode, "max_holding_hours": 14}
         if decision_mode == "hybrid" and is_ai_discretionary_source(sid or None, dec_src or None):
             return {"timeframe": "M15", "exit_mode": AI_R_RATCHET_MODE, "max_holding_hours": 72}
         return {}

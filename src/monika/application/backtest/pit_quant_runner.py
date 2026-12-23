@@ -10,9 +10,18 @@ if TYPE_CHECKING:
 
 
 import monika.core.primitives.clock as clock
+from monika.application.backtest._d1_session_helpers import evaluate_backtest_proposal
+from monika.core.risk.sleeve_policy import get_priority_tier
 from monika.domain.ports.backtest_port import (
     BacktestTradeRecord as BacktestTrade,
     get_backtest_data_port,
+)
+from monika.domain.risk.evaluators._council_risk_helpers import check_index_overlap_policy
+from monika.domain.risk.evaluators._daily_heat_checks import check_max_single_trade_risk_pct
+from monika.domain.risk.evaluators.dual_track import (
+    TRACK_QUANT,
+    check_hybrid_concurrent,
+    evaluate_track_limit,
 )
 
 logger = logging.getLogger("TradingAgent.PointInTimeBacktest")
@@ -297,6 +306,77 @@ def _dedupe_equity_signals(
     return out
 
 
+_HYBRID_RISK_DEFAULTS: Dict[str, Any] = {
+    "quant_max_concurrent": 24,
+    "ai_council_max_concurrent": 4,
+    "quant_daily_new_entry_heat_pct": 6.5,
+    "ai_daily_new_entry_heat_pct": 2.0,
+    "quant_max_daily_trades": 30,
+    "ai_max_daily_trades": 5,
+    "max_single_trade_risk_pct": 1.85,
+}
+
+
+def _apply_hybrid_risk_defaults(eff_settings: Dict[str, Any], decision_mode: str) -> Dict[str, Any]:
+    if decision_mode != "hybrid":
+        return eff_settings
+    trading = dict(eff_settings.get("trading") or {})
+    risk = dict(trading.get("risk") or {})
+    for key, val in _HYBRID_RISK_DEFAULTS.items():
+        if risk.get(key) is None:
+            risk[key] = val
+    trading["decision_mode"] = "hybrid"
+    trading["risk"] = risk
+    return {**eff_settings, "trading": trading}
+
+
+def _attach_sizing_identity(sizing: Any, sid: str, decision_source: str) -> None:
+    meta = getattr(sizing, "metadata", None)
+    if isinstance(meta, dict):
+        meta["source_strategy_id"] = sid
+        meta["decision_source"] = decision_source
+
+
+def _check_quant_dual_track_admission(
+    eff_settings: Dict[str, Any],
+    decision_mode: str,
+    active_positions: Dict[str, Dict[str, Any]],
+    daily_budget: Dict[Any, tuple[int, float]],
+    *,
+    day_key: Any,
+    symbol: str,
+    sid: str,
+    decision_source: str,
+    risk_percent: float,
+) -> bool:
+    risk_cfg = (eff_settings.get("trading") or {}).get("risk") or {}
+    ov_ok, _ = check_index_overlap_policy(
+        list(active_positions.values()),
+        symbol=symbol,
+        source_strategy_id=sid,
+        decision_source=decision_source,
+        risk_cfg=risk_cfg,
+    )
+    if not ov_ok:
+        return False
+    if decision_mode != "hybrid":
+        return True
+    ok_conc, _ = check_hybrid_concurrent(
+        eff_settings, active_positions.values(), source_strategy_id=sid, decision_source=decision_source
+    )
+    if not ok_conc:
+        return False
+    ok_single, _ = check_max_single_trade_risk_pct(risk_percent, eff_settings)
+    if not ok_single:
+        return False
+    used_trades, used_heat = daily_budget.get(day_key, (0, 0.0))
+    ok_trades, _ = evaluate_track_limit(risk_cfg, TRACK_QUANT, "trades", used_trades, 1)
+    if not ok_trades:
+        return False
+    ok_heat, _ = evaluate_track_limit(risk_cfg, TRACK_QUANT, "heat", used_heat, risk_percent)
+    return ok_heat
+
+
 async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBacktestEngine", decision_mode: str) -> None:
     from monika.application.analysis.strategies import load_all_strategies
     from monika.application.analysis.strategies.base_strategy import QUARANTINED_STRATEGY_IDS
@@ -309,6 +389,8 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
     eff_trading = eff_settings.get("trading", {})
     raw_dm = (self.settings.get("trading") or {}).get("decision_mode")
     decision_mode = str(raw_dm or eff_trading.get("decision_mode") or decision_mode).strip().lower()
+    eff_settings = _apply_hybrid_risk_defaults(eff_settings, decision_mode)
+    eff_trading = eff_settings.get("trading", {})
     self._active_decision_mode = decision_mode
     if self._evaluator is not None:
         self._evaluator.settings = eff_settings
@@ -366,7 +448,8 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
         "FX_CROSSES": _resolve_int_cap(group_limits.get("FX_CROSSES"), None, 4),
         "USD_MAJORS": _resolve_int_cap(group_limits.get("USD_MAJORS"), None, 3),
     }
-    total_cap = _resolve_int_cap(risk_cfg.get("max_concurrent_positions"), None, 20)
+    default_total = 24 if decision_mode == "hybrid" else 20
+    total_cap = _resolve_int_cap(risk_cfg.get("max_concurrent_positions"), None, default_total)
     slot_weights = [float(w) for w in (risk_cfg.get("slot_decay_weights") or [])]
     group_decays = risk_cfg.get("group_slot_decay_weights") or {}
     vol_parity_map = risk_cfg.get("sleeve_vol_parity_multipliers") or {}
@@ -375,6 +458,8 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
 
     checkpoints = self._build_quant_checkpoints(enabled_ids, include_ai_steps=(decision_mode == "hybrid"))
     active_positions: Dict[str, Dict[str, Any]] = {}
+    quant_daily_budget: Dict[Any, tuple[int, float]] = {}
+    self.__dict__["_pit_ai_daily_budget"] = {}
 
     async with self._open_session() as session:
         await self._preload_quant_candle_series(session, eq_symbols, non_eq_symbols)
@@ -496,7 +581,7 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
                         rank_score = float((sig.meta or {}).get("ranking_score", sig_conf))
                         ranked_signals.append((rank_score, sig_conf, symbol, sid, sig))
 
-                ranked_signals.sort(key=lambda item: (-item[0], -item[1], item[2], item[3]))
+                ranked_signals.sort(key=lambda item: (get_priority_tier(item[3]), -item[0], -item[1], item[2], item[3]))
                 deduped_signals = _dedupe_equity_signals(ranked_signals, active_positions)
 
                 # Phase 2: Size, gate, and execute top-ranked signals within active slot limits
@@ -520,6 +605,9 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
                     decay_w = float(g_weights[min(grp_open, len(g_weights) - 1)]) if g_weights else 1.0
                     slot_mult = vp_mult * decay_w
 
+                    quant_decision_source = (
+                        "quant_profile" if decision_mode == "quant_profile" else f"quant_{decision_mode}"
+                    )
                     sizing = await eff_sizer.calculate_with_session(
                         session=session,
                         symbol=symbol,
@@ -534,17 +622,27 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
                         enforce_risk_ceiling=True,
                         strategy_id=sid,
                         source_strategy_id=sid,
-                        decision_source="quant",
+                        decision_source=quant_decision_source,
                         is_paper=True,
                         as_of=current_time,
                         is_backtest=True,
                     )
                     if not sizing.is_valid or sizing.recommended_lots <= 0:
                         continue
-
-                    quant_decision_source = (
-                        "quant_profile" if decision_mode == "quant_profile" else f"quant_{decision_mode}"
-                    )
+                    _attach_sizing_identity(sizing, sid, quant_decision_source)
+                    day_key = current_time.date()
+                    if not _check_quant_dual_track_admission(
+                        eff_settings,
+                        decision_mode,
+                        active_positions,
+                        quant_daily_budget,
+                        day_key=day_key,
+                        symbol=symbol,
+                        sid=sid,
+                        decision_source=quant_decision_source,
+                        risk_percent=float(getattr(sizing, "risk_percent", 0.0) or 0.0),
+                    ):
+                        continue
                     if eff_gate is not None:
                         try:
                             from monika.core.risk.quant_scorecard import (
@@ -574,10 +672,11 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
                                 stop_loss=stop_loss,
                                 take_profit=take_profit,
                                 regime=str((sig.meta or {}).get("regime") or "UNKNOWN"),
-                                evidence_status=StrategyRegistry.get_tier(sid).value,
+                                evidence_status=StrategyRegistry.get_tier(sid, symbol=symbol).value,
                             )
                             attach_quant_scorecard(sim_analysis, scorecard)
-                            verdict = await eff_gate.check(
+                            verdict = await evaluate_backtest_proposal(
+                                eff_gate,
                                 session=session,
                                 symbol=symbol,
                                 direction=sig.direction,
@@ -587,8 +686,8 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
                                 as_of=current_time,
                                 simulated_positions=self._active_positions_snapshot(active_positions, current_time),
                                 simulated_daily_pnl=self._get_daily_pnl_for_dt(current_time),
-                                simulated_equity=self.equity,
                                 is_backtest=True,
+                                is_paper=True,
                             )
                             if not verdict.approved:
                                 logger.debug(
@@ -626,6 +725,11 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
                     else:
                         self.trades.append(trade)
 
+                    prev_t, prev_h = quant_daily_budget.get(day_key, (0, 0.0))
+                    quant_daily_budget[day_key] = (
+                        prev_t + 1,
+                        prev_h + float(getattr(sizing, "risk_percent", 0.0) or 0.0),
+                    )
                     active_positions[pos_key] = {
                         "symbol": symbol,
                         "direction": sig.direction,
@@ -633,6 +737,7 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
                         "entry_price": float(entry_price),
                         "sl": float(stop_loss),
                         "source_strategy_id": sid,
+                        "decision_source": quant_decision_source,
                         "slot_decay_eligible": sid == "connors_rsi2_equity",
                         "expiry": expiry_dt,
                     }

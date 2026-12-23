@@ -41,6 +41,7 @@ export interface SettingsFieldDef {
   options?: SelectOptionDef[];
   tagValueType?: 'string' | 'number';
   mapValueType?: 'number' | 'integer' | 'string' | 'json';
+  mapValueSchema?: 'decay_weight_array';
   mapKeyPlaceholder?: string;
   mapValPlaceholder?: string;
   credentialKey?: string;

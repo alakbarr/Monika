@@ -242,8 +242,14 @@ def step_risk(
     current_step: int,
     settings_updates: Dict[str, Any],
     ask_step: AskFn,
+    existing_settings: Dict[str, Any] | None = None,
 ) -> tuple[int, bool]:
     """Execute Step 4 (Strategy & Risk Guardrails)."""
+    from monika.core.config._profile_mode_preserve import (
+        normalize_decision_mode,
+        record_previous_decision_mode,
+        resolve_preserved_decision_mode,
+    )
     from monika.core.config.strategy_profiles import StrategyProfileService
     from monika.interfaces.cli.theme import BRASS, MUTED, get_console, stamp_info, stamp_ok
 
@@ -270,8 +276,18 @@ def step_risk(
 
     if profile_choice.isdigit() and 1 <= int(profile_choice) <= len(ssot_profiles):
         selected_spec = ssot_profiles[int(profile_choice) - 1]
-        patch = StrategyProfileService.build_settings_patch(selected_spec.profile_id)["trading"]
+        base_settings = existing_settings if isinstance(existing_settings, dict) else settings_updates
+        preserved_dm = resolve_preserved_decision_mode(base_settings)
+        patch = StrategyProfileService.build_settings_patch(
+            selected_spec.profile_id,
+            decision_mode_override=preserved_dm,
+        )["trading"]
         trading_sec = settings_updates.setdefault("trading", {})
+        record_previous_decision_mode(
+            base_settings,
+            trading_sec,
+            new_mode=normalize_decision_mode(patch.get("decision_mode")),
+        )
         for k, v in patch.items():
             if k == "risk" and isinstance(trading_sec.get("risk"), dict):
                 trading_sec["risk"].update(v)
@@ -279,6 +295,7 @@ def step_risk(
                 trading_sec[k] = v
         console.print(
             f"  {stamp_ok('PROFILE SET')} {selected_spec.short_name} "
+            f"| Mode: {trading_sec.get('decision_mode', selected_spec.decision_mode)} "
             f"| Risk: {selected_spec.risk['risk_percent_per_trade']}% "
             f"| Daily DD: {selected_spec.risk['max_daily_drawdown_percent']}% "
             f"| Max Positions: {selected_spec.risk['max_concurrent_positions']}"
