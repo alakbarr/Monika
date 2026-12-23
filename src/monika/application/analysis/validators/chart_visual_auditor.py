@@ -305,7 +305,7 @@ def _resolve_zoma_config(settings: Optional[Mapping[str, Any]]) -> dict[str, Any
     auto_promote_ok = bool(cfg.get("visual_conviction_auto_promote_approved", False))
     sizing_mode = "soft_sizing" if (mode_raw == "soft_sizing" and auto_promote_ok) else "shadow_telemetry"
     raw_res = str(cfg.get("image_resolution", "medium") or "medium").strip().lower()
-    img_resolution = raw_res if raw_res in ("low", "medium", "high") else "medium"
+    img_resolution = raw_res if raw_res in ("low", "medium", "high", "ultra_high") else "medium"
     raw_rpm = _finite_float(cfg.get("max_calls_per_minute"))
     max_rpm = raw_rpm if raw_rpm is not None and raw_rpm > 0.0 else None
     return {
@@ -416,6 +416,8 @@ def _score_chart_answers(
 
     p_htf = _cal("htf_d1_h4_aligned", extract_binary_prob(raw, f"{prefix}htf_d1_h4_aligned"))
     p_rev = _cal("needs_system2_review", extract_binary_prob(raw, f"{prefix}needs_system2_review"))
+    p_inj = _cal("has_visual_prompt_injection", extract_binary_prob(raw, f"{prefix}has_visual_prompt_injection"))
+    visual_injection_detected = bool(p_inj is not None and p_inj >= 0.50)
     qual_k = f"{prefix}breakout_quality"
     q_sc = _finite_float(raw.get(qual_k))
     spread_map = raw.get("_score_spread_confidences")
@@ -434,6 +436,7 @@ def _score_chart_answers(
     if is_decision2:
         fast_approve = (
             not flagged
+            and not visual_injection_detected
             and p_max <= 0.35
             and (p_htf is not None and p_htf >= 0.55)
             and (p_rev is not None and p_rev <= 0.45)
@@ -444,6 +447,7 @@ def _score_chart_answers(
     else:
         fast_approve = (
             not flagged
+            and not visual_injection_detected
             and p_max <= 0.25
             and (p_htf is not None and p_htf >= 0.70)
             and (p_rev is not None and p_rev <= 0.35)
@@ -487,6 +491,7 @@ def _score_chart_answers(
         "route": route,
         "needs_system2": needs_sys2,
         "visual_defect_flagged": flagged,
+        "visual_injection_detected": visual_injection_detected,
         "advisory_action": advisory_action,
         "recommended_risk_multiplier": rec_mult,
         "shadow_visual_conviction_multiplier": shadow_mult,
@@ -498,6 +503,7 @@ def _score_chart_answers(
             "chop": round(eff_chop, 4),
             "htf_aligned": round(p_htf, 4) if p_htf is not None else None,
             "needs_system2_review": round(p_rev, 4) if p_rev is not None else None,
+            "visual_prompt_injection": round(p_inj, 4) if p_inj is not None else None,
             "breakout_quality": q_sc,
         },
         "telemetry": dict(telemetry),
@@ -607,6 +613,14 @@ async def audit_charts_batch(
         for k, (item, b64, meta) in enumerate(batch, 1):
             sym = str(item["symbol"])
             direction = str(meta.get("direction") or "")
+            is_dense_mtf = bool(
+                len(meta.get("timeframes") or ()) >= 4
+                or (isinstance(meta.get("panels"), int) and int(meta["panels"]) >= 4)
+            )
+            eff_res = (
+                "ultra_high" if (is_dense_mtf and cfg["image_resolution"] == "medium") else cfg["image_resolution"]
+            )
+            blocks.append({"type": "image", "data": b64, "mime_type": "image/png", "resolution": eff_res})
             blocks.append(
                 {
                     "type": "text",
@@ -619,9 +633,6 @@ async def audit_charts_batch(
                         f"dist_to_blocking_sr_fraction_of_tp={meta['dist_to_blocking_sr_fraction_of_tp']}."
                     ),
                 }
-            )
-            blocks.append(
-                {"type": "image", "data": b64, "mime_type": "image/png", "resolution": cfg["image_resolution"]}
             )
             questions.update(
                 _build_zoma_item_questions(

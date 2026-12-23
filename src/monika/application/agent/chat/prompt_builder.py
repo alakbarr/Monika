@@ -552,8 +552,8 @@ class PromptBuilderComponent(_ChatAgentBase):
 
         b64 = base64.b64encode(image_bytes).decode("utf-8")
         return [
-            {"type": "text", "text": user_msg},
             {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": b64}},
+            {"type": "text", "text": user_msg},
         ]
 
     @staticmethod

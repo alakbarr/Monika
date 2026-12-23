@@ -124,12 +124,13 @@ class SkillsHub:
         self._playbooks.clear()
         playbook_dirs: List[Path] = []
         base_dir = get_skills_dir()
-        for candidate in (base_dir / "trading" / "playbooks", get_runtime_playbooks_dir()):
+        for candidate in (get_runtime_playbooks_dir(), base_dir / "crystallized", base_dir / "trading" / "playbooks"):
             if candidate.exists() and candidate not in playbook_dirs:
                 playbook_dirs.append(candidate)
 
         for pb_dir in playbook_dirs:
-            for pb_file in sorted(pb_dir.glob("*.md")):
+            md_files = list(sorted(pb_dir.glob("*.md"))) + list(sorted(pb_dir.glob("*/SKILL.md")))
+            for pb_file in md_files:
                 if pb_file.name.startswith(".") or pb_file.name.startswith("_"):
                     continue
                 try:
@@ -138,7 +139,9 @@ class SkillsHub:
                     status = str(frontmatter.get("status", "active")).strip().lower()
                     if status == "archived":
                         continue
-                    pb_name = str(frontmatter.get("name") or pb_file.stem).strip()
+                    pb_name = str(
+                        frontmatter.get("name") or (pb_file.parent.name if pb_file.name == "SKILL.md" else pb_file.stem)
+                    ).strip()
                     desc = str(frontmatter.get("description") or f"Micro-playbook for {pb_name}.").strip()
                     pb_sym = str(frontmatter.get("symbol") or "").strip().upper()
                     pb_regime = str(frontmatter.get("regime") or "").strip().lower()

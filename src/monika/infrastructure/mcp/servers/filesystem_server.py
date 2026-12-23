@@ -355,13 +355,13 @@ class FilesystemMcpServer:
             for f in skills_dir.glob("*.md"):
                 if f.name != "SKILL.md":
                     files.append(f.name)
-            pb_dir = skills_dir / "playbooks"
-            if pb_dir.exists():
-                for d in pb_dir.glob("*/SKILL.md"):
-                    files.append(f"playbooks/{d.parent.name}/SKILL.md")
-                for f in pb_dir.glob("*.md"):
+            cryst_dir = self.root_dir / "skills" / "crystallized"
+            if cryst_dir.exists():
+                for d in cryst_dir.glob("*/SKILL.md"):
+                    files.append(f"crystallized/{d.parent.name}/SKILL.md")
+                for f in cryst_dir.glob("*.md"):
                     if f.name != "SKILL.md":
-                        files.append(f"playbooks/{f.name}")
+                        files.append(f"crystallized/{f.name}")
             return {"files": sorted(files)}
 
         elif tool_name == "fs_read_playbook":

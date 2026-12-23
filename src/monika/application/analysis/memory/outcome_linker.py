@@ -168,7 +168,15 @@ class OutcomeLinker:
                         if analysis and getattr(analysis, "market_regime_at_analysis", None):
                             regime = str(analysis.market_regime_at_analysis).lower()
                         source_strat_id = getattr(analysis, "source_strategy_id", None) if analysis else None
-                        playbook_name = source_strat_id or f"{sym_clean.lower()}_{regime}_playbook"
+                        rationale_txt = str(getattr(analysis, "rationale", None) or "") if analysis else ""
+                        pb_match = None
+                        if "[Playbook:" in rationale_txt:
+                            import re as _re
+
+                            m_pb = _re.search(r"\[Playbook:\s*([^\]]+)\]", rationale_txt)
+                            if m_pb:
+                                pb_match = m_pb.group(1).strip()
+                        playbook_name = pb_match or source_strat_id or f"{sym_clean.lower()}_{regime}_playbook"
 
                         entry = (
                             getattr(analysis, "entry_price", None) or getattr(analysis, "price_at_analysis", None)

@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Optional
+from typing import Any, Literal, Mapping, Optional
 
 from monika.domain.ports.llm_runtime_port import (
     CondensedObservation,
@@ -34,12 +34,16 @@ class InfrastructureLlmRuntimeAdapter(LlmRuntimePort):
         model: Optional[str] = None,
         settings: Optional[Mapping[str, object]] = None,
         output_dimensionality: Optional[int] = 768,
+        purpose: Literal["query", "document", "raw"] = "raw",
+        title: Optional[str] = None,
     ) -> Optional[EmbeddingVector]:
         vec = await generate_gemini_embedding(
             text=text,
             model=model,
             settings=dict(settings) if settings is not None else None,
             output_dimensionality=output_dimensionality,
+            purpose=purpose,
+            title=title,
         )
         if not vec:
             return None

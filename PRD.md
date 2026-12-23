@@ -278,7 +278,7 @@ flowchart TD
 
 ## 6. Data Schema & Persistence Model
 
-Managed via **PostgreSQL 16+** (with canonical SQLite WAL trial-tier support) using async SQLAlchemy 2.0 and tracked through idempotent Alembic migrations (`0001_initial_schema` through `0013_trade_close_outbox`, 107 ORM tables) across modular domain model packages (`domain_models/`, including `learning_outbox` [`trade_close_outbox`], `custom_indicators`, `custom_strategies`, `chart_drawings`, `agent_rooms`, `missions`, `trade_triggers`, `orchestration`, `runtime_stores`, and `remote_nodes` [`paired_devices`, `pairing_challenges`, `account_execution_leases`, `onboarding_state`]).
+Managed via **PostgreSQL 16+** (with canonical SQLite WAL trial-tier support) using async SQLAlchemy 2.0 and tracked through idempotent Alembic migrations (`0001_initial_schema` through `0014_strategy_catalog_and_trials_ledger`, 109 ORM tables) across modular domain model packages (`domain_models/`, including `learning_outbox` [`trade_close_outbox`], `custom_indicators`, `custom_strategies`, `chart_drawings`, `agent_rooms`, `missions`, `trade_triggers`, `orchestration`, `runtime_stores`, and `remote_nodes` [`paired_devices`, `pairing_challenges`, `account_execution_leases`, `onboarding_state`]).
 
 ### Database Entity Architecture
 ```
@@ -302,3 +302,13 @@ Managed via **PostgreSQL 16+** (with canonical SQLite WAL trial-tier support) us
 │ llm_benchmark_result  │ Case-by-case benchmark scores, latency, and costs.  │
 └───────────────────────┴─────────────────────────────────────────────────────┘
 ```
+
+---
+
+## 8. Prompt, Compaction, Memory & V5 Strategy Catalog Contracts
+
+- **Model-Family Wire Protocol**: Gemini 3.5/3.1 omit default sampling overrides (`temperature`/`topP`/`topK`) and use `thinkingLevel`; Gemma 4 omits `thinkingLevel` and constrained `responseSchema` (using prompted `<json_output_format>` with `min_max_output_tokens >= 8192/16384`); `gemini-decision-2` supports `resolution="ultra_high"` strictly for `image` blocks (auto-escalated on dense 4-panel multi-TF charts) with `[image, text]` multimodal ordering.
+- **Unified Epistemic Compaction v3**: `<compacted-summary version="3">` embedded in `warm_instruction` with Decision-2 salience pinning, injection filtering, Fail-Safe Compaction Rollback on outage/truncation, and emergency preservation of `system + first_user_turn`.
+- **Hybrid Memory & Poison Defense**: `gemini-embedding-2` (768d) with asymmetric `task: search result | query:` vs `title: ... | text:` prefixes, Decision-2 Ingestion Poison Gate (`p_poison >= 0.50` reject), Ebbinghaus time-decay, lexical boost, and Top-8 Single-Pass Decision-2 Semantic Rerank.
+- **V5 Strategy Catalog Consolidation (Opsi A)**: Legacy 240 static in-sample playbooks (`skills/trading/playbooks/*.md`) and regex `PlaybookScreener` are sunset. Stage 2 receives a bounded (`<= 1,500` chars, max 3 active sleeves) V5 `StrategyRegistry` signal card; runtime crystallized lessons (`skills/crystallized/`) and Telegram `/playbooks` / MCP `monika_list_playbooks` operate cleanly on V5 `StrategyRegistry` + `skills/crystallized/` with closed-loop attribution through `OutcomeLinker`.
+- **Unified Risk SSOT Invariants**: Daily DD `4.0%`, Weekly DD `10.0%`, Tier-1 News Blackout `±15m`, Min Confluence `14/20` (`±1` ADX adaptive), Min R:R `1.50`, SL Floor `>= 1.0x H4 ATR`, Breakeven `+0.05 ATR`.

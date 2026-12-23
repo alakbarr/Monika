@@ -170,7 +170,11 @@ class SessionSearchEngine:
             mem_port = get_memory_store_port(session)
             if not query_vector:
                 try:
-                    query_vector = await generate_gemini_embedding(query)
+                    query_vector = await generate_gemini_embedding(
+                        query,
+                        purpose="query",
+                        task_label="search result",
+                    )
                 except Exception:
                     query_vector = None
 

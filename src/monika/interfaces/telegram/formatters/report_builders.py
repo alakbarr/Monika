@@ -119,6 +119,7 @@ async def build_playbooks_text() -> str:
 
     try:
         from monika.application.analysis.memory.playbook_lifecycle import PlaybookLifecycleManager
+        from monika.application.analysis.strategies.registry import StrategyRegistry
 
         mgr = PlaybookLifecycleManager()
         all_pb = mgr.list_all_playbooks()
@@ -134,6 +135,19 @@ async def build_playbooks_text() -> str:
                     "cooldown_until": (
                         datetime.fromtimestamp(stale_ts, tz=timezone.utc).isoformat() if stale_ts is not None else None
                     ),
+                }
+            )
+        existing_names = {str(it["name"]) for it in items}
+        for sid in StrategyRegistry.list_strategies():
+            if sid in existing_names:
+                continue
+            items.append(
+                {
+                    "name": f"v5:{sid}",
+                    "status": "ACTIVE",
+                    "win_rate": 0.0,
+                    "total_trades": 0,
+                    "cooldown_until": None,
                 }
             )
         return format_playbooks_slip(items)

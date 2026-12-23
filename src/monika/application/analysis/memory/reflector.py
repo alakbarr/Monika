@@ -584,7 +584,9 @@ class TradeReflector:
             # Generate and store embedding for semantic precedent search
             try:
                 embed_text = f"Symbol: {reflection.symbol} | Decision: {reflection.decision} | Rationale: {reflection.rationale_summary or ''} | Lesson: {reflection.specific_lesson} | Outcome: {reflection.exit_reason or ''}"
-                vec = await generate_gemini_embedding(embed_text, settings=self.settings)
+                vec = await generate_gemini_embedding(
+                    embed_text, settings=self.settings, purpose="document", title=f"{reflection.symbol} reflection"
+                )
                 if vec:
                     reflection.embedding = vec
                     logger.info(

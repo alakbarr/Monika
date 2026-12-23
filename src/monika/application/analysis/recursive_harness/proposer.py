@@ -54,10 +54,10 @@ class HarnessProposer:
         proposals: list[CandidateProposal] = []
         domain_clean = domain.lower().replace("/", "_").replace(" ", "_")
 
-        # Candidate 1: Targeted Domain Skill / Playbook Enhancement
+        # Candidate 1: Targeted Domain Crystallized Skill Enhancement
         try:
             cand1_dict = dict(base_tree.to_dict())
-            skill_path = f"skills/trading/playbooks/{domain_clean}.md"
+            skill_path = f"skills/crystallized/{domain_clean}/SKILL.md"
             domain_parts = [p.strip() for p in domain.split("__") if p.strip()]
             playbook_sym = domain_parts[0].upper() if domain_parts else "MULTI"
             playbook_regime = domain_parts[1].upper() if len(domain_parts) > 1 else "TRENDING"

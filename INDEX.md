@@ -15675,6 +15675,8 @@
     - `async warm_cache() -> int` - *Hydrate all active per-agent memories into the synchronous read-through cache.*
     - `require_valid_agent_id(agent_id: str) -> str`
     - `async list_memories() -> list[dict[str, object]]`
+    - `async screen_memory_ingestion_with_decision_model() -> float` - *Decision-2 Ingestion Poison Gate (Track D): returns p_poison in [0, 1] and raises if >= 0.50.*
+    - `async arerank_memories_with_decision_model(agent_id: str, query: str) -> list[dict[str, object]]` - *Top-8 Single-Pass Decision-2 Semantic Rerank over cached agent memories (Track D).*
     - `async upsert_memory() -> dict[str, object]`
     - `async update_memory() -> Optional[dict[str, object]]`
     - `async delete_memory() -> bool`
