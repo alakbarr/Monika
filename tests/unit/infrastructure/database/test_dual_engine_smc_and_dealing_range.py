@@ -50,15 +50,14 @@ async def test_investment_judge_contains_dual_engine_and_3zone_rules():
     assert verdict["final_decision"] == "buy"
     assert verdict["risk_multiplier"] == 0.75
 
-    # Verify the prompt sent to the LLM contains the 3-zone and dual-engine rules
+    # Verify the prompt sent to the LLM contains the slim XML v3 3-zone and dual-engine SSOT rules
     prompt_sent = mock_client.generate_content.call_args.kwargs.get("user_message", "")
-    assert "DEEP DISCOUNT (dealing range pos <= 0.35)" in prompt_sent
-    assert "DEEP PREMIUM (dealing range pos >= 0.65)" in prompt_sent
-    assert "EQUILIBRIUM REGIME (0.35 < pos < 0.65)" in prompt_sent
-    assert "Engine 1 (Macro-Aligned/Neutral)" in prompt_sent
-    assert "Engine 2 (Contra-Macro)" in prompt_sent
-    assert "R:R >= 1.75" in prompt_sent
-    assert "R:R >= 2.00" in prompt_sent
+    assert "Discount pos<=0.38" in prompt_sent
+    assert "Premium pos>=0.62" in prompt_sent
+    assert "Equilibrium non-chop" in prompt_sent
+    assert "Contra-Macro requires Sweep+MSS" in prompt_sent
+    assert "<= 15 minutes" in prompt_sent
+    assert "R:R < 1.75/2.00" in prompt_sent
 
 
 @pytest.mark.asyncio

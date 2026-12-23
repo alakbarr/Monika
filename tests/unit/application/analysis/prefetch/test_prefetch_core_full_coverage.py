@@ -1315,20 +1315,9 @@ async def test_stage2_prefetcher_and_pipeline_all_branches(db_session, tmp_path)
                 new_callable=AsyncMock,
                 return_value=_FakePS(),
             ),
-            patch(
-                "monika.application.analysis.memory.playbook_lifecycle.PlaybookLifecycleManager.list_all_playbooks",
-                return_value={"PB1": SimpleNamespace(state=SimpleNamespace(value="stale"))},
-            ),
-            patch(
-                "monika.domain.market.playbook_screener.PlaybookScreener.screen",
-                return_value=SimpleNamespace(
-                    active_signals=[SimpleNamespace(playbook_name="PB_ACT")], format_for_prompt=lambda: "SCREEN"
-                ),
-            ),
         ):
             bundle_str, bundle_data = await b_btc.fetch_bundle("BTCUSD", read_only=False)
             assert "BUNDLE COMPRESSION NOTICE" in bundle_str
-            assert bundle_data["active_playbook_id"] == "PB_ACT"
 
         # 4. Oil symbol (XTIUSD) + lite cost_mode + cached _shared_global_cache + TypeError daily range + chart str path + error fallbacks
         png_file2 = tmp_path / "ws_chart2.png"
@@ -2112,7 +2101,6 @@ async def test_prefetch_core_remaining_edge_branches(db_session, tmp_path) -> No
         assert "recent news" in rep_s3
 
         # Case: atr<=0 + adr valid (230->252) + write_port=None (346->351) + write cache fail (348-349) + PlaybookState.STALE (459) + screener fail (477-478)
-        from monika.application.analysis.memory.playbook_lifecycle import PlaybookState
 
         b_wp = Stage2DataBundler(db_session, {})
         register_analysis_data_port_factory(lambda _s: None)
@@ -2168,14 +2156,6 @@ async def test_prefetch_core_remaining_edge_branches(db_session, tmp_path) -> No
                 "monika.application.analysis.prefetch.stage2_report.calculate_priced_in_subscores",
                 new_callable=AsyncMock,
                 return_value={"fedwatch": 1, "cot": 1, "momentum": 1, "total_auto": 3},
-            ),
-            patch(
-                "monika.application.analysis.memory.playbook_lifecycle.PlaybookLifecycleManager.list_all_playbooks",
-                return_value={"PB_S": SimpleNamespace(state=PlaybookState.STALE)},
-            ),
-            patch(
-                "monika.domain.market.playbook_screener.PlaybookScreener.screen",
-                side_effect=RuntimeError("pb screen boom"),
             ),
         ):
             await _stage2_report__format_bundle_report(

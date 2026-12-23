@@ -19,7 +19,6 @@ from monika.application.skills.loader import (
     invalidate_cache,
 )
 from monika.application.skills.usage_tracker import SkillUsageTracker
-from monika.infrastructure.storage.playbook_catalog_repository import PlaybookCatalogRepository
 
 
 def test_atomic_write_text(tmp_path):
@@ -130,37 +129,3 @@ def test_skill_usage_tracker_telemetry_isolation(tmp_path, monkeypatch):
     assert rt_telemetry.exists()
     telemetry_files = list(rt_telemetry.glob("*.usage.json"))
     assert len(telemetry_files) > 0
-
-
-def test_playbook_catalog_layered_discovery(tmp_path, monkeypatch):
-    """Verify PlaybookCatalogRepository discovers and merges playbooks from runtime directory."""
-    monkeypatch.setenv("MONIKA_RUNTIME_DATA_DIR", str(tmp_path))
-
-    rt_playbooks = tmp_path / "runtime_skills" / "playbooks"
-    rt_playbooks.mkdir(parents=True, exist_ok=True)
-
-    # Create a dynamic runtime playbook
-    custom_pb = rt_playbooks / "eurusd_runtime_test_edge_playbook.md"
-    custom_content = """---
-symbol: EURUSD
-name: eurusd_runtime_test_edge
-timeframe: H1
-profit_factor: 2.45
-win_rate: 68.0
-min_rr: 1.8
-regimes: [TREND, VOLATILE]
-tags: [runtime, edge]
----
-
-## Setup Criteria
-1. Institutional test criteria.
-"""
-    atomic_write_text(custom_pb, custom_content)
-
-    repo = PlaybookCatalogRepository()
-    specs = repo.load_playbooks_for_symbol("EURUSD")
-
-    # Verify that the runtime playbook was parsed and returned
-    matched = [s for s in specs if "runtime_test_edge" in s.name]
-    assert len(matched) == 1
-    assert matched[0].profit_factor == 2.45

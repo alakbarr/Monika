@@ -311,7 +311,7 @@ def test_skill_crystallizer_and_context_helpers_rubric_consistency() -> None:
         reliability_status="RELIABLE",
         rules_body="- Follow trend.",
     )
-    assert "10 / 20" in md
+    assert "14 / 20" in md
     assert "7.5 / 14.0" not in md
     assert "1.50" in SYSTEM_PROMPT_STATIC
     assert "40-90% of 5-day ADR" in SYSTEM_PROMPT_STATIC

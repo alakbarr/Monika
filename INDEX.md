@@ -4474,43 +4474,11 @@
 
 ### Folder: `src/monika/domain/market` <a id="folder-srcmonikadomainmarket"></a>
 
-#### `__init__.py` - *Domain market utilities and playbook screener.*
+#### `__init__.py` - *Domain market utilities.*
 - **Path**: [`src/monika/domain/market/__init__.py`](src/monika/domain/market/__init__.py)
 
 #### `_global_council_specs.py` - *Single source of truth for the 35-symbol Macro-Regime Archetype Council universe.*
 - **Path**: [`src/monika/domain/market/_global_council_specs.py`](src/monika/domain/market/_global_council_specs.py)
-
-#### `_playbook_matchers.py` - *Deterministic Archetype Matchers for PlaybookScreener (Archetypes 1-13).*
-- **Path**: [`src/monika/domain/market/_playbook_matchers.py`](src/monika/domain/market/_playbook_matchers.py)
-- **Classes**:
-  - `class PlaybookEvalContext`: Precomputed bar series, indicators, and session metrics for playbook evaluation.
-- **Top-Level Functions**:
-  - `match_session_and_breakout_archetypes(spec: PlaybookSpec, name_lower: str, ctx: PlaybookEvalContext, ...) -> Tuple[bool, Optional[PlaybookTriggerSignal]]`: Evaluate Archetypes 1-6 (Session breakouts, fades, reversals, and Donchian channels).
-  - `match_technical_archetypes(spec: PlaybookSpec, name_lower: str, ctx: PlaybookEvalContext) -> Tuple[bool, Optional[PlaybookTriggerSignal]]`: Evaluate Archetypes 7-13 (EMA bounce, Bollinger, Stochastic, Pinbar, Consecutive, FVG, ADR).
-
-#### `_playbook_models.py` - *Empirical Playbook Specifications, Signals, Reports, and In-Memory Registry.*
-- **Path**: [`src/monika/domain/market/_playbook_models.py`](src/monika/domain/market/_playbook_models.py)
-- **Classes**:
-  - `class PlaybookSpec`: Formal specification of an empirical trading playbook.
-  - `class PlaybookTriggerSignal`: Deterministic trade signal emitted by an empirical playbook.
-  - `class PlaybookScreeningReport`: Structured report returned by the Playbook Screener.
-    - `format_for_prompt() -> str` - *Format screening result as a concise, high-confluence prompt card for LLM.*
-  - `class PlaybookRepositoryProtocol(Protocol)`: Protocol for empirical playbook persistence and catalog loading.
-    - `get_playbooks_dir() -> Path`
-    - `set_playbooks_dir(custom_dir: Path) -> None`
-    - `load_playbooks_for_symbol(symbol: str) -> List[PlaybookSpec]`
-    - `load_reserve_playbooks(symbol: Optional[str]) -> List[Dict[str, Any]]`
-    - `parse_playbook_file(path: Path, expected_symbol: str) -> Optional[PlaybookSpec]`
-  - `class PlaybookRegistry`: In-memory registry and resolver for empirical playbook specifications.
-    - `register_default_repository_factory(factory: Callable[[], PlaybookRepositoryProtocol]) -> None` - *Register the default infrastructure repository factory.*
-    - `set_repository(repo: Optional[PlaybookRepositoryProtocol]) -> None` - *Set the active playbook repository adapter.*
-    - `get_repository() -> Optional[PlaybookRepositoryProtocol]` - *Get the active repository from instance, registered factory, or domain port.*
-    - `register_specs(symbol: str, specs: List[PlaybookSpec]) -> None` - *Explicitly register in-memory specs for a symbol (testing/mocking).*
-    - `clear_cache() -> None` - *Clear all cached playbook specifications.*
-    - `get_playbooks_dir() -> Path` - *Resolve the playbooks directory path via repository.*
-    - `set_playbooks_dir(custom_dir: Path) -> None` - *Explicitly override directory for testing via repository.*
-    - `load_playbooks_for_symbol(symbol: str) -> List[PlaybookSpec]` - *Load and cache all playbook specifications for a given symbol.*
-    - `load_reserve_playbooks(symbol: Optional[str]) -> List[Dict[str, Any]]` - *Load quantitative reserve playbooks via repository.*
 
 #### `bias_utils.py` - *Centralized helper untuk normalisasi & perbandingan currency_bias.*
 - **Path**: [`src/monika/domain/market/bias_utils.py`](src/monika/domain/market/bias_utils.py)
@@ -4624,16 +4592,6 @@
 
 #### `news_impact_keywords.py` - *Sumber tunggal untuk taksonomi shock/high-impact keywords — dipakai oleh*
 - **Path**: [`src/monika/domain/market/news_impact_keywords.py`](src/monika/domain/market/news_impact_keywords.py)
-
-#### `playbook_screener.py` - *Deterministic Playbook Signal Screener Engine.*
-- **Path**: [`src/monika/domain/market/playbook_screener.py`](src/monika/domain/market/playbook_screener.py)
-- **Classes**:
-  - `class PlaybookScreener`: Deterministic quantitative signal screener.
-    - `compute_atr(bars: List[Dict[str, Any]], period: int) -> Optional[float]` - *Compute Wilder's ATR using canonical domain indicators; returns None if missing or non-positive.*
-    - `compute_ema(values: List[float], period: int) -> float` - *Compute Exponential Moving Average via canonical domain indicators.*
-    - `compute_rsi(closes: List[float], period: int) -> float` - *Compute Relative Strength Index via canonical domain indicators.*
-    - `compute_stoch(closes: List[float], highs: List[float], lows: List[float], ...) -> Tuple[float, float]` - *Compute Fast/Slow Stochastic Oscillator (%K, %D) via canonical domain indicators.*
-    - `screen(symbol: str, bars: List[Dict[str, Any]], indicators: Optional[Dict[str, Any]], ...) -> PlaybookScreeningReport` - *Screen the latest bars for symbol against empirical playbooks.*
 
 #### `session_info.py` - *Market session tracking and timing rules utility with DST and weekend awareness.*
 - **Path**: [`src/monika/domain/market/session_info.py`](src/monika/domain/market/session_info.py)
@@ -5858,12 +5816,6 @@
     - `async cache_market_chronicle(event_date: datetime, category: str, headline: str, ...) -> bool` - *Persist an auto-curated MarketChronicle archive row.*
     - `async get_ohlcv_bars(symbol: str, timeframe: str, limit: int | None, ...) -> list[dict[str, Any]]` - *Fetch chronological OHLCV bar dicts [timestamp, open, high, low, close, volume].*
     - `async search_web_finance(query: str, max_results: int, settings: dict[str, Any] | None) -> list[dict[str, Any]]` - *Perform bounded financial news web search via infrastructure web search adapter.*
-  - `class PlaybookCatalogPort(Protocol)`: Pure domain port for reading and parsing trading playbook specifications.
-    - `get_playbooks_dir() -> Any` - *Return resolved playbook catalog directory path.*
-    - `set_playbooks_dir(custom_dir: Any) -> None` - *Override playbook catalog directory path.*
-    - `load_playbooks_for_symbol(symbol: str) -> list[Any]` - *Load playbook specifications matching symbol.*
-    - `load_reserve_playbooks(symbol: str | None) -> list[dict[str, Any]]` - *Load quantitative reserve catalog entries.*
-    - `parse_playbook_file(path: Any, expected_symbol: str) -> Any | None` - *Parse a single playbook markdown file.*
   - `class AuditLedgerPort(Protocol)`: Pure domain port for tamper-evident cryptographic audit ledger operations.
     - `append_record(action: str, payload: dict[str, Any]) -> Any` - *Append a cryptographically chained audit record.*
     - `verify_integrity() -> bool` - *Verify ledger cryptographic integrity and sequence continuity.*
@@ -5909,8 +5861,6 @@
   - `get_default_session_factory() -> Any`: Return registered database session factory or None.
   - `register_pattern_similarity_repository(factory: Any) -> None`: Register PatternSimilarityDataPort factory from infrastructure layer.
   - `get_default_pattern_similarity_repository(settings: dict[str, Any] | None, session: Any | None) -> Any`: Resolve default PatternSimilarityDataPort registered by infrastructure layer.
-  - `register_playbook_catalog_repository(repo: Any) -> None`: Register concrete PlaybookCatalogPort instance or factory from infrastructure layer.
-  - `get_default_playbook_catalog_repository() -> Any`: Return registered PlaybookCatalogPort implementation or None.
   - `register_audit_ledger(factory: Any) -> None`: Register cryptographic audit ledger factory or instance from infrastructure layer.
   - `get_default_audit_ledger() -> Any`: Resolve default AuditLedgerPort instance or None.
 
@@ -22241,18 +22191,6 @@
     - `async reconcile_at_boot(mt5_client: Any) -> list[dict[str, Any]]` - *Inspects broker open positions, active orders, and deal history to resolve unconfirmed actions.*
 - **Top-Level Functions**:
   - `default_pending_dir() -> Path`: Resolve canonical data-anchored pending order directory.
-
-#### `playbook_catalog_repository.py` - *Filesystem storage adapter for empirical trading playbooks.*
-- **Path**: [`src/monika/infrastructure/storage/playbook_catalog_repository.py`](src/monika/infrastructure/storage/playbook_catalog_repository.py)
-- **Classes**:
-  - `class PlaybookCatalogRepository`: Filesystem repository for empirical trading playbooks and reserve catalogs.
-    - `__init__(playbooks_dir: Optional[Path]) -> None`
-    - `get_playbooks_dir() -> Path` - *Resolve the playbooks directory path via canonical get_repo_root().*
-    - `set_playbooks_dir(custom_dir: Path) -> None` - *Explicitly override directory for testing or configuration.*
-    - `load_playbooks_for_symbol(symbol: str) -> List[PlaybookSpec]` - *Load and cache all playbook specifications for a given symbol.*
-    - `load_reserve_playbooks(symbol: Optional[str]) -> List[Dict[str, Any]]` - *Load quantitative reserve playbooks from reserve_catalog.json.*
-    - `parse_playbook_file(path: Path, expected_symbol: str) -> Optional[PlaybookSpec]` - *Parse frontmatter and quantitative directives from a markdown playbook file.*
-    - `parse_playbook_text(text: str, expected_symbol: str, path: Optional[Path]) -> Optional[PlaybookSpec]` - *Parse frontmatter and quantitative directives from markdown text.*
 
 #### `spill_store.py` - *Canonical Output Spill Store (Single Source of Truth — Decision 5).*
 - **Path**: [`src/monika/infrastructure/storage/spill_store.py`](src/monika/infrastructure/storage/spill_store.py)

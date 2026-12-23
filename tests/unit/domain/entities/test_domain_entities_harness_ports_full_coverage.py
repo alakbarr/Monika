@@ -367,7 +367,6 @@ async def test_risk_ports_full_coverage() -> None:
         assert risk_ports.get_default_notifier() is None
         assert risk_ports.get_default_session_factory() is None
         assert risk_ports.get_default_pattern_similarity_repository() is None
-        assert risk_ports.get_default_playbook_catalog_repository() is None
         assert risk_ports.get_default_audit_ledger() is None
         assert risk_ports.get_strategy_factor_family("connors_rsi2_equity") == "mean_reversion_equity"
         assert risk_ports.get_strategy_factor_family("custom_unlisted") == "trend"
@@ -434,12 +433,7 @@ async def test_risk_ports_full_coverage() -> None:
         risk_ports.register_notifier(_bad_notifier_factory)
         assert risk_ports.get_default_notifier() is _bad_notifier_factory
 
-        # Playbook catalog & Audit ledger: factory/class vs instance
-        pb_inst = SimpleNamespace(load_playbooks_for_symbol=lambda s: [])
-        risk_ports.register_playbook_catalog_repository(lambda: pb_inst)
-        assert risk_ports.get_default_playbook_catalog_repository() is pb_inst
-        risk_ports.register_playbook_catalog_repository(pb_inst)
-        assert risk_ports.get_default_playbook_catalog_repository() is pb_inst
+        # Audit ledger: factory/class vs instance
 
         aud_inst = SimpleNamespace(append_record=lambda a, p: None)
         risk_ports.register_audit_ledger(lambda: aud_inst)

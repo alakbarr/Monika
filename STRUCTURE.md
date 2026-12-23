@@ -1706,8 +1706,6 @@ Monika/
 │       │   ├── market/
 │       │   │   ├── __init__.py
 │       │   │   ├── _global_council_specs.py
-│       │   │   ├── _playbook_matchers.py
-│       │   │   ├── _playbook_models.py
 │       │   │   ├── bias_utils.py
 │       │   │   ├── candle_ring_buffer.py
 │       │   │   ├── currency_utils.py
@@ -1717,7 +1715,6 @@ Monika/
 │       │   │   ├── instrument_identity.py
 │       │   │   ├── market_data_bus.py
 │       │   │   ├── news_impact_keywords.py
-│       │   │   ├── playbook_screener.py
 │       │   │   ├── session_info.py
 │       │   │   ├── swap_estimator.py
 │       │   │   ├── universe_discovery.py
@@ -2376,7 +2373,6 @@ Monika/
 │       │   │   ├── crypto_audit_ledger.py
 │       │   │   ├── journal_helper.py
 │       │   │   ├── pending_action.py
-│       │   │   ├── playbook_catalog_repository.py
 │       │   │   └── spill_store.py
 │       │   ├── __init__.py
 │       │   └── di_registry.py
@@ -3936,6 +3932,7 @@ Monika/
 │   │   │   │   └── test_workspace_chart_service.py
 │   │   │   ├── skills/
 │   │   │   │   ├── test_central_banks_framework.py
+│   │   │   │   ├── test_commit5_skills_and_linter.py
 │   │   │   │   ├── test_event_probability_playbook.py
 │   │   │   │   ├── test_event_probability_stress.py
 │   │   │   │   ├── test_loader.py
@@ -4778,18 +4775,6 @@ Monika/
 │   │   ├── check_sentiment.py
 │   │   ├── check_twitter.py
 │   │   └── verify_all_scrapers.py
-│   ├── empirical_alpha/
-│   │   ├── __init__.py
-│   │   ├── asset_pool_signals.py
-│   │   ├── baseline_signals.py
-│   │   ├── evaluator.py
-│   │   ├── metadata.py
-│   │   ├── multi_indicator_signals.py
-│   │   ├── omni_signals.py
-│   │   ├── session_signals.py
-│   │   ├── signals.py
-│   │   ├── targeted_signals.py
-│   │   └── ultra_signals.py
 │   ├── ops/
 │   │   └── sync_deep_history_mt5.py
 │   ├── research/
@@ -4801,7 +4786,6 @@ Monika/
 │   │   ├── find_robust_portfolio_alphas.py
 │   │   ├── generate_full_benchmark_dashboard.py
 │   │   ├── probe_frontier_models.py
-│   │   ├── scan_and_build_playbooks.py
 │   │   ├── simulate_ab_test_comparison.py
 │   │   ├── test_asset_native_alphas.py
 │   │   ├── test_institutional_alpha_2year.py
@@ -4816,7 +4800,6 @@ Monika/
 │   ├── benchmark_stage2_openrouter.py
 │   ├── bootstrap_strategy_evidence.py
 │   ├── build_curated_benchmark_fixtures.py
-│   ├── build_empirical_playbooks.py
 │   ├── capture_dashboard_screenshots.js
 │   ├── check_env_keys.py
 │   ├── cleanup_fvg_duplicates.py
@@ -4839,7 +4822,6 @@ Monika/
 │   ├── run_tests.bat
 │   ├── run_tests.sh
 │   ├── test_m15_playbooks.py
-│   ├── test_strict_edge.py
 │   ├── timesfm_sidecar.py
 │   ├── update_economic_calendar.py
 │   ├── ux_audit_baseline_scan.py
@@ -5028,4 +5010,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4528
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4511

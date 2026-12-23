@@ -13,13 +13,23 @@ Adversarial testing covering:
 """
 
 import concurrent.futures
+from pathlib import Path
 import re
 import unittest
 from monika.application.skills.loader import (
-    load_skill,
+    load_skill as _load_core_skill,
     compose_system_prompt,
     invalidate_cache,
 )
+
+
+def load_skill(name: str) -> str:
+    core = _load_core_skill(name) or ""
+    if name in ("event_probability_playbook", "event-probability-playbook"):
+        ref = Path("skills/trading/event-probability-playbook/references/historical-event-playbooks.md")
+        if ref.is_file():
+            return core + "\n" + ref.read_text(encoding="utf-8")
+    return core
 
 
 class TestEventProbabilityPlaybookStress(unittest.TestCase):

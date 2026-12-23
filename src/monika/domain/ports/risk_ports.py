@@ -298,31 +298,6 @@ class PatternSimilarityDataPort(Protocol):
 
 
 @runtime_checkable
-class PlaybookCatalogPort(Protocol):
-    """Pure domain port for reading and parsing trading playbook specifications."""
-
-    def get_playbooks_dir(self) -> Any:
-        """Return resolved playbook catalog directory path."""
-        ...
-
-    def set_playbooks_dir(self, custom_dir: Any) -> None:
-        """Override playbook catalog directory path."""
-        ...
-
-    def load_playbooks_for_symbol(self, symbol: str) -> list[Any]:
-        """Load playbook specifications matching symbol."""
-        ...
-
-    def load_reserve_playbooks(self, symbol: str | None = None) -> list[dict[str, Any]]:
-        """Load quantitative reserve catalog entries."""
-        ...
-
-    def parse_playbook_file(self, path: Any, expected_symbol: str) -> Any | None:
-        """Parse a single playbook markdown file."""
-        ...
-
-
-@runtime_checkable
 class AuditLedgerPort(Protocol):
     """Pure domain port for tamper-evident cryptographic audit ledger operations."""
 
@@ -375,7 +350,6 @@ _RISK_PORT_SLOTS: tuple[str, ...] = (
     "data_freshness_validator",
     "unified_threshold_calculator",
     "pattern_similarity_repository_factory",
-    "playbook_catalog_repository",
     "audit_ledger_factory",
 )
 
@@ -415,7 +389,6 @@ class RiskPortRegistry(metaclass=_RiskPortRegistryMeta):
     data_freshness_validator: Any | None = None
     unified_threshold_calculator: Any | None = None
     pattern_similarity_repository_factory: Any | None = None
-    playbook_catalog_repository: Any | None = None
     audit_ledger_factory: Any | None = None
 
     @classmethod
@@ -703,23 +676,6 @@ def get_default_pattern_similarity_repository(
     return None
 
 
-def register_playbook_catalog_repository(repo: Any) -> None:
-    """Register concrete PlaybookCatalogPort instance or factory from infrastructure layer."""
-    get_container().set_port("playbook_catalog_repository", repo)
-
-
-def get_default_playbook_catalog_repository() -> Any:
-    """Return registered PlaybookCatalogPort implementation or None."""
-    repo = get_container().get_port("playbook_catalog_repository")
-    if (
-        repo is not None
-        and (isinstance(repo, type) or callable(repo))
-        and not hasattr(repo, "load_playbooks_for_symbol")
-    ):
-        return repo()
-    return repo
-
-
 def register_audit_ledger(factory: Any) -> None:
     """Register cryptographic audit ledger factory or instance from infrastructure layer."""
     get_container().set_port("audit_ledger_factory", factory)
@@ -741,7 +697,6 @@ __all__ = [
     "DefaultTimesFMAlphaCalculator",
     "InstrumentRegistryProtocol",
     "PatternSimilarityDataPort",
-    "PlaybookCatalogPort",
     "RiskCollaborators",
     "RiskDataProviderProtocol",
     "RiskPortRegistry",
@@ -756,7 +711,6 @@ __all__ = [
     "get_default_evt_tail_calculator",
     "get_default_notifier",
     "get_default_pattern_similarity_repository",
-    "get_default_playbook_catalog_repository",
     "get_default_regime_classifier",
     "get_default_risk_data_provider",
     "get_default_session_factory",
@@ -774,7 +728,6 @@ __all__ = [
     "register_evt_tail_calculator",
     "register_notifier",
     "register_pattern_similarity_repository",
-    "register_playbook_catalog_repository",
     "register_regime_classifier",
     "register_risk_data_provider_factory",
     "register_risk_hook_emitter",

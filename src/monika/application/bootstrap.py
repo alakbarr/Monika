@@ -183,7 +183,6 @@ def build_application_container(
     from monika.core.container import ServiceContainer, get_container
     from monika.core.primitives.event_bus import get_event_bus
     from monika.core.telemetry.activity_logger import ActivityLogger
-    from monika.domain.market.playbook_screener import PlaybookRegistry
     from monika.domain.risk.approval_hub import ApprovalHub, configure_mandate_secret
     from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
 
@@ -236,7 +235,6 @@ def build_application_container(
 
     mt5_cls = bindings["MT5Client"]
     risk_repo_cls = bindings["SqlAlchemyRiskRepository"]
-    playbook_repo_cls = bindings["PlaybookCatalogRepository"]
 
     container.register_factory("mt5_client", lambda c: mt5_cls.get_instance(settings=c.get("settings", {})))
     initial_dry_run = bool((overrides or {}).get("dry_run", resolve_paper_trading_enabled(cfg)))
@@ -255,9 +253,6 @@ def build_application_container(
     )
     container.register_factory("position_sizer", _build_position_sizer)
     container.register_factory("risk_gate", _build_risk_gate)
-    container.register_factory("playbook_repository", lambda c: playbook_repo_cls())
-    PlaybookRegistry.register_default_repository_factory(lambda: playbook_repo_cls())
-    PlaybookRegistry.set_repository(playbook_repo_cls())
 
     def _build_execution_service(c: ServiceContainer) -> ExecutionService:
         return ExecutionService(
@@ -549,7 +544,6 @@ def ensure_risk_ports_registered(settings: dict | None = None) -> None:
             register_evt_tail_calculator,
             register_notifier,
             register_pattern_similarity_repository,
-            register_playbook_catalog_repository,
             register_regime_classifier,
             register_risk_data_provider_factory,
             register_risk_hook_emitter,
@@ -598,7 +592,6 @@ def ensure_risk_ports_registered(settings: dict | None = None) -> None:
                 session=session, settings=settings
             )
         )
-        register_playbook_catalog_repository(b["PlaybookCatalogRepository"]())
 
         bus = get_event_bus()
         bus.unsubscribe(BarClosedEvent, _on_bar_closed_snapshot)

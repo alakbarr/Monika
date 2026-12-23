@@ -9,7 +9,7 @@ from monika.infrastructure.database.models import Position, TradeTrigger, Techni
 from monika.application.execution.execution_service import ExecutionService, ExecutionResult
 from monika.infrastructure.ml.timesfm_engine import TimesFMEngine
 from monika.application.scheduler.trigger_checker import TriggerChecker
-from monika.application.skills.loader import get_dynamic_micro_skills, _SKILLS_DIR
+from monika.application.skills.loader import get_dynamic_micro_skills
 from monika.application.analysis.prompt.prompt_assembler import PromptAssembler
 from monika.application.analysis.stages.per_asset import PerAssetStage
 
@@ -123,57 +123,43 @@ class TestDynamicMicroSkills:
             if test_skill.exists():
                 test_skill.unlink()
 
-    def test_get_dynamic_micro_skills_regime_routing(self, tmp_path):
-        """Verify dynamic routing of micro-playbook when regime is passed."""
-        playbooks_dir = _SKILLS_DIR / "playbooks"
+    def test_get_dynamic_micro_skills_regime_routing(self, tmp_path, monkeypatch):
+        """Verify dynamic routing of runtime micro-playbook when regime is passed."""
+        monkeypatch.setenv("MONIKA_RUNTIME_DATA_DIR", str(tmp_path))
+        playbooks_dir = tmp_path / "runtime_skills" / "playbooks"
         playbooks_dir.mkdir(parents=True, exist_ok=True)
-        test_playbook = playbooks_dir / "gbpusd_trend_playbook.md"
-        try:
-            test_playbook.write_text("# GBPUSD Trend Playbook\nSpecific trend rules.", encoding="utf-8")
-            skills = get_dynamic_micro_skills("GBPUSD", {"regime": "trend"})
-            assert "gbpusd_trend_playbook" in skills
-        finally:
-            if test_playbook.exists():
-                test_playbook.unlink()
+        (playbooks_dir / "gbpusd_trend_playbook.md").write_text(
+            "# GBPUSD Trend Playbook\nSpecific trend rules.", encoding="utf-8"
+        )
+        skills = get_dynamic_micro_skills("GBPUSD", {"regime": "trend"})
+        assert "gbpusd_trend_playbook" in skills
 
-    def test_get_dynamic_micro_skills_regime_variation_matching(self, tmp_path):
+    def test_get_dynamic_micro_skills_regime_variation_matching(self, tmp_path, monkeypatch):
         """Verify dynamic routing matches 'trending' to 'trend_playbook'."""
-        playbooks_dir = _SKILLS_DIR / "playbooks"
+        monkeypatch.setenv("MONIKA_RUNTIME_DATA_DIR", str(tmp_path))
+        playbooks_dir = tmp_path / "runtime_skills" / "playbooks"
         playbooks_dir.mkdir(parents=True, exist_ok=True)
-        test_playbook = playbooks_dir / "usdjpy_trend_playbook.md"
-        try:
-            test_playbook.write_text("# USDJPY Trend Playbook", encoding="utf-8")
-            skills = get_dynamic_micro_skills("USDJPY", {"regime": "trending"})
-            assert "usdjpy_trend_playbook" in skills
-        finally:
-            if test_playbook.exists():
-                test_playbook.unlink()
+        (playbooks_dir / "usdjpy_trend_playbook.md").write_text("# USDJPY Trend Playbook", encoding="utf-8")
+        skills = get_dynamic_micro_skills("USDJPY", {"regime": "trending"})
+        assert "usdjpy_trend_playbook" in skills
 
-    def test_get_dynamic_micro_skills_range_variation_matching(self, tmp_path):
+    def test_get_dynamic_micro_skills_range_variation_matching(self, tmp_path, monkeypatch):
         """Verify dynamic routing matches 'range' to 'ranging_playbook'."""
-        playbooks_dir = _SKILLS_DIR / "playbooks"
+        monkeypatch.setenv("MONIKA_RUNTIME_DATA_DIR", str(tmp_path))
+        playbooks_dir = tmp_path / "runtime_skills" / "playbooks"
         playbooks_dir.mkdir(parents=True, exist_ok=True)
-        test_playbook = playbooks_dir / "eurusd_ranging_playbook.md"
-        try:
-            test_playbook.write_text("# EURUSD Ranging Playbook", encoding="utf-8")
-            skills = get_dynamic_micro_skills("EURUSD", {"regime": "range"})
-            assert "eurusd_ranging_playbook" in skills
-        finally:
-            if test_playbook.exists():
-                test_playbook.unlink()
+        (playbooks_dir / "eurusd_ranging_playbook.md").write_text("# EURUSD Ranging Playbook", encoding="utf-8")
+        skills = get_dynamic_micro_skills("EURUSD", {"regime": "range"})
+        assert "eurusd_ranging_playbook" in skills
 
-    def test_get_dynamic_micro_skills_compound_regime_matching(self, tmp_path):
+    def test_get_dynamic_micro_skills_compound_regime_matching(self, tmp_path, monkeypatch):
         """Verify compound regimes like 'STRONG_TREND' match base playbook 'trend_playbook'."""
-        playbooks_dir = _SKILLS_DIR / "playbooks"
+        monkeypatch.setenv("MONIKA_RUNTIME_DATA_DIR", str(tmp_path))
+        playbooks_dir = tmp_path / "runtime_skills" / "playbooks"
         playbooks_dir.mkdir(parents=True, exist_ok=True)
-        test_playbook = playbooks_dir / "gbpusd_trend_playbook.md"
-        try:
-            test_playbook.write_text("# GBPUSD Trend Playbook", encoding="utf-8")
-            skills = get_dynamic_micro_skills("GBPUSD", {"regime": "STRONG_TREND"})
-            assert "gbpusd_trend_playbook" in skills
-        finally:
-            if test_playbook.exists():
-                test_playbook.unlink()
+        (playbooks_dir / "gbpusd_trend_playbook.md").write_text("# GBPUSD Trend Playbook", encoding="utf-8")
+        skills = get_dynamic_micro_skills("GBPUSD", {"regime": "STRONG_TREND"})
+        assert "gbpusd_trend_playbook" in skills
 
     def test_prompt_assembler_tier_caching_and_regime(self):
         """Verify PromptAssembler passes detected_regime and maintains static prefix."""

@@ -152,7 +152,7 @@ def test_gemini_stream_parser_and_safety_blocks():
     assert _check_gemini_block({"candidates": [{"finishReason": "SAFETY"}]}) == "candidate_blocked:SAFETY"
     assert _check_gemini_block({"candidates": [{"finishReason": "STOP"}]}) is None
     assert GEMINI_THINKING_LEVEL_MAP["xhigh"] == "HIGH"
-    assert resolve_catalog_wire_model("gemini", "gemini-4") == "gemini-4-argon"
+    assert resolve_catalog_wire_model("gemini", "gemini-4") == "gemini-4-carbon"
 
 
 def test_gemini_sanitize_schema_handles_refs_allof_nullable_and_enums():

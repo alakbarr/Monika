@@ -396,7 +396,7 @@ def test_risk_gate_twelve_checks_approval_and_rejection(quant_engine):
         adr5d=0.00800,
         pos=0.92,  # Anti-chasing violation > 0.85
         equity=10000.0,
-        daily_drawdown_pct=3.5,  # Drawdown breach >= 3.0%
+        daily_drawdown_pct=4.5,  # Drawdown breach >= 4.0% SSOT
         vix=32.0,  # Crisis VIX > 30
         now_utc_str="2026-05-01T14:00:00Z",
     )

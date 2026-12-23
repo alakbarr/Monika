@@ -259,10 +259,3 @@ def test_paper_tracker_settings_resolution():
     assert isinstance(tracker.settings, dict)
     # Root settings must have at least trading or paper_trading section
     assert "trading" in tracker.settings or "paper_trading" in tracker.settings or len(tracker.settings) > 0
-
-
-def test_scripts_ultra_signals_import():
-    """Verify ultra_signals.py imports cleanly without ModuleNotFoundError."""
-    import scripts.empirical_alpha.ultra_signals as us
-
-    assert hasattr(us, "get_ultra_signal_universe")

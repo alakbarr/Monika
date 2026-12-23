@@ -145,7 +145,7 @@ def test_chat_compaction_all_branches() -> None:
 
     msgs_user_tail = msgs_asst_tail + [{"role": "user", "content": "next?"}]
     res_user = c_append.compact_history(msgs_user_tail)
-    assert res_user[-1]["role"] == "assistant" and res_user[-1]["_summary_boundary"] is True
+    assert res_user[-1]["role"] == "system" and res_user[-1]["_summary_boundary"] is True
 
     long_summary = c_append._summarize_assistant(
         "\n\nunrelated filler line\n"

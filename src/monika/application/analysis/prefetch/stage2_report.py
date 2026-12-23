@@ -478,57 +478,34 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
         except Exception as exc:
             logger.debug("Stage2Report session rollback skipped (primary path): %s", exc)
 
-    # Quantitative Playbook Signal Screener (Pillar 1: Institutional Screener)
+    # V5 Quantitative Strategy Catalog Signal Card (bounded <= 1,500 chars, max 3 active sleeves)
     try:
-        from monika.domain.market.playbook_screener import PlaybookScreener
+        from monika.application.analysis.strategies.registry import StrategyRegistry
 
-        h1_data = data.get("get_price_history_H1", {})
-        h1_bars = (
-            h1_data.get("bars", []) if isinstance(h1_data, dict) else (h1_data if isinstance(h1_data, list) else [])
-        )
-        if not h1_bars:
-            h4_data = data.get("get_price_history_H4", {})
-            h1_bars = (
-                h4_data.get("bars", []) if isinstance(h4_data, dict) else (h4_data if isinstance(h4_data, list) else [])
-            )
-
-        h1_tech = data.get("get_technical_indicators_H1", {})
-        h1_indicators = h1_tech.get("indicators", h1_tech) if isinstance(h1_tech, dict) else {}
-
-        macro_bias = None
-        if isinstance(data.get("get_fundamental_brief"), dict):
-            macro_bias = data.get("get_fundamental_brief", {}).get("macro_bias")
-
-        cooldown_set = set()
-        try:
-            from monika.application.analysis.memory.playbook_lifecycle import (
-                PlaybookLifecycleManager,
-                PlaybookState,
-            )
-
-            plm = PlaybookLifecycleManager()
-            for pb_name, pb_meta in plm.list_all_playbooks().items():
-                if getattr(pb_meta, "state", None) in (PlaybookState.STALE, PlaybookState.ARCHIVED):
-                    cooldown_set.add(pb_name)
-        except Exception as plm_err:
-            logger.debug(f"[{symbol}] Failed to read playbook cooldown state (non-fatal): {plm_err}")
-
-        screening_report = PlaybookScreener.screen(
-            symbol=symbol,
-            bars=h1_bars,
-            indicators=h1_indicators,
-            now_utc=now,
-            macro_regime=macro_bias,
-            cooldown_playbooks=cooldown_set,
-        )
-        data["playbook_screening"] = screening_report
-        if screening_report.active_signals:
-            data["active_playbook_id"] = screening_report.active_signals[0].playbook_name
-
-        lines.append(screening_report.format_for_prompt())
-        lines.append("")
-    except Exception as pb_screen_err:
-        logger.debug(f"[{symbol}] Playbook screener execution non-fatal: {pb_screen_err}")
+        sym_upper = str(symbol or "").upper()
+        matched_strats: list[str] = []
+        for sid in StrategyRegistry.list_strategies():
+            cls = StrategyRegistry.get_strategy(sid)
+            if cls is None:
+                continue
+            allowed = getattr(cls, "allowed_symbols", None) or getattr(cls, "symbols", None)
+            if allowed and sym_upper not in {str(s).upper() for s in allowed}:
+                continue
+            fam = str(getattr(cls, "factor_family", "quant"))
+            matched_strats.append(f"- {sid} (family={fam}, status=V5_ACTIVE)")
+            if len(matched_strats) >= 3:
+                break
+        if matched_strats:
+            card_lines = [
+                f"── V5 QUANT STRATEGY CATALOG ({sym_upper}, max 3) ──",
+                *matched_strats,
+            ]
+            card_text = "\n".join(card_lines)[:1500]
+            data["v5_strategy_catalog_signals"] = matched_strats
+            lines.append(card_text)
+            lines.append("")
+    except Exception as v5_cat_err:
+        logger.debug(f"[{symbol}] V5 StrategyCatalog summary non-fatal: {v5_cat_err}")
 
     lines.extend(_format_order_flow_microstructure_lines(symbol, data))
 

@@ -141,7 +141,7 @@ def test_configure_from_settings_filters_non_gemini_catalog(monkeypatch: pytest.
 
 def test_canonical_name_and_payload_token_estimator() -> None:
     assert canonical_gemini_model_name("models/gc/gemini:gemini-3.5-flash-high") == "gemini-3.5-flash"
-    assert canonical_gemini_model_name("gemini-4") == "gemini-4-argon"
+    assert canonical_gemini_model_name("gemini-4") == "gemini-4-carbon"
 
     huge_b64 = "A" * 2_000_000
     est_img = estimate_gemini_payload_tokens(

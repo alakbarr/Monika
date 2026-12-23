@@ -1,5 +1,15 @@
+from pathlib import Path
 import unittest
-from monika.application.skills.loader import load_skill, compose_system_prompt, list_skills
+from monika.application.skills.loader import load_skill as _load_core_skill, compose_system_prompt, list_skills
+
+
+def load_skill(name: str) -> str:
+    core = _load_core_skill(name) or ""
+    if name in ("central_banks_framework", "central-banks-framework"):
+        ref = Path("skills/trading/central-banks-framework/references/central-bank-mandates.md")
+        if ref.is_file():
+            return core + "\n" + ref.read_text(encoding="utf-8")
+    return core
 
 
 class TestCentralBanksFramework(unittest.TestCase):

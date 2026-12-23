@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -37,9 +36,7 @@ from monika.core.config.risk_defaults import (
     DEFAULT_MIN_RR_RATIO,
     DEFAULT_MIN_VERIFIABLE_CONFLUENCE,
 )
-from monika.domain.market.playbook_screener import PlaybookRegistry, PlaybookScreener
 from monika.infrastructure.llm.prompt_tiers import PromptCapacityTier
-from monika.infrastructure.storage.playbook_catalog_repository import PlaybookCatalogRepository
 
 
 def _make_h1_breakout_bars(base_price: float = 2640.0, count: int = 30) -> List[Dict[str, Any]]:
@@ -211,43 +208,6 @@ async def test_p3_skill_view_handler_records_usage_through_unified_runtime() -> 
     assert "references/intent_matrix.md" in out
     stats = get_skills_runtime().get_usage_stats()
     assert stats.get("intent-resolution", 0) >= 1
-
-
-def test_p3_playbook_legacy_unvalidated_disclosure_and_ascii() -> None:
-    """Catalog playbooks must fail-closed missing Sharpe to 0.0 and emit pure ASCII legacy warning."""
-    repo = PlaybookCatalogRepository()
-    pb_text = (
-        "---\n"
-        "name: test_legacy_pb\n"
-        "symbol: EURUSD\n"
-        "direction: BUY\n"
-        "archetype: london_expansion\n"
-        "sharpe_ratio: null\n"
-        "win_rate_pct: 58.0\n"
-        "profit_factor: 1.45\n"
-        "total_trades: 35\n"
-        "sl_atr_mult: 1.2\n"
-        "tp_atr_mult: 2.0\n"
-        "---\n"
-        "Test playbook body.\n"
-    )
-    spec = repo.parse_playbook_text(pb_text, "EURUSD")
-    assert spec is not None
-    assert spec.sharpe_ratio == pytest.approx(0.0)
-    assert spec.legacy_unvalidated is True
-
-    bars = _make_h1_breakout_bars(base_price=2640.0)
-    report = PlaybookScreener.screen(
-        symbol="XAUUSD",
-        bars=bars,
-        now_utc=datetime(2026, 10, 15, 8, 0, tzinfo=timezone.utc),
-        macro_regime="risk_on_bullish",
-    )
-    assert len(PlaybookRegistry.load_playbooks_for_symbol("XAUUSD")) >= 25
-    assert report.legacy_unvalidated_count >= 1
-    card = report.format_for_prompt()
-    assert "[LEGACY UNVALIDATED STATISTICAL PRIOR]" in card
-    card.encode("ascii", errors="strict")
 
 
 @pytest.mark.asyncio

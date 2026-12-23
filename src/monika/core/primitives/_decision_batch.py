@@ -139,6 +139,10 @@ def _extract_item_context(
     return detected_assets, currencies, full_text, t_sys, (str(prior) if prior else None)
 
 
+def _noul(inst: str, t: str, f: str) -> Noul:
+    return Noul(instructions=inst, criteria={"true": t, "false": f})
+
+
 def _build_news_item_questions(
     prefix: str,
     item_anchor: str,
@@ -163,25 +167,30 @@ def _build_news_item_questions(
             instructions=f"{anchor_pfx}Direct impact on inflation expectations:",
             criteria=_INFLATION_CRITERIA,
         ),
-        f"{prefix}is_fresh_catalyst": Noul(
+        f"{prefix}is_fresh_catalyst": _noul(
             f"{anchor_pfx}Does this introduce a genuinely new unpriced market catalyst?",
-            {"true": "New unpriced surprise/shift.", "false": "Recap, preview, or priced-in."},
+            "New unpriced surprise/shift.",
+            "Recap, preview, or priced-in.",
         ),
-        f"{prefix}is_deescalation": Noul(
+        f"{prefix}is_deescalation": _noul(
             f"{anchor_pfx}Does this signal de-escalation of active market/geopolitical tension?",
-            {"true": "Ceasefire, rollback, or relief.", "false": "Ongoing tension or routine."},
+            "Ceasefire, rollback, or relief.",
+            "Ongoing tension or routine.",
         ),
-        f"{prefix}is_risk_off": Noul(
+        f"{prefix}is_risk_off": _noul(
             f"{anchor_pfx}Does this trigger risk-off flight to safety?",
-            {"true": "Flight into USD/JPY/Gold/Treasuries.", "false": "Neutral, routine, or risk-on."},
+            "Flight into USD/JPY/Gold/Treasuries.",
+            "Neutral, routine, or risk-on.",
         ),
-        f"{prefix}is_risk_on": Noul(
+        f"{prefix}is_risk_on": _noul(
             f"{anchor_pfx}Does this trigger risk-on market optimism?",
-            {"true": "Stimulus/relief lifting risk assets.", "false": "Neutral, routine, or risk-off."},
+            "Stimulus/relief lifting risk assets.",
+            "Neutral, routine, or risk-off.",
         ),
-        f"{prefix}is_geopolitical_risk": Noul(
+        f"{prefix}is_geopolitical_risk": _noul(
             f"{anchor_pfx}Does this indicate active war, sanctions, or heightened geopolitical risk?",
-            {"true": "Conflict, chokepoint, or sanctions.", "false": "Routine diplomacy or macro data."},
+            "Conflict, chokepoint, or sanctions.",
+            "Routine diplomacy or macro data.",
         ),
         f"{prefix}key_asset_classes": Choice(
             instructions=f"{anchor_pfx}Primary asset class directly impacted:",

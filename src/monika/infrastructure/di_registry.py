@@ -401,7 +401,6 @@ def get_infra_runtime_bindings() -> dict[str, Any]:
         invoke_validated_json_with_repair,
     )
     from monika.infrastructure.storage.crypto_audit_ledger import CryptographicAuditLedger
-    from monika.infrastructure.storage.playbook_catalog_repository import PlaybookCatalogRepository
 
     async def ensure_db_tables() -> None:
         from monika.infrastructure.adapters import SqlAlchemyPersistenceAdapter
@@ -428,7 +427,6 @@ def get_infra_runtime_bindings() -> dict[str, Any]:
         "SqlAlchemyRiskRepository": SqlAlchemyRiskRepository,
         "HarnessExperienceRepository": HarnessExperienceRepository,
         "CryptographicAuditLedger": CryptographicAuditLedger,
-        "PlaybookCatalogRepository": PlaybookCatalogRepository,
         "get_notifier": get_notifier,
         "AgentNotifier": AgentNotifier,
         "get_client_for_task": get_client_for_task,

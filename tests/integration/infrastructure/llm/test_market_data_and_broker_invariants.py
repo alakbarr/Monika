@@ -40,7 +40,6 @@ from monika.infrastructure.providers.failover.slot_selector import resolve_slot_
 from monika.infrastructure.providers.typesafe_provider import TypeSafeProvider
 from monika.infrastructure.storage.journal_helper import format_dataview_journal, record_trade_to_workspace
 from monika.infrastructure.storage.pending_action import PendingActionManager, PendingActionStatus
-from monika.infrastructure.storage.playbook_catalog_repository import PlaybookCatalogRepository
 
 
 @pytest.mark.asyncio
@@ -236,11 +235,7 @@ async def test_position_repository_syncs_numeric_mirrors() -> None:
         await eng.dispose()
 
 
-def test_playbook_repo_and_alembic_no_relative_sqlite_fallback() -> None:
-    repo = PlaybookCatalogRepository()
-    pdir = repo.get_playbooks_dir()
-    assert pdir.is_absolute()
-    assert pdir.parts[-3:] == ("skills", "trading", "playbooks")
+def test_alembic_no_relative_sqlite_fallback() -> None:
     root = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
     ini_text = (root / "alembic.ini").read_text(encoding="utf-8")
     assert "sqlite+aiosqlite:///data/monika.db" not in ini_text

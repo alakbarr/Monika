@@ -27,7 +27,6 @@ from monika.infrastructure.storage.pending_action import (
     _extract_ticket,
     default_pending_dir,
 )
-from monika.infrastructure.storage.playbook_catalog_repository import PlaybookCatalogRepository
 from monika.infrastructure.storage.spill_store import (
     SpillStore,
     encode_safe_segment,
@@ -394,94 +393,6 @@ async def test_pending_action_full_coverage(tmp_path: Path, monkeypatch: pytest.
     a_old_loaded.updated_at = time.time() - 200000.0
     mgr._atomic_write_action(a_old_loaded)
     assert mgr.cleanup_old_actions(max_age_seconds=100.0) == 1
-
-
-def test_playbook_catalog_repository_full_coverage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("MONIKA_DATA_DIR", str(tmp_path / "data"))
-    repo = PlaybookCatalogRepository()
-    # Default dir resolves to REPO_ROOT/skills/trading/playbooks
-    default_dir = repo.get_playbooks_dir()
-    assert default_dir.name == "playbooks"
-
-    # Missing dir returns []
-    missing_repo = PlaybookCatalogRepository()
-    missing_repo._playbooks_dir = tmp_path / "missing_pb"
-    with patch("monika.core.paths.REPO_ROOT", tmp_path / "no_repo"):
-        assert missing_repo.load_playbooks_for_symbol("XAUUSD") == []
-        assert missing_repo.load_reserve_playbooks() == []
-
-    pb_dir = tmp_path / "pb"
-    pb_dir.mkdir()
-    repo.set_playbooks_dir(pb_dir)
-    assert repo.get_playbooks_dir() == pb_dir
-
-    # Static & runtime playbooks + parse failure skipped + cache hit
-    (pb_dir / "other_pb.md").write_text("ignored", encoding="utf-8")
-    (pb_dir / "xauusd_1.md").write_text(
-        "---\nname: pb1\nsymbol: XAUUSD\nprofit_factor: 2.1\nregime: trend\nwalk_forward_validated: true\nsharpe_ratio: 1.8\n---\nStop-Loss = 1.2x ATR\nTake-Profit = 3.0x ATR\nMax Holding = 12 bars\n",
-        encoding="utf-8",
-    )
-    (pb_dir / "xauusd_bad.md").write_text("---\nname: bad\n", encoding="utf-8")
-    rt_dir = tmp_path / "data" / "runtime_playbooks"
-    rt_dir.mkdir(parents=True)
-    (rt_dir / "other_rt.md").write_text("ignored", encoding="utf-8")
-    (rt_dir / "xauusd_2.md").write_text(
-        "---\nname: pb2\nsymbol: XAUUSD\nprofit_factor: 1.5\nregime: range\nlegacy_unvalidated: false\n---\nset at 2.0x ATR\nplaced at 4.0x ATR\nwithin 10 bars\n",
-        encoding="utf-8",
-    )
-    with patch("monika.core.paths.get_runtime_playbooks_dir", return_value=rt_dir):
-        with patch.object(
-            repo,
-            "parse_playbook_file",
-            side_effect=[
-                repo.parse_playbook_file(pb_dir / "xauusd_1.md", "XAUUSD"),
-                RuntimeError("parse boom"),
-                repo.parse_playbook_file(rt_dir / "xauusd_2.md", "XAUUSD"),
-            ],
-        ):
-            specs = repo.load_playbooks_for_symbol("xauusd")
-            assert len(specs) == 2
-            # Cache hit
-            assert repo.load_playbooks_for_symbol("XAUUSD") is specs
-
-        # Also test when parse_playbook_file returns None
-        repo._cached_specs.clear()
-        with patch.object(repo, "parse_playbook_file", return_value=None):
-            assert repo.load_playbooks_for_symbol("XAUUSD") == []
-
-    # Also test when runtime playbooks dir doesn't exist
-    repo._cached_specs.clear()
-    with patch("monika.core.paths.get_runtime_playbooks_dir", return_value=tmp_path / "missing_rt_dir"):
-        assert len(repo.load_playbooks_for_symbol("XAUUSD")) >= 1
-
-    # parse_playbook_text edge branches (non-dict YAML falls back to line parser)
-    assert repo.parse_playbook_text("no frontmatter", "XAUUSD") is None
-    assert repo.parse_playbook_text("---\nonly one fence", "XAUUSD") is None
-    assert repo.parse_playbook_text("---\njust a yaml string\n---\nbody\n", "XAUUSD") is not None
-    # YAML error -> fallback key:value parser (including comment & blank lines) + symbol mismatch
-    fallback_yaml = "---\n# comment\n\nbadline\nname: fb\n: [unclosed\nsymbol: EURUSD\n---\nbody\n"
-    assert repo.parse_playbook_text(fallback_yaml, "XAUUSD") is None
-
-    # Regimes, NaN/Inf/bad float/int, legacy_unvalidated=true
-    for reg, legacy_flag in (
-        ("breakout", "true"),
-        ("volatile", "false"),
-        ("custom_reg", "maybe"),
-    ):
-        txt = f"---\nname: p\nsymbol: XAUUSD\nprofit_factor: nan\nmax_drawdown_pct: bad\nregime: {reg}\nlegacy_unvalidated: {legacy_flag}\n---\nMax Holding = bad bars\nwithin bad bars\n"
-        sp = repo.parse_playbook_text(txt, "XAUUSD")
-        assert sp is not None
-
-    # Reserve catalog branches
-    (pb_dir / "reserve_catalog.json").write_text(
-        json.dumps({"XAUUSD": [{"name": "r1"}], "BAD": "not-list", "EURUSD": [{"name": "r2"}]}),
-        encoding="utf-8",
-    )
-    assert len(repo.load_reserve_playbooks("XAUUSD")) == 1
-    assert repo.load_reserve_playbooks("BAD") == []
-    assert len(repo.load_reserve_playbooks()) == 2
-    (pb_dir / "reserve_catalog.json").write_text("{corrupt", encoding="utf-8")
-    assert repo.load_reserve_playbooks() == []
 
 
 def test_spill_store_full_coverage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

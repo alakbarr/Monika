@@ -361,17 +361,17 @@ async def test_news_classification_system_prompt_elevation_and_prefix_invariance
 
     assert len(captured_calls) == 5
 
-    # 1. System prompt length >= 16,500 chars (~4,125 tokens) for Gemini 4,096 threshold
+    # 1. System prompt stays slim (no 21.6KB trading anchor bloat) while keeping prefix invariance
     for call in captured_calls:
         sys_p = call["system_prompt"]
         assert sys_p is not None
-        assert len(sys_p) >= 16500, f"Expected system prompt >= 16500 chars, got {len(sys_p)}"
+        assert len(sys_p) >= 2000, f"Expected substantial news taxonomy prompt, got {len(sys_p)}"
         assert "=== MONIKA FINANCIAL TAXONOMY & NEWS IMPACT CLASSIFICATION ONTOLOGY ===" in sys_p
 
-    # 2. Characters 0..4000 of system prompt are 100% byte-identical across all 5 requests
-    base_sys_prefix = captured_calls[0]["system_prompt"][:4000]
+    # 2. Prefix of system prompt is 100% byte-identical across all 5 requests
+    base_sys_prefix = captured_calls[0]["system_prompt"][:2000]
     for i in range(1, 5):
-        assert captured_calls[i]["system_prompt"][:4000] == base_sys_prefix
+        assert captured_calls[i]["system_prompt"][:2000] == base_sys_prefix
 
     # 3. User prompt isolates volatile <runtime_metadata> at the tail
     for call in captured_calls:

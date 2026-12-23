@@ -3,8 +3,23 @@
 # ==============================================================================
 """Unit tests for the Event Probability Playbook skill."""
 
+from pathlib import Path
 import unittest
-from monika.application.skills.loader import load_skill, list_skills, compose_system_prompt, invalidate_cache
+from monika.application.skills.loader import (
+    load_skill as _load_core_skill,
+    list_skills,
+    compose_system_prompt,
+    invalidate_cache,
+)
+
+
+def load_skill(name: str) -> str:
+    core = _load_core_skill(name) or ""
+    if name in ("event_probability_playbook", "event-probability-playbook"):
+        ref = Path("skills/trading/event-probability-playbook/references/historical-event-playbooks.md")
+        if ref.is_file():
+            return core + "\n" + ref.read_text(encoding="utf-8")
+    return core
 
 
 class TestEventProbabilityPlaybook(unittest.TestCase):

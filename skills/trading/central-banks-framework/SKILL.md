@@ -2,7 +2,7 @@
 name: central-banks-framework
 description: "Core SOP for Fed, ECB, BoE, BoJ, and RBA reaction functions and FX transmission."
 category: TRADING
-version: 2.0.0
+version: 1.0.0
 platforms: [windows, linux, macos]
 tags: [central_banks, monetary_policy, fomc, ecb, boe, boj, rba, macro, yields, suku_bunga, interest_rate, fed]
 ---

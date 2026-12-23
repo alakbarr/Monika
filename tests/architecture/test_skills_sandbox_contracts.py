@@ -41,8 +41,8 @@ def test_curator_protects_all_17_general_skills_and_skips_playbooks_and_referenc
     assert skill_md.exists()
 
 
-def test_240_micro_playbooks_indexed_without_tier1_prompt_bloat():
-    """Playbooks directory is indexed on-demand via SkillsHub without bloating Tier 1 system prompt indices."""
+def test_v5_catalog_and_crystallized_skills_without_tier1_bloat():
+    """Legacy 240 static playbooks are sunset; Tier-1 prompt indices stay compact and crystallized skills load on demand."""
     runtime = UnifiedSkillsRuntime()
     hub = runtime.hub
     assert isinstance(hub, SkillsHub)
@@ -53,19 +53,11 @@ def test_240_micro_playbooks_indexed_without_tier1_prompt_bloat():
     compact_index = runtime.get_compact_prompt_index(max_skills=16, domain_profile="trading")
     assert len(compact_index) < 5000
 
-    aud_pbs = hub.list_playbooks(symbol="AUDUSD", limit=20)
-    assert len(aud_pbs) >= 1
-    first_pb_name = aud_pbs[0]["name"]
-
-    ok, content = hub.view_skill(first_pb_name, session_id="phase4_test_session")
-    assert ok is True
-    assert "AUDUSD" in content.upper()
-
-    pb_index = runtime.get_playbook_index(symbol="AUDUSD", max_playbooks=4)
-    assert first_pb_name in pb_index
-
-    micro_selected = runtime.select_micro_skills("AUDUSD", context={"regime": "mean_reverting"})
-    assert any(pb["name"] in micro_selected for pb in aud_pbs)
+    # Legacy 240 static in-sample playbooks are removed (Opsi A consolidation to V5 StrategyCatalog)
+    pb_dir = Path("skills/trading/playbooks")
+    assert not pb_dir.exists() or not list(pb_dir.glob("*.md"))
+    # Runtime crystallized skills remain discoverable on demand
+    assert Path("skills/crystallized/mt5_slippage_defense/SKILL.md").is_file()
 
 
 @pytest.mark.asyncio

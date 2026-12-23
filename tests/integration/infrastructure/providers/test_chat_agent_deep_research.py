@@ -168,8 +168,8 @@ async def test_is_macro_event_query_and_inject_macro_playbooks():
         assert "## AUTHORITATIVE MARKET DYNAMICS FRAMEWORK" in injected_str
         assert "ACTIVATED SPECIALIZATION SKILL: EVENT-PROBABILITY-PLAYBOOK" not in injected_str
         assert "ACTIVATED SPECIALIZATION SKILL: CENTRAL-BANKS-FRAMEWORK" not in injected_str
-        # Verify content from R1 playbook is present
-        assert "PROTOKOL THINKING FLOW 5 TAHAP" in injected_str or "THINKING FLOW" in injected_str.upper()
+        # Verify content from progressive slim event-probability-playbook Core SOP is present
+        assert "5-Stage Core Protocol" in injected_str or "THINKING FLOW" in injected_str.upper()
 
         # Idempotency check for string
         double_injected_str = agent._inject_macro_playbooks(injected_str)

@@ -246,7 +246,7 @@ async def test_anthropic_and_gemini_run_tool_agent_apply_kwargs() -> None:
 
     gen_cfg = captured_gem.get("generationConfig", {})
     assert gen_cfg.get("maxOutputTokens") == 2048
-    assert gen_cfg.get("temperature") == 0.25
+    assert "temperature" not in gen_cfg
 
 
 @pytest.mark.asyncio

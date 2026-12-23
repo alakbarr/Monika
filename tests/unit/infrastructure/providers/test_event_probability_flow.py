@@ -217,12 +217,11 @@ class TestInjectMacroPlaybooks:
             assert "## AUTHORITATIVE EVENT PROBABILITY PLAYBOOK" in injected
             assert "## AUTHORITATIVE MARKET DYNAMICS FRAMEWORK" in injected
 
-            # Verify core sections from event_probability_playbook.md
-            assert "5-STAGE THINKING FLOW PROTOCOL" in injected or "PROTOKOL THINKING FLOW 5 TAHAP" in injected
-            assert "HISTORICAL PRECEDENT" in injected or "PUSTAKA PRESEDEN" in injected
-            assert "1994 Greenspan Preemptive Strike" in injected
-            assert "2013 Bernanke" in injected
-            assert "INSTITUTIONAL" in injected or "TEMPLATE OUTPUT" in injected
+            # Verify core sections from progressive slim event_probability_playbook SKILL.md
+            assert "5-Stage Core Protocol" in injected
+            assert "Priced-In Asymmetry Test" in injected
+            assert "references/historical-event-playbooks.md" in injected
+            assert "±15m" in injected
 
     def test_inject_macro_playbooks_tuple_format(self):
         with patch("monika.application.agent.chat_agent.get_client_for_task"):

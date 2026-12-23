@@ -163,14 +163,12 @@ def _register_test_ports() -> None:
     global _INFRA_PORTS_REGISTERED_ONCE
     from monika.application.bootstrap import ensure_infra_ports_registered, register_canonical_ports_in_container
     from monika.core.container import get_container
-    from monika.domain.market.playbook_screener import PlaybookRegistry
     from monika.domain.ports import (
         register_data_freshness_validator,
         register_event_publisher,
         register_evidence_store_factory,
         register_notifier,
         register_pattern_similarity_repository,
-        register_playbook_catalog_repository,
         register_risk_data_provider_factory,
         register_session_factory,
         register_suspended_symbols_provider,
@@ -219,11 +217,6 @@ def _register_test_ports() -> None:
 
         return PaperTracker(settings)
 
-    def _playbook_repo_factory():
-        from monika.infrastructure.storage.playbook_catalog_repository import PlaybookCatalogRepository
-
-        return PlaybookCatalogRepository()
-
     register_evidence_store_factory(_evidence_store_factory)
     register_notifier(_test_notifier_factory)
     register_event_publisher(_event_publisher_proxy)
@@ -232,12 +225,10 @@ def _register_test_ports() -> None:
     register_pattern_similarity_repository(_pattern_similarity_factory)
     register_data_freshness_validator(_freshness_validator)
     register_suspended_symbols_provider(_suspended_provider)
-    PlaybookRegistry.register_default_repository_factory(_playbook_repo_factory)
-    register_playbook_catalog_repository(_playbook_repo_factory)
 
 
 def _ensure_lazy_test_ports() -> None:
-    """Wire FactorRegistry, PlaybookRegistry, and baseline domain ports only for modules already loaded."""
+    """Wire FactorRegistry and baseline domain ports only for modules already loaded."""
     if "monika.domain.indicators.alpha_zoo.registry" in sys.modules:
         from monika.domain.indicators.alpha_zoo.registry import FactorRegistry
 
@@ -245,14 +236,6 @@ def _ensure_lazy_test_ports() -> None:
             from monika.infrastructure.adapters.auth_mcp_adapter import FileAlphaCatalogAdapter
 
             FactorRegistry.configure_catalog_port(FileAlphaCatalogAdapter())
-
-    if "monika.domain.market._playbook_models" in sys.modules:
-        from monika.domain.market._playbook_models import PlaybookRegistry
-
-        if PlaybookRegistry._repository is None:
-            from monika.infrastructure.storage.playbook_catalog_repository import PlaybookCatalogRepository
-
-            PlaybookRegistry.set_repository(PlaybookCatalogRepository())
 
     if (
         "monika.domain.ports.risk_ports" in sys.modules

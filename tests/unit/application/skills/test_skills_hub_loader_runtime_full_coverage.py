@@ -493,39 +493,8 @@ def test_skills_hub_nonlist_tags_and_loader_full_coverage(tmp_path: Path, monkey
     assert "crypto_analysis" in loader_mod.get_dynamic_micro_skills("BTCUSD")
     assert "commodity_analysis" in loader_mod.get_dynamic_micro_skills("XAUUSD")
     assert "emerging-markets-idr" in loader_mod.get_dynamic_micro_skills("USDIDR")
-    assert "eurusd_trending_playbook" in loader_mod.get_dynamic_micro_skills(
-        "EURUSD", context={"active_playbook": "eurusd_trending_playbook"}
-    )
-    assert "eurusd_trending_playbook" in loader_mod.get_dynamic_micro_skills("EURUSD", context={"regime": "trend"})
     assert "adjudication_framework" in loader_mod.get_dynamic_micro_skills(
         "EURUSD", context={"active_playbook": "nonexistent_pb"}
-    )
-
-    from monika.domain.market import playbook_screener
-
-    spec_list = [
-        SimpleNamespace(name="pb_trend", regime="trending"),
-        SimpleNamespace(name="pb_range", regime="mean_reverting"),
-        SimpleNamespace(name="pb_break", regime="breakout"),
-        SimpleNamespace(name="pb_vol", regime="high_volatility"),
-        SimpleNamespace(name="pb_comp", regime="low_volatility"),
-    ]
-    monkeypatch.setattr(playbook_screener.PlaybookRegistry, "load_playbooks_for_symbol", lambda s: spec_list)
-    assert "pb_trend" in loader_mod.get_dynamic_micro_skills("AUDUSD", context={"regime": "trend_up"})
-    assert "pb_range" in loader_mod.get_dynamic_micro_skills("AUDUSD", context={"regime": "range_chop"})
-    assert "adjudication_framework" in loader_mod.get_dynamic_micro_skills("AUDUSD", context={"regime": "scalping"})
-    assert "adjudication_framework" in loader_mod.get_dynamic_micro_skills("AUDUSD", context={"regime": "fade"})
-    assert "adjudication_framework" in loader_mod.get_dynamic_micro_skills("AUDUSD", context={"regime": "unmatched_x"})
-    assert "pb_break" in loader_mod.get_dynamic_micro_skills("AUDUSD", context={"regime": "break"})
-    assert "pb_vol" in loader_mod.get_dynamic_micro_skills("AUDUSD", context={"regime": "volatil"})
-    assert "pb_comp" in loader_mod.get_dynamic_micro_skills("AUDUSD", context={"regime": "compress"})
-    assert "adjudication_framework" in loader_mod.get_dynamic_micro_skills("AUDUSD", context={"regime": "fade"})
-    assert "adjudication_framework" in loader_mod.get_dynamic_micro_skills("AUDUSD", context={"regime": "unmatched_x"})
-
-    monkeypatch.setattr(
-        playbook_screener.PlaybookRegistry,
-        "load_playbooks_for_symbol",
-        lambda s: (_ for _ in ()).throw(RuntimeError("reg err")),
     )
     assert "adjudication_framework" in loader_mod.get_dynamic_micro_skills("EURUSD", context={"regime": "quiet"})
 
