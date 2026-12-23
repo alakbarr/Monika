@@ -1,3 +1,4 @@
+import inspect
 import logging
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -5,6 +6,7 @@ from typing import Any, Optional
 
 from monika.application.analysis.memory.alpha_calculator import AlphaCalculator
 from monika.application.analysis.memory.reflector import TradeReflector
+from monika.core.container import get_container
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.memory_store_port import get_memory_store_port
 from monika.domain.ports.runtime_ports import commit_session
@@ -15,7 +17,7 @@ logger = logging.getLogger(__name__)
 class OutcomeLinker:
     """Menghubungkan outcome (real/hypothetical) dengan keputusan awal, lalu memicu refleksi."""
 
-    def __init__(self, settings: Optional[dict] = None):
+    def __init__(self, settings: Optional[dict] = None, bg_review: Optional[Any] = None):
         self.settings = settings or {}
         self.reflector = TradeReflector(settings)
         try:
@@ -29,15 +31,33 @@ class OutcomeLinker:
             self.lifecycle_manager = None
             self.crystallizer = None
 
+        self.bg_review = bg_review if bg_review is not None else self._resolve_bg_review()
+
+    def _resolve_bg_review(self) -> Optional[Any]:
+        """Prefer the DI-registered singleton engine; lazily create one only if none is registered."""
         try:
+            shared = get_container().get("background_review_engine")
+            if shared is not None:
+                return shared
             from monika.application.analysis.memory.background_review import BackgroundReviewEngine
 
-            self.bg_review = BackgroundReviewEngine(
+            return BackgroundReviewEngine(
                 settings=self.settings, reflector=self.reflector, crystallizer=self.crystallizer
             )
         except Exception as bg_err:
-            logger.debug(f"Failed to initialize BackgroundReviewEngine in OutcomeLinker: {bg_err}")
-            self.bg_review = None
+            logger.debug(f"Failed to resolve BackgroundReviewEngine in OutcomeLinker: {bg_err}")
+            return None
+
+    @staticmethod
+    async def _rollback_scope(session: Any, savepoint: Any) -> None:
+        """Roll back only the linker's SAVEPOINT; never the caller's outer close transaction."""
+        try:
+            if savepoint is None:
+                await session.rollback()
+            elif savepoint.is_active:
+                await savepoint.rollback()
+        except Exception as rb_err:
+            logger.debug(f"OutcomeLinker rollback scope failed: {rb_err}")
 
     async def process_closed_position(
         self,
@@ -51,7 +71,42 @@ class OutcomeLinker:
         asset_return_pct: Optional[float] = None,
         defer_reflection: bool = False,
     ):
-        """Dipanggil saat trade benar-benar ditutup (Real/Paper Trade yang dieksekusi)."""
+        """Dipanggil saat trade benar-benar ditutup; kegagalan hanya me-rollback SAVEPOINT milik linker."""
+        if not analysis_id:
+            return
+        begin_nested = getattr(session, "begin_nested", None)
+        savepoint: Any = None
+        try:
+            sp_cand = begin_nested() if callable(begin_nested) else None
+            savepoint = await sp_cand if inspect.isawaitable(sp_cand) else sp_cand
+            await self._apply_closed_position(
+                session,
+                analysis_id,
+                pnl,
+                holding_hours,
+                exit_reason,
+                entry_time,
+                exit_time,
+                asset_return_pct,
+                defer_reflection,
+            )
+            if savepoint is not None and savepoint.is_active:
+                await savepoint.commit()
+        except Exception:
+            await self._rollback_scope(session, savepoint)
+
+    async def _apply_closed_position(
+        self,
+        session: Any,
+        analysis_id: int,
+        pnl: float,
+        holding_hours: float,
+        exit_reason: str,
+        entry_time: Optional[datetime],
+        exit_time: Optional[datetime],
+        asset_return_pct: Optional[float],
+        defer_reflection: bool,
+    ):
         try:
             # Cari log pending berdasarkan analysis_id
             if not analysis_id:
@@ -183,7 +238,7 @@ class OutcomeLinker:
 
         except Exception as e:
             logger.error(f"Error di process_closed_position: {e}")
-            await session.rollback()
+            raise
 
     async def process_paper_whatifs(self, session: Any):
         """

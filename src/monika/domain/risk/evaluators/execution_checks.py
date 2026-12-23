@@ -1,10 +1,4 @@
-# ==============================================================================
-# File: domain/risk/evaluators/execution_checks.py
-# ==============================================================================
-
-"""
-Order, position sizing, spread, duplicate, and loss cooldown checks for RiskGate.
-"""
+"""Order, position sizing, spread, duplicate, and loss cooldown checks for RiskGate."""
 
 from __future__ import annotations
 
@@ -30,6 +24,12 @@ from monika.domain.risk.evaluators._council_risk_helpers import (
     validate_council_spread_to_tp,
 )
 from monika.domain.risk.evaluators.base import RiskEvaluatorBase, get_trading_day_start
+from monika.domain.risk.evaluators.dual_track import (
+    check_hybrid_concurrent,
+    check_hybrid_daily_trades,
+    hybrid_track,
+    track_cap_configured,
+)
 from monika.domain.risk.position_sizing import SizingResult
 from monika.domain.risk.spread_limits import DEFAULT_SYMBOL_MAX_SPREAD_POINTS as DEFAULT_SYMBOL_MAX_SPREAD_POINTS
 
@@ -197,6 +197,8 @@ class RiskExecutionChecks(RiskEvaluatorBase):
         session: Any,
         is_backtest: bool = False,
         is_paper: bool | None = None,
+        source_strategy_id: str | None = None,
+        decision_source: str | None = None,
     ) -> tuple[bool, str]:
         """Hard limit: max N trades per day regardless of other conditions"""
         if is_backtest:
@@ -208,29 +210,16 @@ class RiskExecutionChecks(RiskEvaluatorBase):
         repo = self._resolve_risk_provider(session)
         if repo is None:
             return False, "Daily trade count unverifiable: RiskDataProvider unavailable (fail-closed)"
-
-        live_today, paper_today = await repo.count_daily_positions_and_paper_trades(
+        return await check_hybrid_daily_trades(
+            repo,
+            session,
+            settings,
+            is_paper=self._resolve_is_paper(is_paper),
             today_start=today_start,
             today_end=today_end,
-            session=session,
+            source_strategy_id=source_strategy_id,
+            decision_source=decision_source,
         )
-
-        is_paper = self._resolve_is_paper(is_paper)
-        today_trades = paper_today if is_paper else live_today
-        trade_label = "paper" if is_paper else "live"
-
-        max_daily_trades = settings.get("trading", {}).get("risk", {}).get("max_daily_trades", 3)
-        logger.debug(
-            f"Daily trade count ({trade_label}): live_positions_today={live_today}, "
-            f"paper_trades_today={paper_today}, effective_count={today_trades}/{max_daily_trades}"
-        )
-
-        if today_trades >= max_daily_trades:
-            return (
-                False,
-                f"Daily {trade_label} trade limit reached: {today_trades}/{max_daily_trades} trades opened today.",
-            )
-        return (True, f"daily_{trade_label}_trades={today_trades}/{max_daily_trades}")
 
     async def check_sizing_valid(self, sizing: SizingResult) -> tuple[bool, str]:
         """Validasi bahwa position sizing sebelumnya (engine) telah sukses."""
@@ -502,11 +491,19 @@ class RiskExecutionChecks(RiskEvaluatorBase):
     ) -> tuple[bool, str]:
         """Pastikan batas maksimal posisi terbuka global dan per-leg belum terlewati."""
         max_concurrent = int(getattr(self._host(), "max_concurrent", 5))
-        risk_cfg = self._host_settings().get("trading", {}).get("risk", {})
+        settings = self._host_settings()
+        risk_cfg = settings.get("trading", {}).get("risk", {})
+        track = hybrid_track(settings, source_strategy_id, decision_source)
+        need_track_cap = track is not None and track_cap_configured(risk_cfg, track, "concurrent")
         if simulated_positions is not None:
             count = len(simulated_positions)
             if count >= max_concurrent:
                 return False, f"Max concurrent positions reached (simulated): {count}/{max_concurrent}"
+            ok_t, reason_t = check_hybrid_concurrent(
+                settings, simulated_positions, source_strategy_id=source_strategy_id, decision_source=decision_source
+            )
+            if not ok_t:
+                return False, reason_t
             ok_leg, reason_leg = check_per_leg_position_cap(
                 simulated_positions,
                 source_strategy_id=source_strategy_id,
@@ -545,18 +542,26 @@ class RiskExecutionChecks(RiskEvaluatorBase):
                 f"Max concurrent exposure reached: {total_exposure}/{max_concurrent} "
                 f"(open={count}, pending={pending_count})"
             )
-        if classify_engine_leg(source_strategy_id, decision_source, symbol=symbol) != "default":
-            open_rows = await repo.get_open_positions_detailed(is_paper=is_paper, session=session)
-            pending_rows = list(snap.get("pending_rows") or [])
-            ok_leg, reason_leg = check_per_leg_position_cap(
-                list(open_rows) + pending_rows,
-                source_strategy_id=source_strategy_id,
-                decision_source=decision_source,
-                symbol=symbol,
-                risk_cfg=risk_cfg,
+        need_leg_cap = classify_engine_leg(source_strategy_id, decision_source, symbol=symbol) != "default"
+        if need_leg_cap or (need_track_cap and track is not None):
+            all_rows = list(await repo.get_open_positions_detailed(is_paper=is_paper, session=session)) + list(
+                snap.get("pending_rows") or []
             )
-            if not ok_leg:
-                return False, reason_leg
+            ok_t, reason_t = check_hybrid_concurrent(
+                settings, all_rows, source_strategy_id=source_strategy_id, decision_source=decision_source
+            )
+            if not ok_t:
+                return False, reason_t
+            if need_leg_cap:
+                ok_leg, reason_leg = check_per_leg_position_cap(
+                    all_rows,
+                    source_strategy_id=source_strategy_id,
+                    decision_source=decision_source,
+                    symbol=symbol,
+                    risk_cfg=risk_cfg,
+                )
+                if not ok_leg:
+                    return False, reason_leg
         return True, f"open_positions={count}, pending={pending_count}, total={total_exposure}/{max_concurrent}"
 
     async def check_no_duplicate(

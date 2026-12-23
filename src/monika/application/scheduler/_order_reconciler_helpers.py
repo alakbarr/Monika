@@ -9,6 +9,7 @@ from datetime import timezone
 import logging
 from typing import Any, Dict, List, Mapping, Optional
 
+from monika.application.analysis.memory._outbox_enqueue_helper import enqueue_position_close_safe
 from monika.domain.entities.payload_contracts import (
     OrderReconcileStats,
     PositionReconcileStats,
@@ -447,6 +448,9 @@ async def reconcile_positions(
                     await record_live_closed_position_learning(
                         session, related_analysis, db_pos, claimed_close=claimed_close
                     )
+                    if claimed_close:
+                        ex_reason = getattr(db_pos, "exit_reason", None) or "external_terminal_close"
+                        await enqueue_position_close_safe(db_pos, "order_reconciler", ex_reason, tx=session)
             except Exception as out_err:
                 _or_mod.logger.debug(f"[OrderReconciler] TradeOutcome creation error: {out_err}")
 

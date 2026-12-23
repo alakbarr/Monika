@@ -328,8 +328,9 @@ class RiskRepositoryPort(RiskDataProviderProtocol, DailyNewEntryHeatPort, Protoc
         today_start: datetime,
         today_end: datetime,
         session: Any | None = None,
+        track: str | None = None,
     ) -> tuple[int, int]:
-        """Return (live_positions_today, filled_paper_trades_today) within trading day window."""
+        """Return (live_positions_today, filled_paper_trades_today); ``track`` scopes to quant/ai."""
         ...
 
     async def get_active_exposure_snapshot(

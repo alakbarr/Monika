@@ -16,6 +16,7 @@ from datetime import datetime, timezone, UTC
 from typing import Any, Optional, Protocol
 
 import monika.core.primitives.clock as clock
+from monika.application.analysis.memory._outbox_enqueue_helper import enqueue_trade_close_outbox_safe
 from monika.core.config.settings import get_paper_trading_config
 from monika.core.container import get_container
 from monika.core.risk.trailing_math import parse_trailing_override
@@ -409,6 +410,29 @@ class PaperPositionBook:
         except Exception as d_err:
             logger.debug(f"[PAPER] StrategyDecayMonitor record error: {d_err}")
 
+    async def _enqueue_close_outbox(self, session: object, trade: PaperTradeView) -> None:
+        """Atomically enqueue the durable learning event inside the caller's open close transaction."""
+        verified = getattr(trade, "accounting_status", None) in (None, "ok")
+        await enqueue_trade_close_outbox_safe(
+            is_paper=True,
+            entity_id=trade.id,
+            symbol=trade.symbol,
+            close_path="paper_position_book",
+            exit_reason=trade.exit_reason,
+            close_seq=1 if trade.exit_reason == "partial_tp" else 0,
+            direction=trade.direction,
+            entry_price=trade.entry_price,
+            exit_price=trade.exit_price,
+            pnl_usd=getattr(trade, "pnl_usd", None) if verified else None,
+            pnl_pct=trade.pnl_pct if verified else None,
+            source_strategy_id=trade.source_strategy_id,
+            decision_source=trade.decision_source,
+            analysis_id=trade.analysis_id,
+            paper_trade_id=trade.id,
+            closed_at=trade.closed_at,
+            tx=session,
+        )
+
     async def record_post_close_outcomes(
         self,
         session: object,
@@ -417,6 +441,7 @@ class PaperPositionBook:
         use_savepoints_for_all: bool = False,
     ) -> None:
         """Run factor attribution, trade autopsy, decay tracking, and OutcomeLinker after trade closure."""
+        await self._enqueue_close_outbox(session, trade)
         factor_fn = self._host._record_factor_outcomes if self._host is not None else self.record_factor_outcomes
         decay_fn = self._host._record_decay_outcome if self._host is not None else self.record_decay_outcome
 

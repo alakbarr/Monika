@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 import logging
 from typing import Any, AsyncContextManager, Optional
 
+from monika.application.analysis.memory._outbox_enqueue_helper import enqueue_position_close_safe
 from monika.application.scheduler._guardian_threat_friday import (
     check_friday_close_protection as _check_friday_close_protection_helper,
     evaluate_and_handle_threats as _evaluate_and_handle_threats_helper,
@@ -245,6 +246,9 @@ class PositionGuardian:
                         if res and res.get("success"):
                             pos.status = "closed"
                             pos.closed_at = clock.now()
+                            await enqueue_position_close_safe(
+                                pos, "position_guardian_orphan", "orphan_retry", tx=session
+                            )
                             await session.commit()
 
             open_positions = [p for p in all_active_positions if p.status == "open"]
@@ -415,9 +419,11 @@ class PositionGuardian:
         """Close the remaining leg of a stat-arb pair."""
         try:
             if self.execution_service and orphan.mt5_ticket:
-                await self.execution_service.close_position_by_ticket(
+                res = await self.execution_service.close_position_by_ticket(
                     orphan.mt5_ticket, requested_by="position_guardian", reason=f"Paired leg closed (orphan cleanup)"
                 )
+                if isinstance(res, dict) and res.get("success"):
+                    await enqueue_position_close_safe(orphan, "position_guardian_paired", "paired_orphan", tx=session)
         except Exception as e:
             logger.error(f"Failed to close paired orphan {orphan.symbol}: {e}")
 
@@ -550,6 +556,9 @@ class PositionGuardian:
                     )
                     if isinstance(close_res, dict) and close_res.get("success", False):
                         action_type = "closed"
+                        await enqueue_position_close_safe(
+                            position, "position_guardian_news", f"pre_news:{event.event_name}", tx=session
+                        )
                         await self._record_alerted_event(event_key)
                     else:
                         action_type = "close_failed"

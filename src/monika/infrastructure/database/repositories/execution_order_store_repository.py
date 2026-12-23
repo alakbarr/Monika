@@ -42,6 +42,10 @@ from monika.infrastructure.database.models import (
     VIXData,
 )
 from monika.infrastructure.database.repositories import PositionRepository, TradeProposalRepository
+from monika.infrastructure.database.repositories._paper_graduation_predicates import (
+    paper_scope_predicates,
+    verified_closed_predicates,
+)
 from monika.infrastructure.database.safe_ops import safe_commit
 
 
@@ -254,21 +258,16 @@ class SqlAlchemyExecutionOrderStoreRepository(ExecutionOrderStorePort):
         *,
         strategy_ids: Optional[Sequence[str]] = None,
         tx: Optional[object] = None,
+        track: Optional[str] = None,
     ) -> PaperTradeCounts:
         session: Any = tx
         if session is None:
             return PaperTradeCounts(total=0, closed=0, wins=0)
-        total_stmt = select(func.count(PaperTradeRecord.id))
-        closed_stmt = select(func.count(PaperTradeRecord.id)).where(PaperTradeRecord.status == "closed")
-        win_stmt = select(func.count(PaperTradeRecord.id)).where(
-            PaperTradeRecord.status == "closed",
-            PaperTradeRecord.pnl_pct > 0,
-        )
-        if strategy_ids:
-            sid_tuple = tuple(strategy_ids)
-            total_stmt = total_stmt.where(PaperTradeRecord.source_strategy_id.in_(sid_tuple))
-            closed_stmt = closed_stmt.where(PaperTradeRecord.source_strategy_id.in_(sid_tuple))
-            win_stmt = win_stmt.where(PaperTradeRecord.source_strategy_id.in_(sid_tuple))
+        scope = paper_scope_predicates(PaperTradeRecord, strategy_ids=strategy_ids, track=track)
+        verified = verified_closed_predicates(PaperTradeRecord)
+        total_stmt = select(func.count(PaperTradeRecord.id)).where(*scope)
+        closed_stmt = select(func.count(PaperTradeRecord.id)).where(*verified, *scope)
+        win_stmt = select(func.count(PaperTradeRecord.id)).where(*verified, PaperTradeRecord.pnl_pct > 0, *scope)
 
         raw_count = (await session.execute(total_stmt)).scalar()
         try:

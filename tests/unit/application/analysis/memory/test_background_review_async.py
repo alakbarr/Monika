@@ -27,7 +27,7 @@ async def test_background_review_filters_transient_errors():
         assert enqueued is True
 
         # Wait deterministically for background worker queue item completion
-        await asyncio.wait_for(engine._queue.join(), timeout=1.0)
+        await asyncio.wait_for(engine._queue.get().join(), timeout=1.0)
 
         # Must be discarded, not processed
         assert engine.discarded_count == 1
@@ -61,7 +61,7 @@ async def test_background_review_processes_valid_trade():
         enqueued = await engine.schedule_review(valid_outcome)
         assert enqueued is True
 
-        await asyncio.wait_for(engine._queue.join(), timeout=1.0)
+        await asyncio.wait_for(engine._queue.get().join(), timeout=1.0)
         assert engine.processed_count == 1
         assert reflector.called is True
     finally:

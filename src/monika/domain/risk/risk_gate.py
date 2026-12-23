@@ -1,10 +1,4 @@
-# ==============================================================================
-# File: risk/risk_gate.py
-# ==============================================================================
-
-"""
-Risk Gate — Thin coordinator composing injected pre-execution risk evaluators.
-"""
+"""Risk Gate — Thin coordinator composing injected pre-execution risk evaluators."""
 
 from __future__ import annotations
 
@@ -50,10 +44,7 @@ logger = logging.getLogger(__name__)
 
 
 class RiskGate:
-    """
-    Risk Gate — Layer validasi pra-eksekusi. Sistem yang memutuskan, bukan AI.
-    Mengkoordinasikan evaluasi aturan risiko deterministik via 4 evaluator terinjeksi.
-    """
+    """Pre-execution validation layer coordinated via 4 injected risk evaluators."""
 
     def __init__(
         self,
@@ -114,16 +105,12 @@ class RiskGate:
             correlation_threshold=float(risk_cfg.get("correlation_threshold", _rd.DEFAULT_CORRELATION_THRESHOLD)),
         )
         self.correlation_matrix = self.dynamic_correlation_matrix
-        self.modular_risk_registry = (
-            modular_risk_registry if modular_risk_registry is not None else ModularRiskRegistry.get_instance()
-        )
+        self.modular_risk_registry = modular_risk_registry or ModularRiskRegistry.get_instance()
 
         self.execution_checks = execution_checks if execution_checks is not None else RiskExecutionChecks(context=self)
         self.portfolio_checks = portfolio_checks if portfolio_checks is not None else RiskPortfolioChecks(context=self)
         self.market_checks = market_checks if market_checks is not None else RiskMarketChecks(context=self)
-        self.intelligence_checks = (
-            intelligence_checks if intelligence_checks is not None else RiskIntelligenceChecks(context=self)
-        )
+        self.intelligence_checks = intelligence_checks or RiskIntelligenceChecks(context=self)
         for ev in (self.execution_checks, self.portfolio_checks, self.market_checks, self.intelligence_checks):
             if hasattr(ev, "bind_context"):
                 ev.bind_context(self)
@@ -356,9 +343,23 @@ class RiskGate:
         return await self.execution_checks.check_not_paused(session, is_backtest=is_backtest)
 
     async def _check_daily_trade_count(
-        self, session: Any, is_backtest: bool = False, is_paper: bool | None = None
+        self,
+        session: Any,
+        is_backtest: bool = False,
+        is_paper: bool | None = None,
+        source_strategy_id: str | None = None,
+        decision_source: str | None = None,
     ) -> tuple[bool, str]:
-        return await self.execution_checks.check_daily_trade_count(session, is_backtest=is_backtest, is_paper=is_paper)
+        kw = {
+            "is_backtest": is_backtest,
+            "is_paper": is_paper,
+            **{
+                k: v
+                for k, v in (("source_strategy_id", source_strategy_id), ("decision_source", decision_source))
+                if v is not None
+            },
+        }
+        return await self.execution_checks.check_daily_trade_count(session, **kw)
 
     async def _check_sizing_valid(self, sizing: SizingResult) -> tuple[bool, str]:
         return await self.execution_checks.check_sizing_valid(sizing)
@@ -568,19 +569,18 @@ class RiskGate:
         is_backtest: bool = False,
         is_paper: bool | None = None,
         reservation_id: str | None = None,
+        source_strategy_id: str | None = None,
+        decision_source: str | None = None,
     ) -> tuple[bool, str]:
-        kwargs: dict[str, Any] = {
-            "simulated_positions": simulated_positions,
-            "is_backtest": is_backtest,
-            "is_paper": is_paper,
-        }
-        if reservation_id is not None:
-            kwargs["reservation_id"] = reservation_id
-        return await self.portfolio_checks.check_daily_new_entry_heat(
-            session,
-            proposed_sizing,
-            **kwargs,
-        )
+        kw = {"simulated_positions": simulated_positions, "is_backtest": is_backtest, "is_paper": is_paper}
+        for k, v in [
+            ("reservation_id", reservation_id),
+            ("source_strategy_id", source_strategy_id),
+            ("decision_source", decision_source),
+        ]:
+            if v is not None:
+                kw[k] = v
+        return await self.portfolio_checks.check_daily_new_entry_heat(session, proposed_sizing, **kw)
 
     async def _check_copula_tail_risk(
         self,

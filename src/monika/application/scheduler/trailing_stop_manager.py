@@ -18,6 +18,10 @@ import logging
 import math
 from typing import Any, AsyncContextManager, Dict, List, Optional
 
+from monika.application.analysis.memory._outbox_enqueue_helper import (
+    enqueue_position_close_safe,
+    enqueue_trade_close_outbox_safe,
+)
 from monika.application.scheduler._trailing_stop_evaluators import (
     check_position,
     evaluate_custom_exit_mode,
@@ -299,8 +303,9 @@ class TrailingStopManager:
         if hasattr(target_pos, "exit_reason"):
             target_pos.exit_reason = reason[:50]
         computed_pnl_pct: Optional[float] = None
+        pt: Any = None
         if getattr(target_pos, "analysis_id", None):
-            pt: Any = await store.get_open_paper_trade_by_analysis(
+            pt = await store.get_open_paper_trade_by_analysis(
                 analysis_id=int(target_pos.analysis_id),
                 tx=tx,
             )
@@ -343,6 +348,30 @@ class TrailingStopManager:
                 target_pos.accounting_status = "ok"
         elif hasattr(target_pos, "accounting_status"):
             target_pos.accounting_status = "unreconciled_missing_deal"
+        paper_pt_id: Optional[int] = (
+            getattr(pt, "id", None) if getattr(target_pos, "analysis_id", None) and pt else None
+        )
+        if computed_pnl_pct is not None or usd_pnl is not None:
+            await enqueue_trade_close_outbox_safe(
+                is_paper=True,
+                entity_id=paper_pt_id if paper_pt_id is not None else getattr(target_pos, "id", None),
+                symbol=getattr(target_pos, "symbol", None),
+                close_path="trailing_stop_manager_paper",
+                exit_reason=reason[:100],
+                direction=getattr(target_pos, "direction", None),
+                entry_price=getattr(target_pos, "entry_price", None),
+                exit_price=float(exit_price),
+                pnl_usd=usd_pnl,
+                pnl_pct=computed_pnl_pct,
+                source_strategy_id=getattr(target_pos, "source_strategy_id", None),
+                decision_source=getattr(target_pos, "decision_source", None),
+                analysis_id=getattr(target_pos, "analysis_id", None),
+                position_id=getattr(target_pos, "id", None),
+                paper_trade_id=paper_pt_id,
+                broker_ticket=getattr(target_pos, "mt5_ticket", None),
+                closed_at=now_utc,
+                tx=tx,
+            )
 
     async def _check_position(self, session: Any, pos: Any, current_price_override: Optional[float] = None) -> dict:
         """Evaluasi logika Breakeven & Trailing per posisi."""
@@ -391,6 +420,7 @@ class TrailingStopManager:
                 )
                 await session.commit()
         elif close_ok and not (self._defer_db_writes and type(session).__module__.startswith("sqlalchemy.")):
+            await enqueue_position_close_safe(pos, "trailing_stop_manager", reason, exit_price=exit_price, tx=session)
             await session.commit()
         return close_ok
 

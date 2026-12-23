@@ -13,7 +13,7 @@ import shutil
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Sequence
 
 from monika.core.container import resolve_port
 from monika.core.config.atomic_writer import AtomicConfigWriter
@@ -25,6 +25,12 @@ from monika.core.config.settings import (
     validate_config,
 )
 from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
+from monika.domain.risk.evaluators.dual_track import (
+    TRACK_QUANT,
+    count_verified_pnl_rows,
+    evaluate_sleeve_readiness,
+    graduation_tracks,
+)
 
 logger = logging.getLogger("Monika.Application.ConfigManagementService")
 
@@ -271,26 +277,73 @@ class ConfigManagementService:
     async def check_paper_graduation(
         session: Any,
         settings: Optional[Dict[str, Any]] = None,
+        *,
+        track: Optional[str] = None,
+        strategy_ids: Optional[Sequence[str]] = None,
     ) -> PaperGraduationStatus:
         """Evaluate FR-5.3 Paper Graduation Gate using canonical get_paper_graduation_thresholds SSOT."""
         thresholds = get_paper_graduation_thresholds(settings)
         req_trades = thresholds.min_trades
         req_wr = thresholds.min_win_rate_pct
 
-        store = resolve_port("service_operator_store", ServiceOperatorStorePort)
-        pnl_rows = await store.list_closed_paper_trade_pnl(tx=session)
-        total_closed = len(pnl_rows)
-        wins = [row for row in pnl_rows if (row[0] or 0) > 0 or (row[1] or 0) > 0]
-        win_rate_pct = round((len(wins) / total_closed) * 100.0, 2) if total_closed > 0 else 0.0
+        tracks = graduation_tracks(settings) if (track is None and strategy_ids is None) else ()
+        if tracks:
+            statuses = [
+                await ConfigManagementService.check_paper_graduation(session, settings, track=t) for t in tracks
+            ]
+            failed = [f"{t}: {s.reason}" for t, s in zip(tracks, statuses) if not s.passed]
+            total_closed = sum(s.closed_trades for s in statuses)
+            min_wr = min((s.win_rate_pct for s in statuses), default=0.0)
+            if failed:
+                return PaperGraduationStatus(
+                    passed=False,
+                    closed_trades=total_closed,
+                    required_trades=req_trades,
+                    win_rate_pct=min_wr,
+                    required_win_rate_pct=req_wr,
+                    reason=" | ".join(failed),
+                )
+            if req_trades > 0:
+                from monika.core.config.strategy_profiles import get_profile_graduation_strategy_ids
 
+                for sid in get_profile_graduation_strategy_ids(settings):
+                    sl_status = await ConfigManagementService.check_paper_graduation(
+                        session, settings, track=TRACK_QUANT, strategy_ids=(sid,)
+                    )
+                    sl_ok, sl_reason = evaluate_sleeve_readiness(sl_status.closed_trades, req_trades, sid)
+                    if not sl_ok:
+                        return PaperGraduationStatus(
+                            passed=False,
+                            closed_trades=sl_status.closed_trades,
+                            required_trades=req_trades,
+                            win_rate_pct=sl_status.win_rate_pct,
+                            required_win_rate_pct=req_wr,
+                            reason=f"FR-5.3 Paper Graduation Gate blocked LIVE mode: {sl_reason}",
+                        )
+            return PaperGraduationStatus(
+                passed=True,
+                closed_trades=total_closed,
+                required_trades=req_trades,
+                win_rate_pct=min_wr,
+                required_win_rate_pct=req_wr,
+                reason=f"Per-track paper graduation passed ({', '.join(tracks)}).",
+            )
+
+        store = resolve_port("service_operator_store", ServiceOperatorStorePort)
+        if track is not None or strategy_ids is not None:
+            pnl_rows = await store.list_closed_paper_trade_pnl(tx=session, track=track, strategy_ids=strategy_ids)
+        else:
+            pnl_rows = await store.list_closed_paper_trade_pnl(tx=session)
+        total_closed, win_count = count_verified_pnl_rows(pnl_rows)
+        win_rate_pct = round((win_count / total_closed) * 100.0, 2) if total_closed > 0 else 0.0
+
+        scope_label = f" [{track}]" if track else ""
         passed = total_closed >= req_trades and (req_trades == 0 or win_rate_pct >= req_wr)
         if passed:
-            reason = (
-                f"Paper graduation passed: {total_closed}/{req_trades} trades, WR={win_rate_pct:.1f}% >= {req_wr:.1f}%."
-            )
+            reason = f"Paper graduation{scope_label} passed: {total_closed}/{req_trades} trades, WR={win_rate_pct:.1f}% >= {req_wr:.1f}%."
         else:
             reason = (
-                f"FR-5.3 Paper Graduation Gate blocked LIVE mode: {total_closed}/{req_trades} closed paper trades, "
+                f"FR-5.3 Paper Graduation Gate{scope_label} blocked LIVE mode: {total_closed}/{req_trades} closed paper trades, "
                 f"Win Rate {win_rate_pct:.1f}% (requires >= {req_trades} trades and >= {req_wr:.1f}% WR)."
             )
         return PaperGraduationStatus(

@@ -14,6 +14,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 import uuid
 
+from monika.application.analysis.memory._outbox_enqueue_helper import enqueue_position_close_safe
 from monika.core.container import resolve_port
 from monika.application.execution.service._position_breakeven_reconciler import (
     apply_immediate_breakeven as _apply_immediate_breakeven_helper,
@@ -259,6 +260,15 @@ class PositionSynchronizerComponent(_ExecutionServiceBase):
                                 else False,
                                 "decision_source": related_analysis.decision_source if related_analysis else None,
                             },
+                            tx=session,
+                        )
+                        is_partial_sync = exit_reason_mapped == "partial_tp"
+                        await enqueue_position_close_safe(
+                            pos,
+                            "position_synchronizer",
+                            exit_reason_mapped,
+                            partial=is_partial_sync,
+                            exit_price=exit_price,
                             tx=session,
                         )
                         await order_store.commit_tx(tx=session)

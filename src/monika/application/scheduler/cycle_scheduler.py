@@ -12,8 +12,70 @@ from monika.domain.ports.llm_runtime_port import LlmRuntimePort
 from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
 from monika.domain.ports.notification_port import NotificationPort
 from monika.domain.ports.scheduler_cycle_store_port import SchedulerCycleStorePort
+from monika.domain.risk.evaluators.dual_track import graduation_tracks, scoped_blocked_key
 
 logger = logging.getLogger("TradingAgent.CycleScheduler")
+
+
+async def _set_blocked_flag(
+    store: SchedulerCycleStorePort,
+    session: Any,
+    key: str,
+    cfg: Any,
+    blocked: bool,
+) -> None:
+    target = "true" if blocked else "false"
+    if cfg is not None:
+        if cfg.value != target:
+            cfg.value = target
+            await store.commit_tx(tx=session)
+    elif blocked:
+        await store.upsert_system_config(key=key, value=target, tx=session)
+
+
+async def _evaluate_hybrid_paper_gate(
+    store: SchedulerCycleStorePort,
+    perf_session: Any,
+    settings: dict[str, Any],
+    *,
+    is_mt5_demo: bool,
+    is_dry_run: bool,
+    min_trades: int,
+    min_wr: float,
+) -> tuple[bool, dict[str, bool], int, float]:
+    """Evaluate FR-5.3 and scope ``auto_execute_paper_blocked:{track}`` independently per track."""
+    from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
+
+    order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
+    auto_exec_cfg = bool(settings.get("trading", {}).get("auto_execute", False))
+    track_allowed: dict[str, bool] = {}
+    total_closed = 0
+    total_wins = 0
+    for track in graduation_tracks(settings):
+        counts = await order_store.get_paper_trade_counts(tx=perf_session, track=track)
+        t_closed = counts.closed
+        t_wr = (float(counts.wins) / float(t_closed) * 100.0) if t_closed > 0 else 0.0
+        total_closed += t_closed
+        total_wins += counts.wins
+        key = scoped_blocked_key(track)
+        cfg: Any = await store.get_system_config_row(key=key, tx=perf_session)
+        is_blocked = bool(cfg and cfg.value == "true")
+        if t_closed >= min_trades and t_wr < min_wr:
+            await _set_blocked_flag(store, perf_session, key, cfg, True)
+            track_allowed[track] = False
+        elif is_mt5_demo:
+            await _set_blocked_flag(store, perf_session, key, cfg, False)
+            track_allowed[track] = auto_exec_cfg
+        elif t_closed < min_trades:
+            await _set_blocked_flag(store, perf_session, key, cfg, False)
+            track_allowed[track] = False if (not is_dry_run and auto_exec_cfg) else auto_exec_cfg
+        elif is_blocked:
+            await _set_blocked_flag(store, perf_session, key, cfg, False)
+            track_allowed[track] = auto_exec_cfg
+        else:
+            track_allowed[track] = auto_exec_cfg
+    agg_wr = (float(total_wins) / float(total_closed) * 100.0) if total_closed > 0 else 0.0
+    return any(track_allowed.values()), track_allowed, total_closed, agg_wr
 
 
 def _cycle_store() -> SchedulerCycleStorePort:
@@ -256,72 +318,94 @@ class CycleScheduler:
 
                     tracker = PaperTracker(self.settings)
                     active_prof = str(self.settings.get("trading", {}).get("strategy_profile") or "").strip()
-                    grad_ids = get_profile_graduation_strategy_ids(self.settings)
-                    if grad_ids:
-                        stats = await tracker.get_statistics(perf_session, strategy_ids=grad_ids)
-                    elif active_prof in STRATEGY_PROFILES and active_prof != "ai_only":
-                        stats = await tracker.get_statistics(
-                            perf_session,
-                            strategy_ids=tuple(sorted(DETERMINISTIC_QUANT_PROFILE_STRATEGIES)),
-                        )
-                    else:
-                        stats = await tracker.get_statistics(perf_session)
-                    paper_trades = stats.get("total_trades", 0)
-                    paper_wr = stats.get("win_rate_pct", 0)
-                    blocked_cfg: Any = await store.get_system_config_row(
-                        key="auto_execute_paper_blocked",
-                        tx=perf_session,
-                    )
-                    is_blocked = blocked_cfg and blocked_cfg.value == "true"
+                    hybrid_tracks = graduation_tracks(self.settings)
                     is_mt5_demo = bool(self._mt5 and getattr(self._mt5, "is_demo_account", False))
+                    if hybrid_tracks:
+                        eff_auto, track_allowed, paper_trades, paper_wr = await _evaluate_hybrid_paper_gate(
+                            store,
+                            perf_session,
+                            self.settings,
+                            is_mt5_demo=is_mt5_demo,
+                            is_dry_run=bool(getattr(self, "dry_run", False)),
+                            min_trades=min_paper_trades,
+                            min_wr=min_paper_wr,
+                        )
+                        result["track_auto_execute"] = track_allowed
+                        result["effective_auto_execute"] = eff_auto
+                        continue_legacy = False
+                    else:
+                        continue_legacy = True
+                    if continue_legacy:
+                        grad_ids = get_profile_graduation_strategy_ids(self.settings)
+                        if grad_ids:
+                            stats = await tracker.get_statistics(perf_session, strategy_ids=grad_ids)
+                        elif active_prof in STRATEGY_PROFILES and active_prof != "ai_only":
+                            stats = await tracker.get_statistics(
+                                perf_session,
+                                strategy_ids=tuple(sorted(DETERMINISTIC_QUANT_PROFILE_STRATEGIES)),
+                            )
+                        else:
+                            stats = await tracker.get_statistics(perf_session)
+                        paper_trades = stats.get("total_trades", 0)
+                        paper_wr = stats.get("win_rate_pct", 0)
+                        blocked_key = scoped_blocked_key(None)
+                        blocked_cfg: Any = await store.get_system_config_row(
+                            key=blocked_key,
+                            tx=perf_session,
+                        )
+                        is_blocked = blocked_cfg and blocked_cfg.value == "true"
 
-                    if paper_trades >= min_paper_trades and paper_wr < min_paper_wr:
-                        if not is_blocked:
-                            if blocked_cfg:
-                                blocked_cfg.value = "true"
-                                await store.commit_tx(tx=perf_session)
-                            else:
-                                await store.upsert_system_config(
-                                    key="auto_execute_paper_blocked",
-                                    value="true",
-                                    tx=perf_session,
-                                )
-                        logger.warning(
-                            f"[PaperGate] Win-rate gate triggered ({'MT5 Demo' if is_mt5_demo else 'Live'}): "
-                            f"{paper_trades}/{min_paper_trades} trades, WR {paper_wr:.1f}% < {min_paper_wr:.1f}%. Blocking auto_execute."
-                        )
-                        result["effective_auto_execute"] = False
-                    elif is_mt5_demo:
-                        logger.info(
-                            f"[PaperGate] MT5 Demo Account detected ({getattr(self._mt5, 'account', 'active')}). "
-                            f"Auto-execute allowed for live demo validation ({paper_trades}/{min_paper_trades} accumulated, WR: {paper_wr:.1f}%)."
-                        )
-                        if is_blocked and blocked_cfg:
-                            blocked_cfg.value = "false"
-                            await store.commit_tx(tx=perf_session)
-                        result["effective_auto_execute"] = self.settings.get("trading", {}).get("auto_execute", False)
-                    elif paper_trades < min_paper_trades:
-                        logger.info(
-                            f"[PaperGate] Accumulation phase: {paper_trades}/{min_paper_trades} trades. auto_execute allowed to accumulate paper trade data. Ensure dry_run mode is active."
-                        )
-                        if is_blocked and blocked_cfg:
-                            blocked_cfg.value = "false"
-                            await store.commit_tx(tx=perf_session)
-                        is_dry_run = bool(getattr(self, "dry_run", False))
-                        if not is_dry_run and self.settings.get("trading", {}).get("auto_execute", False):
-                            logger.critical(
-                                f"[SAFETY WARNING] auto_execute=True and paper_trades={paper_trades} < {min_paper_trades}. Real account requires {min_paper_trades} paper trades first! Suppressing live execution."
+                        if paper_trades >= min_paper_trades and paper_wr < min_paper_wr:
+                            if not is_blocked:
+                                if blocked_cfg:
+                                    blocked_cfg.value = "true"
+                                    await store.commit_tx(tx=perf_session)
+                                else:
+                                    await store.upsert_system_config(
+                                        key=blocked_key,
+                                        value="true",
+                                        tx=perf_session,
+                                    )
+                            logger.warning(
+                                f"[PaperGate] Win-rate gate triggered ({'MT5 Demo' if is_mt5_demo else 'Live'}): "
+                                f"{paper_trades}/{min_paper_trades} trades, WR {paper_wr:.1f}% < {min_paper_wr:.1f}%. Blocking auto_execute."
                             )
                             result["effective_auto_execute"] = False
-                        if self.settings.get("trading", {}).get("auto_execute", False):
-                            logger.warning(
-                                f"AUTO-EXECUTE SUPPRESSED: Performance gate failed. Trades: {paper_trades}/{min_paper_trades}, WR: {paper_wr:.1f}%/{min_paper_wr}%."
+                        elif is_mt5_demo:
+                            logger.info(
+                                f"[PaperGate] MT5 Demo Account detected ({getattr(self._mt5, 'account', 'active')}). "
+                                f"Auto-execute allowed for live demo validation ({paper_trades}/{min_paper_trades} accumulated, WR: {paper_wr:.1f}%)."
                             )
-                    elif is_blocked and paper_wr >= min_paper_wr and (paper_trades >= min_paper_trades):
-                        blocked_cfg.value = "false"
-                        await store.commit_tx(tx=perf_session)
-                        logger.info("Paper performance recovered. Unblocking auto-execute.")
-                        result["effective_auto_execute"] = self.settings.get("trading", {}).get("auto_execute", False)
+                            if is_blocked and blocked_cfg:
+                                blocked_cfg.value = "false"
+                                await store.commit_tx(tx=perf_session)
+                            result["effective_auto_execute"] = self.settings.get("trading", {}).get(
+                                "auto_execute", False
+                            )
+                        elif paper_trades < min_paper_trades:
+                            logger.info(
+                                f"[PaperGate] Accumulation phase: {paper_trades}/{min_paper_trades} trades. auto_execute allowed to accumulate paper trade data. Ensure dry_run mode is active."
+                            )
+                            if is_blocked and blocked_cfg:
+                                blocked_cfg.value = "false"
+                                await store.commit_tx(tx=perf_session)
+                            is_dry_run = bool(getattr(self, "dry_run", False))
+                            if not is_dry_run and self.settings.get("trading", {}).get("auto_execute", False):
+                                logger.critical(
+                                    f"[SAFETY WARNING] auto_execute=True and paper_trades={paper_trades} < {min_paper_trades}. Real account requires {min_paper_trades} paper trades first! Suppressing live execution."
+                                )
+                                result["effective_auto_execute"] = False
+                            if self.settings.get("trading", {}).get("auto_execute", False):
+                                logger.warning(
+                                    f"AUTO-EXECUTE SUPPRESSED: Performance gate failed. Trades: {paper_trades}/{min_paper_trades}, WR: {paper_wr:.1f}%/{min_paper_wr}%."
+                                )
+                        elif is_blocked and paper_wr >= min_paper_wr and (paper_trades >= min_paper_trades):
+                            blocked_cfg.value = "false"
+                            await store.commit_tx(tx=perf_session)
+                            logger.info("Paper performance recovered. Unblocking auto-execute.")
+                            result["effective_auto_execute"] = self.settings.get("trading", {}).get(
+                                "auto_execute", False
+                            )
                     if paper_trades >= min_paper_trades:
                         try:
                             from monika.application.analytics.edge_tracker import compute_edge_status

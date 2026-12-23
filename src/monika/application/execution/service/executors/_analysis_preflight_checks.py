@@ -23,6 +23,73 @@ if TYPE_CHECKING:
 logger = logging.getLogger("TradingAgent.ExecutionService.OrderExecutor")
 
 
+async def _evaluate_dual_track_paper_gate(
+    *,
+    settings: dict[str, Any],
+    symbol: str,
+    analysis: Any,
+    order_store: ExecutionOrderStorePort,
+    session: object,
+    profile_strat_ids: tuple[str, ...],
+    scope_to_profile: bool,
+    min_paper_trades: int,
+    min_win_rate: float,
+) -> tuple[str, str] | None:
+    """Fetch verified paper counts (track-scoped in hybrid) and enforce FR-5.3 + per-sleeve sample."""
+    from monika.domain.risk.evaluators.dual_track import (
+        TRACK_QUANT,
+        classify_track,
+        evaluate_sleeve_readiness,
+        is_hybrid_mode,
+    )
+
+    ana_strat_id = getattr(analysis, "source_strategy_id", None)
+    ana_dec_src = getattr(analysis, "decision_source", None)
+    cand_track = classify_track(ana_strat_id, ana_dec_src) if is_hybrid_mode(settings) else None
+    counts_kw: dict[str, Any] = {"strategy_ids": profile_strat_ids if scope_to_profile else None, "tx": session}
+    if cand_track is not None:
+        counts_kw["track"] = cand_track
+    counts = await order_store.get_paper_trade_counts(**counts_kw)
+    paper_trades_count, closed_count, win_count = counts.total, counts.closed, counts.wins
+    win_rate = (float(win_count) / float(closed_count)) if closed_count > 0 else 0.0
+    if paper_trades_count < min_paper_trades:
+        logger.warning(
+            f"Execution REJECTED for {symbol}: Cannot execute live. "
+            f"Paper trades count ({paper_trades_count}) < min_paper_trades_before_live ({min_paper_trades})."
+        )
+        return (
+            "insufficient_paper_trades",
+            f"Cannot execute live: Need {min_paper_trades} paper trades, currently have {paper_trades_count}.",
+        )
+    if min_paper_trades > 0 and (closed_count < min_paper_trades or win_rate < min_win_rate):
+        logger.warning(
+            f"Execution REJECTED for {symbol}: Cannot execute live. "
+            f"Paper closed trades ({closed_count}) or win rate ({win_rate:.1%}) below graduation threshold (min {min_win_rate:.1%})."
+        )
+        return (
+            "insufficient_paper_win_rate",
+            f"Cannot execute live: Paper win rate {win_rate:.1%} < {min_win_rate:.1%} required across at least {min_paper_trades} closed trades (currently {closed_count}).",
+        )
+    if (
+        min_paper_trades > 0
+        and isinstance(ana_strat_id, str)
+        and ana_strat_id.strip()
+        and len(profile_strat_ids) > 1
+        and (cand_track == TRACK_QUANT or (cand_track is None and scope_to_profile))
+        and closed_count >= min_paper_trades
+    ):
+        sleeve_sid = ana_strat_id.strip()
+        sl_kw: dict[str, Any] = {"strategy_ids": (sleeve_sid,), "tx": session}
+        if cand_track is not None:
+            sl_kw["track"] = cand_track
+        sl_counts = await order_store.get_paper_trade_counts(**sl_kw)
+        sl_ok, sl_reason = evaluate_sleeve_readiness(sl_counts.closed, min_paper_trades, sleeve_sid)
+        if not sl_ok:
+            logger.warning(f"Execution REJECTED for {symbol}: {sl_reason}")
+            return ("insufficient_sleeve_paper_trades", f"Cannot execute live: {sl_reason}")
+    return None
+
+
 async def run_preflight_eligibility_checks(
     self: Any,
     *,
@@ -175,21 +242,19 @@ async def run_preflight_eligibility_checks(
                     )
                 scope_to_profile = False
 
-            counts = await order_store.get_paper_trade_counts(
-                strategy_ids=profile_strat_ids if scope_to_profile else None,
-                tx=session,
+            paper_gate_rejection = await _evaluate_dual_track_paper_gate(
+                settings=self.settings,
+                symbol=symbol,
+                analysis=analysis,
+                order_store=order_store,
+                session=session,
+                profile_strat_ids=profile_strat_ids,
+                scope_to_profile=scope_to_profile,
+                min_paper_trades=min_paper_trades,
+                min_win_rate=min_win_rate,
             )
-            paper_trades_count = counts.total
-            closed_count = counts.closed
-            win_count = counts.wins
-
-            win_rate = (float(win_count) / float(closed_count)) if closed_count > 0 else 0.0
-
-            if paper_trades_count < min_paper_trades:
-                logger.warning(
-                    f"Execution REJECTED for {symbol}: Cannot execute live. "
-                    f"Paper trades count ({paper_trades_count}) < min_paper_trades_before_live ({min_paper_trades})."
-                )
+            if paper_gate_rejection is not None:
+                fail_code, fail_reason = paper_gate_rejection
                 return ExecutionResult(
                     symbol=symbol,
                     analysis_id=analysis.id,
@@ -197,35 +262,8 @@ async def run_preflight_eligibility_checks(
                     sizing=None,
                     risk_approved=False,
                     risk_checks_passed=[],
-                    risk_checks_failed=["insufficient_paper_trades"],
-                    risk_rejection_reasons=[
-                        f"Cannot execute live: Need {min_paper_trades} paper trades, currently have {paper_trades_count}."
-                    ],
-                    executed=False,
-                    mt5_ticket=None,
-                    executed_price=None,
-                    executed_lots=None,
-                    mt5_error=None,
-                    position_id=None,
-                    timestamp=start,
-                    elapsed_ms=0,
-                )
-            elif min_paper_trades > 0 and (closed_count < min_paper_trades or win_rate < min_win_rate):
-                logger.warning(
-                    f"Execution REJECTED for {symbol}: Cannot execute live. "
-                    f"Paper closed trades ({closed_count}) or win rate ({win_rate:.1%}) below graduation threshold (min {min_win_rate:.1%})."
-                )
-                return ExecutionResult(
-                    symbol=symbol,
-                    analysis_id=analysis.id,
-                    decision=decision,
-                    sizing=None,
-                    risk_approved=False,
-                    risk_checks_passed=[],
-                    risk_checks_failed=["insufficient_paper_win_rate"],
-                    risk_rejection_reasons=[
-                        f"Cannot execute live: Paper win rate {win_rate:.1%} < {min_win_rate:.1%} required across at least {min_paper_trades} closed trades (currently {closed_count})."
-                    ],
+                    risk_checks_failed=[fail_code],
+                    risk_rejection_reasons=[fail_reason],
                     executed=False,
                     mt5_ticket=None,
                     executed_price=None,

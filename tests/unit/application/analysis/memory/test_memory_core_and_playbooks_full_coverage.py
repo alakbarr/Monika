@@ -242,7 +242,7 @@ async def test_background_review_engine_lifecycle_and_errors(db_session) -> None
 
         eng_stop_loop = BackgroundReviewEngine(settings={}, reflector=_CleanStopReflector())
         eng_stop_loop.start()
-        eng_stop_loop._queue.put_nowait({"symbol": "EURUSD", "pnl": 5.0})
+        eng_stop_loop._queue.get().put_nowait({"symbol": "EURUSD", "pnl": 5.0})
         await asyncio.sleep(0.05)
         await eng_stop_loop.stop()
 
@@ -254,7 +254,7 @@ async def test_background_review_engine_lifecycle_and_errors(db_session) -> None
 
         eng_err_loop = BackgroundReviewEngine(settings={}, reflector=_RaisingReflector())
         eng_err_loop.start()
-        getattr(eng_err_loop._queue, "put_nowait")("bad-outcome-type")
+        eng_err_loop._queue.get().put_nowait("bad-outcome-type")
         await asyncio.sleep(0.05)
         await eng_err_loop.stop()
     finally:

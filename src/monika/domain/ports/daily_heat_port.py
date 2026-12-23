@@ -15,6 +15,7 @@ class DailyNewEntryHeatPort(Protocol):
         is_paper: bool,
         today_start: datetime,
         session: Any | None = None,
+        track: str | None = None,
     ) -> float | None:
         """Return total new-entry risk % opened since `today_start`, or None if unverifiable (fail-closed)."""
         ...

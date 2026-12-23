@@ -4,14 +4,18 @@ Runs on the main asyncio event loop without raw OS threads to preserve asyncpg p
 """
 
 import asyncio
+import json
 import logging
 import time
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Deque, Dict, FrozenSet, List, Optional, Protocol
 
+from monika.core.container import resolve_port
+from monika.core.primitives.async_locks import LoopBoundAsyncQueue
 from monika.core.primitives.async_tasks import cancel_and_await_task
 from monika.domain.market.instrument_identity import resolve_instrument_identity
+from monika.domain.ports.learning_outbox_port import TradeCloseOutboxPort
 
 logger = logging.getLogger("TradingAgent.BackgroundReview")
 
@@ -55,6 +59,9 @@ class BackgroundReviewEngine:
         }
     )
 
+    OUTBOX_DRAIN_INTERVAL_SECONDS: float = 15.0
+    OUTBOX_PRUNE_INTERVAL_SECONDS: float = 3600.0
+
     def __init__(
         self,
         settings: Optional[dict] = None,
@@ -78,7 +85,8 @@ class BackgroundReviewEngine:
             except Exception as e:
                 logger.debug(f"Could not auto-initialize TradeReflector: {e}")
         self.crystallizer = crystallizer
-        self._queue: asyncio.Queue = asyncio.Queue(maxsize=max_queue_size)
+        self._queue: LoopBoundAsyncQueue[Dict[str, Any]] = LoopBoundAsyncQueue(maxsize=max_queue_size)
+        self._last_prune_ts: float = 0.0
         self._worker_task: Optional[asyncio.Task] = None
         self._running: bool = False
         self.processed_count: int = 0
@@ -114,7 +122,7 @@ class BackgroundReviewEngine:
             return False
 
         try:
-            self._queue.put_nowait(trade_outcome)
+            self._queue.get().put_nowait(trade_outcome)
             logger.debug(f"Enqueued trade outcome for background review: ticket={trade_outcome.get('ticket')}")
             return True
         except asyncio.QueueFull:
@@ -125,14 +133,75 @@ class BackgroundReviewEngine:
         """Continuously pulls closed trade items and runs reflection pipeline."""
         while self._running:
             try:
-                outcome = await self._queue.get()
+                queue = self._queue.get()
+                try:
+                    outcome = await asyncio.wait_for(queue.get(), timeout=self.OUTBOX_DRAIN_INTERVAL_SECONDS)
+                except asyncio.TimeoutError:
+                    await self.drain_outbox_once()
+                    continue
                 await self._process_single_outcome(outcome)
-                self._queue.task_done()
+                queue.task_done()
+                await self.drain_outbox_once()
             except asyncio.CancelledError:
                 break
             except Exception as exc:
                 logger.error(f"Unexpected error in background review loop: {exc}", exc_info=True)
                 await asyncio.sleep(1.0)
+
+    @staticmethod
+    def _outbox_row_to_outcome(row: Any) -> Dict[str, Any]:
+        try:
+            payload = json.loads(row.payload_json or "{}")
+        except TypeError, ValueError:
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        pnl = payload.get("pnl_usd")
+        entity_ref = row.broker_ticket or row.position_id or row.paper_trade_id
+        payload.update(
+            trade_id=entity_ref,
+            pnl=pnl if pnl is not None else 0.0,
+            outbox_event_type=row.event_type,
+        )
+        payload.setdefault("ticket", entity_ref)
+        return payload
+
+    async def drain_outbox_once(self, limit: int = 20) -> int:
+        """Claim pending outbox rows and process them with no DB write tx held across LLM calls."""
+        try:
+            port = resolve_port("learning_outbox_store", TradeCloseOutboxPort)
+            rows = await port.claim_pending_batch(limit=limit)
+        except Exception as exc:
+            logger.debug(f"[BackgroundReview] Outbox drain unavailable: {exc}")
+            return 0
+        done = 0
+        for row in rows:
+            try:
+                outcome = self._outbox_row_to_outcome(row)
+                if row.event_type == "partial_tp":
+                    self.completed_deterministic_reviews.append(self.evaluate_trade_deterministic(outcome))
+                else:
+                    await self._process_single_outcome(outcome)
+                await port.mark_done(row.id)
+                done += 1
+            except Exception as exc:
+                logger.warning(f"[BackgroundReview] Outbox event {row.id} failed: {exc}")
+                try:
+                    await port.mark_failed(row.id, error=str(exc)[:500])
+                except Exception as mark_exc:
+                    logger.debug(f"[BackgroundReview] mark_failed error for {row.id}: {mark_exc}")
+        await self._maybe_prune_outbox(port)
+        return done
+
+    async def _maybe_prune_outbox(self, port: TradeCloseOutboxPort) -> None:
+        now = time.monotonic()
+        if now - self._last_prune_ts < self.OUTBOX_PRUNE_INTERVAL_SECONDS:
+            return
+        self._last_prune_ts = now
+        try:
+            await port.prune_terminal(retention_days=30)
+        except Exception as exc:
+            logger.debug(f"[BackgroundReview] Outbox prune failed: {exc}")
 
     def evaluate_trade_deterministic(self, trade_data: Dict[str, Any]) -> DeterministicReviewSummary:
         """Zero-LLM deterministic slippage (via InstrumentIdentity.pip_size) and negative constraint synthesis."""
@@ -203,10 +272,12 @@ class BackgroundReviewEngine:
                     import inspect
 
                     sig_params = list(inspect.signature(self.reflector.reflect_on_trade).parameters.values())
-                    reflection_id = outcome.get("reflection_id") or outcome.get("ticket")
+                    reflection_id = outcome.get("reflection_id")
+                    if reflection_id is None:
+                        reflection_id = outcome.get("ticket")
                     if len(sig_params) == 1:
                         await self.reflector.reflect_on_trade(outcome)
-                    elif reflection_id:
+                    elif reflection_id is not None:
                         from monika.domain.ports.runtime_ports import get_db_session_scope as get_session
 
                         async with get_session() as session:

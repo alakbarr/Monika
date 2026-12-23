@@ -10,7 +10,7 @@ Topic Binding, Onboarding, and CLI/TUI Services (PR R3.2 Wave A).
 from __future__ import annotations
 
 from datetime import datetime
-from typing import AsyncContextManager, AsyncGenerator, Mapping, Optional, Protocol, runtime_checkable
+from typing import AsyncContextManager, AsyncGenerator, Mapping, Optional, Protocol, Sequence, runtime_checkable
 
 
 @runtime_checkable
@@ -104,6 +104,8 @@ class ServiceOperatorStorePort(Protocol):
         self,
         *,
         tx: object,
+        track: Optional[str] = None,
+        strategy_ids: Optional[Sequence[str]] = None,
     ) -> list[tuple[Optional[float], Optional[float]]]: ...
 
     async def record_config_update_audit(

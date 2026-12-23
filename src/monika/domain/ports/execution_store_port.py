@@ -214,8 +214,9 @@ class ExecutionOrderStorePort(Protocol):
         *,
         strategy_ids: Optional[Sequence[str]] = None,
         tx: Optional[object] = None,
+        track: Optional[str] = None,
     ) -> PaperTradeCounts:
-        """Return `(total, closed, wins)` counts for paper incubation verification."""
+        """Return verified `(total, closed, wins)` paper counts, optionally scoped to a quant/ai track."""
         ...
 
     async def has_position_for_analysis(

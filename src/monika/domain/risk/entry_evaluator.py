@@ -80,7 +80,13 @@ def build_entry_checks(
         ("behavioral_quarantine", gate._check_behavioral_quarantine(session, as_of=as_of, is_backtest=is_backtest)),
         (
             "daily_trade_count",
-            gate._check_daily_trade_count(session, is_backtest=is_backtest, is_paper=effective_is_paper),
+            gate._check_daily_trade_count(
+                session,
+                is_backtest=is_backtest,
+                is_paper=effective_is_paper,
+                source_strategy_id=effective_slot,
+                decision_source=decision_source,
+            ),
         ),
         ("trading_not_paused", gate._check_not_paused(session, is_backtest=is_backtest)),
         ("edge_status_not_paused", gate._check_edge_status_not_paused(session, is_backtest=is_backtest)),
@@ -124,6 +130,8 @@ def build_entry_checks(
                 simulated_positions=simulated_positions,
                 is_backtest=is_backtest,
                 is_paper=effective_is_paper,
+                source_strategy_id=effective_slot,
+                decision_source=decision_source,
             ),
         ),
         ("weekend_proximity", gate.assess_weekend_gap_risk(session, symbol, as_of=as_of)),

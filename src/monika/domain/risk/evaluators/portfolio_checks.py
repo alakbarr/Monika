@@ -665,6 +665,8 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
         is_backtest: bool = False,
         is_paper: bool | None = None,
         reservation_id: str | None = None,
+        source_strategy_id: str | None = None,
+        decision_source: str | None = None,
     ) -> tuple[bool, str]:
         return await _eval_daily_new_entry_heat(
             self,
@@ -674,6 +676,8 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
             is_backtest=is_backtest,
             is_paper=is_paper,
             reservation_id=reservation_id,
+            source_strategy_id=source_strategy_id,
+            decision_source=decision_source,
         )
 
     async def check_copula_tail_risk(

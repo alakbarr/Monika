@@ -10,6 +10,12 @@ from typing import Any
 import monika.core.primitives.clock as clock
 from monika.core.primitives.async_locks import LoopBoundKeyedLocks
 from monika.domain.risk.evaluators.base import get_trading_day_start
+from monika.domain.risk.evaluators.dual_track import (
+    TrackName,
+    evaluate_track_limit,
+    hybrid_track,
+    track_cap_configured,
+)
 from monika.domain.risk.position_sizing import SizingResult
 
 logger = logging.getLogger(__name__)
@@ -17,6 +23,8 @@ _DAILY_HEAT_ACCOUNT_LOCKS = LoopBoundKeyedLocks()
 DEFAULT_HEAT_RESERVATION_TTL_SECONDS: float = 120.0
 # Key: lock_key ("paper"|"live") -> {reservation_id: (day_iso, reserved_pct, expires_mono)}
 _HEAT_RESERVATIONS: dict[str, dict[str, tuple[str, Decimal, float]]] = {}
+# reservation_id -> track ("quant"|"ai") for hybrid per-track reserved heat
+_RESERVATION_TRACKS: dict[str, str] = {}
 
 
 def _to_dec(value: object) -> Decimal | None:
@@ -45,11 +53,13 @@ def release_daily_heat_reservation(reservation_id: str, *, is_paper: bool) -> No
     bucket = _HEAT_RESERVATIONS.get(lock_key)
     if bucket:
         bucket.pop(reservation_id, None)
+    _RESERVATION_TRACKS.pop(reservation_id, None)
 
 
 def clear_daily_heat_reservations() -> None:
     """Clear all in-flight daily heat reservations (used for test isolation)."""
     _HEAT_RESERVATIONS.clear()
+    _RESERVATION_TRACKS.clear()
 
 
 def check_max_single_trade_risk_pct(risk_percent: object, settings: dict[str, Any] | None) -> tuple[bool, str]:
@@ -76,6 +86,38 @@ def check_max_single_trade_risk_pct(risk_percent: object, settings: dict[str, An
     return True, f"single_trade_risk={risk_dec:.4f}%/{cap:.4f}%"
 
 
+async def _check_track_heat(
+    repo: Any,
+    session: Any,
+    risk_cfg: dict[str, Any],
+    track: TrackName,
+    *,
+    is_paper: bool,
+    today_start: Any,
+    lock_key: str,
+    proposed: Decimal,
+    reservation_id: str | None,
+) -> tuple[bool, str]:
+    """Hard per-track (quant/ai) daily new-entry heat budget used by hybrid mode."""
+    used = _to_dec(
+        await repo.get_daily_new_entry_heat_pct(
+            is_paper=is_paper, today_start=today_start, session=session, track=track
+        )
+    )
+    if used is None or used < Decimal("0"):
+        return False, f"{track} track daily heat unverifiable: repository returned invalid used heat (fail-closed)"
+    bucket = _HEAT_RESERVATIONS.get(lock_key, {})
+    reserved = sum(
+        (
+            amt
+            for rid, (_d, amt, _e) in bucket.items()
+            if rid != reservation_id and _RESERVATION_TRACKS.get(rid) == track
+        ),
+        Decimal("0"),
+    )
+    return evaluate_track_limit(risk_cfg, track, "heat", used + reserved, proposed)
+
+
 async def check_daily_new_entry_heat(
     evaluator: Any,
     session: Any,
@@ -86,6 +128,8 @@ async def check_daily_new_entry_heat(
     is_paper: bool | None = None,
     reservation_id: str | None = None,
     reservation_ttl_seconds: float = DEFAULT_HEAT_RESERVATION_TTL_SECONDS,
+    source_strategy_id: str | None = None,
+    decision_source: str | None = None,
 ) -> tuple[bool, str]:
     """Enforce strict pure-Decimal daily new-entry heat cap with optional atomic reservation."""
     if is_backtest or simulated_positions is not None:
@@ -148,9 +192,28 @@ async def check_daily_new_entry_heat(
                 f"(limit={float(max_daily_heat):.2f}%, used={float(used_dec):.2f}%, "
                 f"reserved={float(reserved_dec):.2f}%, proposed={float(proposed_dec):.2f}%)",
             )
+        track = hybrid_track(settings, source_strategy_id, decision_source)
+        if track is not None and track_cap_configured(risk_cfg, track, "heat"):
+            ok_track, track_reason = await _check_track_heat(
+                repo,
+                session,
+                risk_cfg,
+                track,
+                is_paper=is_paper_mode,
+                today_start=today_start,
+                lock_key=lock_key,
+                proposed=proposed_dec,
+                reservation_id=reservation_id,
+            )
+            if not ok_track:
+                return False, track_reason
         if reservation_id:
             ttl = max(1.0, float(reservation_ttl_seconds))
             _HEAT_RESERVATIONS.setdefault(lock_key, {})[reservation_id] = (day_iso, proposed_dec, now_mono + ttl)
+            if track is None:
+                _RESERVATION_TRACKS.pop(reservation_id, None)
+            else:
+                _RESERVATION_TRACKS[reservation_id] = track
         return True, f"daily_new_entry_heat={float(projected):.2f}%/{float(max_daily_heat):.2f}%"
 
 

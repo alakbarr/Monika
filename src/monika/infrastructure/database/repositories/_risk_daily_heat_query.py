@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.domain.entities.order import OrderStatus
 from monika.domain.risk.defaults import resolve_risk_pct_per_trade
+from monika.domain.risk.evaluators.dual_track import classify_track
 from monika.domain.risk.instruments.instruments import get_instrument_spec
 from monika.infrastructure.database.models import Order, PaperTradeRecord, Position, TradeOutcome
 
@@ -74,14 +75,20 @@ def _validate_explicit_risk_pct(raw_val: Any, fallback_risk_pct: float, row_tag:
     return val
 
 
+def _other_track(track: Optional[str], row: Any) -> bool:
+    """True when a track filter is active and the row belongs to the other track."""
+    return track is not None and classify_track(row.source_strategy_id, row.decision_source) != track
+
+
 async def query_daily_new_entry_heat_pct(
     repo: Any,
     session: AsyncSession,
     *,
     is_paper: bool,
     today_start: datetime,
+    track: Optional[str] = None,
 ) -> Optional[float]:
-    """Sum correlated daily new-entry risk % since `today_start` without double-counting lifecycle rows."""
+    """Sum correlated daily new-entry risk % since `today_start` (optionally for one track) without double-counting."""
     settings = getattr(repo, "settings", None) or {}
     risk_cfg = (settings.get("trading") or {}).get("risk") or {}
     fallback_risk_pct = resolve_risk_pct_per_trade(risk_cfg)
@@ -101,6 +108,8 @@ async def query_daily_new_entry_heat_pct(
             .all()
         )
         for p in paper_rows:
+            if _other_track(track, p):
+                continue
             raw_r = p.initial_risk_pct if p.initial_risk_pct is not None else p.risk_pct
             r_val = _validate_explicit_risk_pct(raw_r, fallback_risk_pct, f"paper:{p.id}", p.symbol)
             if r_val is None:
@@ -122,6 +131,8 @@ async def query_daily_new_entry_heat_pct(
         .all()
     )
     for pos in pos_rows:
+        if _other_track(track, pos):
+            continue
         seen_position_ids.add(int(pos.id))
         if pos.order_id:
             seen_order_ids.add(str(pos.order_id))
@@ -147,6 +158,8 @@ async def query_daily_new_entry_heat_pct(
             (await session.execute(select(TradeOutcome).where(TradeOutcome.opened_at >= today_start))).scalars().all()
         )
         for out in outcome_rows:
+            if _other_track(track, out):
+                continue
             if out.position_id is not None and int(out.position_id) in seen_position_ids:
                 continue
             if out.analysis_id is not None and int(out.analysis_id) in seen_analysis_ids:
@@ -175,6 +188,8 @@ async def query_daily_new_entry_heat_pct(
         .all()
     )
     for order in order_rows:
+        if _other_track(track, order):
+            continue
         if str(order.id) in seen_order_ids:
             continue
         if order.analysis_id is not None and int(order.analysis_id) in seen_analysis_ids:

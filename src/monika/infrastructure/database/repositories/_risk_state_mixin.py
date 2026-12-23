@@ -21,6 +21,7 @@ from monika.infrastructure.database.models import (
     UserPreference,
 )
 from monika.infrastructure.database.repositories import _risk_trade_queries
+from monika.infrastructure.database.repositories._paper_graduation_predicates import track_predicate
 from monika.infrastructure.database.repositories._risk_base import (
     _RiskRepositoryBase,
 )
@@ -70,15 +71,16 @@ class _RiskStateComponent(_RiskRepositoryBase):
         is_paper: bool,
         today_start: datetime,
         session: Optional[Any] = None,
+        track: Optional[str] = None,
     ) -> Optional[float]:
-        """Return correlated total new-entry risk % opened since `today_start`, or None if unverifiable."""
+        """Return correlated total new-entry risk % opened since `today_start` (optionally one track), or None."""
         from monika.infrastructure.database.repositories._risk_daily_heat_query import (
             query_daily_new_entry_heat_pct,
         )
 
         return await self._run_read(
             session,
-            lambda s: query_daily_new_entry_heat_pct(self, s, is_paper=is_paper, today_start=today_start),
+            lambda s: query_daily_new_entry_heat_pct(self, s, is_paper=is_paper, today_start=today_start, track=track),
         )
 
     async def get_daily_trades_count(
@@ -132,11 +134,12 @@ class _RiskStateComponent(_RiskRepositoryBase):
         today_start: datetime,
         today_end: datetime,
         session: Optional[Any] = None,
+        track: Optional[str] = None,
     ) -> Tuple[int, int]:
-        """Return (live_positions_today, filled_paper_trades_today) for trading day window."""
+        """Return (live_positions_today, filled_paper_trades_today) for trading day window (optionally one track)."""
         return await self._run_read(
             session,
-            lambda s: self._query_daily_positions_and_paper(s, today_start, today_end),
+            lambda s: self._query_daily_positions_and_paper(s, today_start, today_end, track=track),
         )
 
     async def _query_daily_positions_and_paper(
@@ -144,13 +147,21 @@ class _RiskStateComponent(_RiskRepositoryBase):
         session: AsyncSession,
         today_start: datetime,
         today_end: datetime,
+        track: Optional[str] = None,
     ) -> Tuple[int, int]:
+        pos_track = (track_predicate(track, Position.source_strategy_id, Position.decision_source),) if track else ()
+        paper_track = (
+            (track_predicate(track, PaperTradeRecord.source_strategy_id, PaperTradeRecord.decision_source),)
+            if track
+            else ()
+        )
         live_today = (
             await session.execute(
                 select(func.count(Position.id))
                 .where(Position.opened_at >= today_start)
                 .where(Position.opened_at < today_end)
                 .where(Position.is_paper.is_(False))
+                .where(*pos_track)
             )
         ).scalar_one_or_none() or 0
         paper_today = (
@@ -159,6 +170,7 @@ class _RiskStateComponent(_RiskRepositoryBase):
                 .where(PaperTradeRecord.opened_at >= today_start)
                 .where(PaperTradeRecord.opened_at < today_end)
                 .where(PaperTradeRecord.is_pending_fill.is_(False))
+                .where(*paper_track)
             )
         ).scalar_one_or_none() or 0
         return int(live_today), int(paper_today)

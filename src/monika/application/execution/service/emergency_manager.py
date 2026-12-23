@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import monika.core.primitives.clock as clock
+from monika.application.analysis.memory._outbox_enqueue_helper import enqueue_position_close_safe
 from monika.core.container import resolve_port
 from monika.application.execution.service._emergency_kill_helpers import (
     cancel_pending_orders_before_flatten,
@@ -32,42 +33,28 @@ from monika.application.execution.service._ticket_lock_bridge import (
 )
 from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.core.config.settings import get_paper_trading_config, resolve_mt5_magic
-from monika.core.primitives.async_locks import (
-    LoopBoundAsyncLock,
-    ReentrantAsyncLock,
-)
-from monika.domain.ports.execution_store_port import (
-    ExecutionOrderStorePort,
-    ExecutionSyncStorePort,
-    PositionRecordView,
-)
+from monika.core.primitives.async_locks import LoopBoundAsyncLock, ReentrantAsyncLock
+from monika.domain.ports.execution_store_port import ExecutionOrderStorePort, ExecutionSyncStorePort, PositionRecordView
 from monika.domain.ports.notification_port import NotificationPort
-from monika.domain.risk.position_math import (
-    compute_paper_position_pnl_usd,
-    summarize_mt5_close_deals,
-)
+from monika.domain.risk.position_math import compute_paper_position_pnl_usd, summarize_mt5_close_deals
 from monika.domain.risk.position_sizing import get_instrument_spec
 
 logger = logging.getLogger("TradingAgent.ExecutionService.EmergencyManager")
 
 
 def get_session() -> Any:
-    """Open an async persistence transaction via ExecutionOrderStorePort."""
     return resolve_port("execution_order_store", ExecutionOrderStorePort).open_transaction()
 
 
 def transactional_advisory_lock(session: object, lock_key: str) -> Any:
-    """Acquire a named transactional advisory lock via ExecutionOrderStorePort."""
     return resolve_port("execution_order_store", ExecutionOrderStorePort).acquire_advisory_lock(lock_key, tx=session)
 
 
 async def safe_commit(session: object, label: str = "tx") -> None:
-    """Commit transaction via ExecutionOrderStorePort with label semantics."""
     await resolve_port("execution_order_store", ExecutionOrderStorePort).commit_tx(tx=session, label=label)
 
 
 def AgentNotifier() -> NotificationPort:
-    """Resolve NotificationPort via ServiceContainer (preserves test patch seam)."""
     return resolve_port("notification_port", NotificationPort)
 
 
@@ -213,6 +200,15 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
                                 equity=pre_fetched_equity,
                             )
 
+                        if claimed_full_close or is_partial:
+                            await enqueue_position_close_safe(
+                                db_pos,
+                                "emergency_live",
+                                reason,
+                                partial=is_partial,
+                                pnl=result.get("profit"),
+                                tx=session,
+                            )
                         if claimed_full_close and db_pos.analysis_id and not is_partial:
                             try:
                                 from monika.application.analysis.memory.outcome_linker import OutcomeLinker
@@ -283,10 +279,7 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
         reason: str,
         volume: Optional[float] = None,
     ) -> dict:
-        """Paper positions have no real MT5 counterpart — close synthetically.
-        Repairs PositionGuardian / TrailingStopManager / PositionExitReviewer
-        which previously silently no-op'd against fake tickets. (P1-1)
-        """
+        """Paper positions have no real MT5 counterpart — close synthetically (P1-1)."""
         sync_store = resolve_port("execution_sync_store", ExecutionSyncStorePort)
         order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
 
@@ -299,12 +292,8 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
             elif hasattr(self, "mt5") and self.mt5 and hasattr(self.mt5, "get_current_price"):
                 tick = await self.mt5.get_current_price(db_pos.symbol)
                 if tick:
-                    if isinstance(tick, dict):
-                        exit_price = tick.get("bid") if db_pos.direction == "buy" else tick.get("ask")
-                    else:
-                        exit_price = (
-                            getattr(tick, "bid", None) if db_pos.direction == "buy" else getattr(tick, "ask", None)
-                        )
+                    side = "bid" if db_pos.direction == "buy" else "ask"
+                    exit_price = tick.get(side) if isinstance(tick, dict) else getattr(tick, side, None)
         except Exception as p_err:
             logger.debug(f"[EmergencyManager] Live price fetch failed for paper close: {p_err}")
 
@@ -377,6 +366,15 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
             elif hasattr(db_pos, "accounting_status"):
                 db_pos.accounting_status = "unreconciled_missing_deal"
 
+        await enqueue_position_close_safe(
+            db_pos,
+            "emergency_paper",
+            reason,
+            partial=is_partial,
+            pnl=computed_profit_usd,
+            paper_id=closed_paper_id,
+            tx=session,
+        )
         await order_store.commit_tx(tx=session)
         logger.info(f"[PAPER] Position {db_pos.id} ({db_pos.symbol}) closed via {requested_by}: {reason}")
         return {
@@ -776,10 +774,11 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
                     if filter_type == "loss_only" and pnl >= 0:
                         continue
                     p_ticket = getattr(db_pos, "mt5_ticket", None) or getattr(db_pos, "id", None)
-                    if p_ticket is not None and hasattr(self, "get_ticket_lock"):
-                        async with acquire_ticket_lock(self, int(p_ticket), is_paper=True):
-                            await self._close_paper_position(session, db_pos, requested_by=requested_by, reason=reason)
-                    else:
+                    async with (
+                        acquire_ticket_lock(self, int(p_ticket), is_paper=True)
+                        if (p_ticket is not None and hasattr(self, "get_ticket_lock"))
+                        else nullcontext()
+                    ):
                         await self._close_paper_position(session, db_pos, requested_by=requested_by, reason=reason)
                     closed_tickets.append(f"paper_{db_pos.id}")
 

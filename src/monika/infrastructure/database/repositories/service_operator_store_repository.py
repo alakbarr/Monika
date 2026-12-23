@@ -11,7 +11,7 @@ from datetime import datetime
 import logging
 import os
 from pathlib import Path
-from typing import Any, AsyncContextManager, AsyncGenerator, Mapping, Optional
+from typing import Any, AsyncContextManager, AsyncGenerator, Mapping, Optional, Sequence
 
 from sqlalchemy import delete, desc, func, select, text
 from sqlalchemy.exc import IntegrityError
@@ -29,6 +29,10 @@ from monika.infrastructure.database.models import (
 )
 from monika.infrastructure.database.repositories import ActivityLogRepository, SystemConfigRepository
 from monika.infrastructure.database.repositories._common import open_repository_tx
+from monika.infrastructure.database.repositories._paper_graduation_predicates import (
+    paper_scope_predicates,
+    verified_closed_predicates,
+)
 from monika.infrastructure.database.repositories._session_history_queries import (
     delete_conversation_session_in_tx,
     list_conversation_sessions_in_tx,
@@ -371,9 +375,15 @@ class SqlAlchemyServiceOperatorStoreRepository:
         self,
         *,
         tx: object,
+        track: Optional[str] = None,
+        strategy_ids: Optional[Sequence[str]] = None,
     ) -> list[tuple[Optional[float], Optional[float]]]:
         sess: Any = tx
-        res = await sess.execute(select(PaperTradeRecord).where(PaperTradeRecord.status == "closed"))
+        stmt = select(PaperTradeRecord).where(
+            *verified_closed_predicates(PaperTradeRecord),
+            *paper_scope_predicates(PaperTradeRecord, strategy_ids=strategy_ids, track=track),
+        )
+        res = await sess.execute(stmt)
         rows = list(res.scalars().all())
         out: list[tuple[Optional[float], Optional[float]]] = []
         for r in rows:
