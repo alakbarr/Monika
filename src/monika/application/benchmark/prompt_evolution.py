@@ -148,8 +148,10 @@ class GEPALiteEvolver:
             f"You are an expert prompt engineer optimizing {domain_desc}.\n"
             "Generate an optimized variant of the following prompt that:\n"
             f"1. Uses 30-50% fewer tokens while strictly preserving {rules_desc}\n"
-            "2. Converts prose to compact tables/checklists\n"
-            "3. Preserves all safety invariants and mathematical constraints\n\n"
+            "2. Converts prose to compact XML tags/tables/checklists\n"
+            "3. Strictly preserves ALL Monika SSOT invariants: Daily DD 4.0%, Weekly DD 10.0%, "
+            "News Blackout ±15m, Min Confluence 14/20 (ADX ±1), Min R:R 1.50, SL >= 1.0x ATR, Breakeven +0.05 ATR\n"
+            "4. Never introduces pre-tool structured text or chain-of-thought checklists before function calls\n\n"
             f"Original prompt:\n```\n{base_prompt}\n```\n\n"
             "Return ONLY the optimized prompt text directly."
         )
@@ -161,13 +163,11 @@ class GEPALiteEvolver:
                     result = await client.generate_content(
                         system_prompt="You are an expert prompt engineer.",
                         user_message=mutation_prompt,
-                        temperature=0.4,
                     )
                 elif hasattr(client, "generate"):
                     result = await client.generate(
                         mutation_prompt,
                         system="You are an expert prompt engineer.",
-                        temperature=0.4,
                     )
                 else:
                     result = None

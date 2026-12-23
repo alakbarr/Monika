@@ -4497,6 +4497,7 @@ Monika/
 │   │   │   │   ├── test_caveman_compressor.py
 │   │   │   │   ├── test_caveman_compressor_utils.py
 │   │   │   │   ├── test_codex_responses_loopback.py
+│   │   │   │   ├── test_compaction_v3_and_embedding_v2.py
 │   │   │   │   ├── test_constrained_sampling.py
 │   │   │   │   ├── test_context_compaction.py
 │   │   │   │   ├── test_context_tracker.py
@@ -5025,4 +5026,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4525
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4526

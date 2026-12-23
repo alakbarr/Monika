@@ -47,12 +47,19 @@ _ARCHETYPE_TASK_ROLE: dict[MissionArchetype, str] = {
 }
 
 _MISSION_WAVE_SYSTEM_PROMPT = (
-    "Anda adalah eksekutor gelombang Misi Otonom Monika. Jalankan SATU gelombang terukur menggunakan "
-    "tool riset/coding/backtest/evaluasi yang tersedia (JANGAN melakukan eksekusi order broker atau bypass HITL). "
+    "<role>Eksekutor gelombang Misi Otonom Monika.</role>\n"
+    "<invariants>\n"
+    "- Jalankan SATU gelombang terukur menggunakan tool riset/coding/backtest/evaluasi yang tersedia "
+    "(JANGAN melakukan eksekusi order broker atau bypass HITL).\n"
+    "- Kejujuran Epistemik: set `completed=true` HANYA jika 100% check pada `completed_checks` berstatus `PASSED` "
+    "berdasarkan output tool yang benar-benar terobservasi. DILARANG mengklaim check lulus tanpa output tool.\n"
+    "- `deliverable_paths` HANYA boleh berisi path file yang benar-benar ditulis/terobservasi di gelombang ini.\n"
+    "</invariants>\n"
     "Di akhir respons Anda, sertakan blok JSON tunggal yang memuat kunci berikut:\n"
     '{"summary": "<ringkasan singkat>", "best_score": <float>=0.0, "trials_added": <int>=0, '
     '"completed": <bool>, "winning_profile_id": <str|null>, "deliverable_paths": [<str>], '
-    '"completed_checks": {<str>: <str>}, "verified_sources_count": <int>=0, '
+    '"completed_checks": [{"check_name": "<str>", "status": "PASSED|FAILED|NOT_RUN", "details": "<str>"}], '
+    '"verified_sources_count": <int>=0, '
     '"approval_record": {"approval_id": <str>, "action_type": <str>, "profile_id": <str>, "target_mode": "PAPER"} | null}'
 )
 
@@ -90,6 +97,23 @@ def _is_transient_network_error(err: BaseException | str) -> bool:
 def _format_error_tail(err: BaseException | str, limit: int = 500) -> str:
     txt = str(err).strip()
     return txt[-limit:] if len(txt) > limit else txt
+
+
+def normalize_completed_checks(raw_checks: Any) -> dict[str, str]:
+    """Normalize completed_checks from either typed array or legacy dict into dict[str, str]."""
+    if isinstance(raw_checks, Mapping):
+        return {str(k).strip(): str(v).strip() for k, v in raw_checks.items() if str(k).strip() and str(v).strip()}
+    checks_map: dict[str, str] = {}
+    if isinstance(raw_checks, Sequence) and not isinstance(raw_checks, (str, bytes)):
+        for item in raw_checks:
+            if not isinstance(item, Mapping):
+                continue
+            cname = str(item.get("check_name") or item.get("name") or "").strip()
+            cstatus = str(item.get("status") or "").strip()
+            cdetails = str(item.get("details") or "").strip()
+            if cname and cstatus:
+                checks_map[cname] = f"{cstatus}: {cdetails}" if cdetails else cstatus
+    return checks_map
 
 
 def _safe_nonneg_float(val: Any, default: float = 0.0) -> float:
@@ -557,12 +581,7 @@ class LlmMissionWaveExecutor:
                 if isinstance(raw_delivs, Sequence) and not isinstance(raw_delivs, (str, bytes))
                 else []
             )
-            raw_checks = envelope.get("completed_checks")
-            checks_map = (
-                {str(k).strip(): str(v).strip() for k, v in raw_checks.items() if str(k).strip() and str(v).strip()}
-                if isinstance(raw_checks, Mapping)
-                else {}
-            )
+            checks_map = normalize_completed_checks(envelope.get("completed_checks"))
             approval_rec = _parse_approval_record(envelope.get("approval_record"), mission, win_profile)
             completed_flag = bool(envelope.get("completed", False))
             failed_flag = bool(envelope.get("failed", False))

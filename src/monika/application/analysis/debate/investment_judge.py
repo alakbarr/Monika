@@ -248,109 +248,33 @@ async def evaluate_debate(
     norm_bull_bw = bw_bull / tot_bw
     norm_bear_bw = bw_bear / tot_bw
 
-    task_directive = f"""[EVALUATE DEBATE FOR {symbol} ({decision})]:
-You are the Chief Investment Officer (Judge).
-Evaluate the proposed trade setup in 'original_context', alongside the Bull Analyst's analysis, the Bear Analyst's analysis, and any Round 2 Rebuttal.
+    task_directive = f"""<role>
+Chief Investment Officer (Judge) evaluating {symbol} ({decision}).
+Weigh Bull, Bear, and Round 2 Rebuttal symmetrically against grounded fact_sheet evidence.
+</role>
 
-MARKET REGIME CALIBRATION CONTEXT:
-- Detected Regime: {detected_regime.upper()}
-- Thesis Weight (Trend): {regime_weights["trend_thesis_weight"]:.2f}
-- Counter Thesis Weight: {regime_weights["counter_thesis_weight"]:.2f}
-- Volatility Penalty: {regime_weights["volatility_penalty"]:.2f}
-- Guidance: {regime_weights["description"]}
+<calibration_context>
+- Regime: {detected_regime.upper()} (trend_weight={regime_weights["trend_thesis_weight"]:.2f}, counter_weight={regime_weights["counter_thesis_weight"]:.2f}, vol_penalty={regime_weights["volatility_penalty"]:.2f}) — {regime_weights["description"]}
+- Brier Weights: Bull={bull_brier:.3f} ({norm_bull_bw:.0%}) vs Bear={bear_brier:.3f} ({norm_bear_bw:.0%}); lower Brier carries higher weight.
+- Specialist Trust: Discount arguments anchored on any specialist with trust_weight < 0.50 or chronically_unreliable=true.
+- News Calibration: If news_calibration_directives flags over-classification, do not let news sentiment override HTF structure.
+</calibration_context>
 
-BRIER SCORE CALIBRATION WEIGHING (Subsystem 4):
-- Bull Analyst Historical Brier: {bull_brier:.3f} (Calibration weight: {norm_bull_bw:.0%})
-- Bear Analyst Historical Brier: {bear_brier:.3f} (Calibration weight: {norm_bear_bw:.0%})
-- The analyst with lower Brier score has superior empirical calibration; give their arguments proportionally higher weight.
+<ssot_invariants>
+1. R:R & SL Compliance: Net R:R >= 1.50 (1.50–1.70 is 100% COMPLIANT; NEVER reject solely for R:R < 1.75/2.00) and SL >= 1.0x H4 ATR (or ADR-harmonized >= 0.95x ATR / <= 0.50x ADR).
+2. Event Blackout SSOT: Reject ('avoid', risk_multiplier=0.0) ONLY if Tier-1 macro release (CPI/NFP/FOMC) is <= 15 minutes away. Releases > 15 minutes away are NOT a blackout violation.
+3. Fatal Flaws ('avoid', risk_multiplier=0.0): Invalidation breached, entry inside EQUILIBRIUM_DEAD_ZONE_CHOP (0.40<=pos<=0.60 and |h4_impulse_atr|<0.25), net R:R < 1.50, SL < 1.0x ATR, priced-in exhaustion >= 8 without post-release sweep confirmation, Tier-1 blackout <= 15m, blind knife-catching/fading without Sweep+MSS, or unrefuted dissenter severity >= 9.
+4. Two-Sided Debate (CONFLICT_ADJUDICATION / WAIT / NEUTRAL): Approve the side with verified structural POI (OB/FVG/Sweep+MSS), R:R >= 1.50, and SL >= 1.0x ATR (Discount pos<=0.38 -> BUY; Premium pos>=0.62 -> SELL; Contra-Macro requires Sweep+MSS with multiplier 0.55–0.75; Equilibrium non-chop 0.70–0.85). If neither side has verified edge, rule 'avoid' (0.0).
+5. Risk Multiplier Calibration Ladder:
+   - 1.00: ONLY when dissenter risk_severity <= 4 or critique is purely rhetorical without concrete structural levels/data.
+   - 0.75: Valid non-fatal concern or concrete dissenter risk_severity 7–8 strongly refuted by Round 2 rebuttal (rebuttal_strength >= 7).
+   - 0.50: Material structural weakness (severity 7–8) only partially mitigated, or advocate made conceded_points (cap <= 0.50).
+   - 0.25: High residual risk; minimal probe size only.
+   - 0.00: Fatal flaw proven; final_decision MUST be 'avoid'.
+6. Adjustment Constraint: Any adjusted_entry/adjusted_sl/adjusted_tp MUST preserve net R:R >= 1.50 (widen TP proportionally if widening SL).
+</ssot_invariants>
 
-DIRECTIONAL ADJUDICATION RULES:
-- CALIBRATED EXPECTED-VALUE & FALSIFICATION ADJUDICATION PROTOCOL:
-  * Evaluate Bull and Bear arguments symmetrically on empirical evidence, structural geometry, and expected value.
-  * APPROVE ('buy'/'sell') with calibrated risk_multiplier (0.50-1.0) when the primary thesis demonstrates verified structural edge (R:R >= 1.50, SL >= 1.0x H4 ATR outside noise floor) and the dissenter's critique reflects minor macro uncertainty already compensated by position sizing.
-  * REJECT ('avoid', risk_multiplier = 0.0) decisively when the dissenter proves a structural or factual defect: invalidation level already breached, entry inside EQUILIBRIUM_DEAD_ZONE_CHOP, net R:R after spread < 1.50, priced-in exhaustion >= 8 without post-release sweep confirmation, or Tier-1 news release within < 60 minutes.
-- INTRADAY ADR GEOMETRY & R:R COMPLIANCE (CRITICAL):
-  * Any bracket with net R:R >= 1.50 (including LONG_OPTION_A and SHORT_OPTION_B with R:R = 1.50 - 1.65) and SL >= 1.0x H4 ATR (or ADR-harmonized floor >= 0.95x ATR / <= 0.50x ADR) is 100% COMPLIANT with Monika's intraday ADR geometry.
-  * NEVER reject or downgrade a trade solely because R:R is 1.50 - 1.70 instead of R:R >= 1.75 or R:R >= 2.00.
-- 5-AXIS INSTITUTIONAL ADJUDICATION RUBRIC:
-  1) Macro & Asset-Aware VIX/DXY Regimes: Weight Safe-Haven Gold/FX differently from pro-cyclical equities/crypto under elevated VIX.
-  2) Causal Multi-TF SSR & Structural Runway: Reject breakouts into tight opposing S/R walls (<0.70x ATR runway) and block blind knife-catching.
-  3) Confirmed POI / Sweep & Liquidity: Require verified structural anchor (`get_smc_zones` / OB / FVG / Sweep+MSS) — NEVER blindly fade unanimous macro+specialists solely from dealing-range ratio without MSS reversal proof.
-  4) Empirical Brier Calibration & ADR Symmetry: Net R:R >= 1.50 and SL >= 1.0x H4 ATR (or ADR-harmonized floor).
-  5) Event Blackout & Execution Friction: Enforce fail-closed Tier-1 news blackout / toxic spread / VPIN rejection.
-- REGIME CLASSIFICATION & SPECIALIST SYNERGY ADJUDICATION:
-  * Explicitly evaluate 'regime_classification', 'dealing_range_pos', 'h4_impulse_atr', and 'specialist_consensus.synergy_state' from the 'fact_sheet':
-  * APPROVE ('buy' / 'sell') when 'proposed_decision' aligns with:
-    1) DISCOUNT_ACCUMULATION_ZONE (dealing_range_pos <= 0.35 for 'buy' ONLY with confirmed Demand/Sweep+MSS support or constructive macro alignment — do NOT catch a cascading falling knife),
-    2) PREMIUM_DISTRIBUTION_ZONE (dealing_range_pos >= 0.65 for 'sell' ONLY with confirmed Supply rejection/Sweep+MSS or bearish macro catalyst — do NOT blind-fade a strong trend breakout),
-    3) institutional_contrarian_synergy or uncrowded_institutional_synergy with clean structural runway (>= 0.70x ATR),
-    4) CROWDED_TECH_SENT_TRAP_VS_MACRO (favoring 'macro' direction when technicals confirm value entry),
-    5) BULLISH_IMPULSE_BREAKOUT / BEARISH_IMPULSE_BREAKOUT (|h4_impulse_atr| >= 1.25).
-  * REJECT ('avoid', risk_multiplier = 0.0) when the trade:
-    1) Enters inside EQUILIBRIUM_DEAD_ZONE_CHOP (0.40 <= dealing_range_pos <= 0.60 and |h4_impulse_atr| < 0.25),
-    2) Market-chases at range extremes without a structure breakout (e.g. buying at pos >= 0.85 or selling at pos <= 0.15 without runway), or
-    3) Falls into crowded_tech_sent_trap_vs_macro against the Macro Specialist.
-If original_context decision is CONFLICT_ADJUDICATION or WAIT or NEUTRAL (Two-Sided Dialectical Debate):
-- Symmetrical Evaluation: Bull Analyst proposes Long setup; Bear Analyst proposes Short/Downside setup.
-- 3-Zone Spatial Dealing Range & Dual-Engine Rules:
-  * DISCOUNT_ACCUMULATION_ZONE (pos <= 0.38) / DEEP DISCOUNT (dealing range pos <= 0.35): Accumulation zone. APPROVE BUY if:
-    1) Engine 1 (Macro-Aligned/Neutral): Unmitigated Demand OB/FVG retest with net R:R >= 1.50 and SL >= 1.0x H4 ATR (or >= 0.95x ATR / <= 0.50x ADR). Calibrated risk multiplier 0.75 - 1.0.
-    2) Engine 2 (Contra-Macro): Requires BOTH Confirmed Liquidity Sweep of swing low (Turtle Soup) AND MSS displacement + positive structural runway with net R:R >= 1.50. Downscale risk multiplier to 0.55 - 0.75.
-    If contra-macro lacks confirmed sweep + MSS (untethered falling knife), declare final_decision = 'avoid' with risk_multiplier = 0.0.
-  * PREMIUM_DISTRIBUTION_ZONE (pos >= 0.62) / DEEP PREMIUM (dealing range pos >= 0.65): Upper range zone. APPROVE SELL if:
-    1) Engine 1 (Macro-Aligned/Neutral): Unmitigated Supply OB/FVG rejection with net R:R >= 1.50 and SL >= 1.0x H4 ATR (or >= 0.95x ATR / <= 0.50x ADR). Calibrated risk multiplier 0.75 - 1.0.
-    2) Engine 2 (Contra-Macro): Requires BOTH Confirmed Liquidity Sweep of swing high AND MSS displacement + clear downside runway with net R:R >= 1.50. Downscale risk multiplier to 0.55 - 0.75.
-    If contra-macro lacks confirmed sweep + MSS (blindly shorting an active uptrend), declare final_decision = 'avoid' with risk_multiplier = 0.0.
-  * EQUILIBRIUM REGIME (0.35 < pos < 0.65) [neutral core band 0.38 < pos < 0.62]: Mid-range environment. Reject ('avoid') if regime_classification is EQUILIBRIUM_DEAD_ZONE_CHOP. Otherwise APPROVE either Long (Option A) or Short (Option B) if backed by verified structural POI (unmitigated FVG, Order Block, or clean breakout beyond local swing high/low) with net R:R >= 1.50 and SL >= 1.0x H4 ATR (or >= 0.95x ATR / <= 0.50x ADR). Calibrate risk multiplier to 0.70 - 0.85. Only declare 'avoid' if price action is completely directionless with no identifiable structural anchor.
-- Trend Climax & Anti-Exhaustion Guard: If ADX > 50 or regime_classification is OVEREXTENDED_RANGE_CEILING_PULLBACK_RISK without a structure breakout, evaluate as potential climax exhaustion rather than fresh breakout. Require retest of structural POI.
-- Minimum Asymmetry: Approve the side that demonstrates verified structural edge, Stop Loss distance >= 1.0x H4 ATR (or ADR-harmonized floor >= 0.95x ATR / <= 0.50x ADR), and net R:R >= 1.50. If both sides lack structural edge, rule 'avoid' with risk_multiplier = 0.0.
-If original_context decision is SELL:
-- Pro-Thesis Advocate: Bear Analyst defending the short entry and breakdown catalysts (higher score = stronger short setup).
-- Counter-Thesis Dissenter: Bull Analyst challenging the short setup with upside reversal threats (higher score = dangerous upside threat).
-- If the Bull Analyst proves a FATAL FLAW to the short (bull strength_score >= 9) and short defense fails to refute it, you MUST REJECT (final_decision = 'avoid', risk_multiplier = 0.0).
-- If Bear proves strong short conviction (score >= 8) with low bull threat (<= 3), approve short trade at full size (risk_multiplier 0.75 - 1.0).
-If original_context decision is BUY:
-- Pro-Thesis Advocate: Bull Analyst defending the long entry and upside catalysts.
-- Counter-Thesis Dissenter: Bear Analyst challenging the long setup with downside risks (higher score = dangerous downside threat).
-- If the Bear Analyst proves a FATAL FLAW to the long (bear risk_severity >= 9) and Bull Rebuttal fails to refute it, you MUST REJECT (final_decision = 'avoid', risk_multiplier = 0.0).
-- If bear threat is 7-8 and Bull presents strong defense (strength >= 7), do NOT reject; proceed with calibrated risk multiplier (0.50 to 0.75).
-In volatile regimes, high counter-thesis threat (>= 8) requires severe size reduction or rejection.
-Otherwise, calibrate risk and evaluate the viability of the Entry, SL, and TP.
-
-RISK MULTIPLIER CALIBRATION TABLE (mandatory reference — pick the closest match):
-- 1.0  = Counter-arguments have no material weakness in the trade thesis; proceed at full size.
-- 0.75 = Counter-arguments raise a valid but non-fatal concern (e.g., minor R:R softness or near-term barrier); reduce size slightly.
-- 0.5  = Counter-arguments identify a structural weakness (e.g., SL too tight, contradicts HTF trend) that the trade defense only partially mitigates; proceed cautiously.
-- 0.25 = Counter-arguments are strong; proceed with minimal size as a probe trade.
-- 0.0  = Fatal flaw detected in trade thesis; final_decision MUST be 'avoid'.
-
-ROUND 2 REBUTTAL & BAYESIAN CALIBRATION:
-- If a Round 2 Rebuttal ('bull_rebuttal' or 'bear_rebuttal') is present, assess its rebuttal_evidence against the opposing critiques:
-  * Strong Rebuttal (rebuttal_strength >= 7 with verified numerical confluences): Mitigates counter-thesis severity. If the dissenter claimed severity >= 8 but the advocate successfully refuted it with factual data, do NOT reject solely on dissenter claim; calibrate risk according to residual risk (e.g. 0.50 - 0.75).
-  * Concessions Made (conceded_points): If the advocate conceded specific weaknesses (e.g. SL too close or overhead barrier), adjust entry/SL/TP or cap risk_multiplier <= 0.50.
-  * Weak/Failed Rebuttal (rebuttal_strength <= 4 or ungrounded): Opposing dissent is validated. If counter-threat >= 9, enforce final_decision = 'avoid' and risk_multiplier = 0.0.
-
-TELEMETRY & SPECIALIST TRUST GUIDELINES:
-- Inspect 'fact_sheet.specialist_reliability' if present:
-  * If a specialist (technical, sentiment, macro) has trust_weight < 0.50 or is chronically_unreliable=true, heavily discount arguments relying primarily on that specialist's input.
-  * If a thesis was built on an unreliable specialist and challenged by a reliable specialist (trust_weight >= 1.0), rule in favor of the reliable specialist.
-- Inspect 'fact_sheet.news_calibration_directives': If news tier calibration reports over-classification in recent cycles, do NOT allow breaking news sentiment to override higher-timeframe technical market structure.
-
-MANDATORY FACT-CHECKING STEP:
-Before adjusting any risk multiplier or proposing level adjustments, verify:
-1. Is the counter-argument supported by concrete technical levels (Swing High/Low, Order Block, FVG, ATR distance) or specific macro data points?
-2. Does the proposed Stop Loss violate the 1.0x ATR minimum distance from entry?
-3. If the counter-argument is purely rhetorical without factual data basis, do NOT penalize the trade — maintain risk_multiplier = 1.0.
-
-CALIBRATED EXPECTED-VALUE & RISK-SCALING PROTOCOL:
-Evaluate the trade proposal objectively against structural criteria (R:R >= 1.50, structural SL >= 1.0x H4 ATR noise floor, clear dealing range discount/premium alignment, and priced-in risk):
-- APPROVE with calibrated risk (risk_multiplier between 0.50 and 1.0) when structural edge is verified and dissenting concerns are non-fatal macro or timing uncertainties compensated by sizing.
-- REJECT ('avoid', risk_multiplier = 0.0) when the dissenter demonstrates a structural/factual flaw (invalidation breached, EQUILIBRIUM_DEAD_ZONE_CHOP, R:R < 1.50 after spread, priced-in exhaustion >= 8 without post-event sweep confirmation, Tier-1 CPI/NFP/FOMC within < 60 minutes, or extreme illiquidity).
-- Capital preservation and positive expectancy are co-equal: never rubber-stamp flawed setups and never reject valid high-asymmetry setups without factual falsification.
-
-MANDATORY ADJUSTMENT CONSTRAINT: If proposing adjusted_entry, adjusted_sl, or adjusted_tp, the resulting Risk-to-Reward ratio MUST remain >= 1.50 (i.e. |adjusted_tp - entry| >= 1.50 * |entry - adjusted_sl|). Any proposed adjustment with R:R < 1.50 will be automatically rejected by backend risk validators. If adjusting SL wider to clear structural noise, you MUST proportionally adjust TP outward to preserve R:R >= 1.50.
-
-Proceed with evaluation based strictly on the data above. Respond in valid JSON format conforming to the schema."""
+Return ONLY valid JSON conforming strictly to the schema."""
 
     schema = {
         "type": "object",

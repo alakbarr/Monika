@@ -8657,6 +8657,7 @@
   - `class LlmMissionWaveExecutor`: Bounded LLM wave executor wired into UnifiedAgentLoop + read/eval Mission tools.
     - `__init__() -> None`
 - **Top-Level Functions**:
+  - `normalize_completed_checks(raw_checks: Any) -> dict[str, str]`: Normalize completed_checks from either typed array or legacy dict into dict[str, str].
   - `build_mission_wave_questions(archetype: MissionArchetype) -> dict[str, Any]`: Build archetype-aware atomic Decision Model audit questions for mission waves (#7).
   - `async audit_mission_wave_with_decision_model(mission: MissionRecord, outcome: WaveExecutionOutcome) -> dict[str, Any] | None`: 1-pass archetype-aware atomic Decision Model auditor catching lookahead, false completion, stall, or fragility.
 

@@ -33,7 +33,7 @@ $$\text{Lot Size} = \frac{\text{Risk Amount (\$) }}{\text{SL Distance (Points)} 
 
 ## 3. Portfolio & Drawdown Risk Gates (Binding)
 1. **Daily & Weekly Drawdown Limits (`RiskConfig` SSoT)**:
-   - Enforced deterministically by `RiskGate` from configured `RiskConfig` bounds (default **`5.0%` Daily / `10.0%` Weekly** under `penta_multi_asset`; bare fallback floor **`4.0%` Daily / `15.0%` Weekly** in `risk_defaults`), strictly triggering auto-pause on new entries.
+   - Enforced deterministically by `RiskGate` from configured `RiskConfig` bounds (SSoT default **`4.0%` Daily / `10.0%` Weekly**), strictly triggering auto-pause on new entries.
    - Absolute Hard Emergency Kill-Switch: operator-triggered (`POST /api/v1/kill`) on top of the configured daily ceiling.
 2. **Concurrent Exposure & Portfolio Heat**: Strictly bounded by `RiskConfig.max_concurrent_positions` and `max_portfolio_heat_pct` (`<= 20.0%`).
 3. **Consecutive Loss Cooldown**: Consecutive stop-loss safeguard per symbol enforced by `RiskGate`.

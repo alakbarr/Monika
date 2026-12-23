@@ -183,7 +183,7 @@ async def judge_output(
     persona: str = "general",
 ) -> tuple[dict, float, int, int]:
     rubric = RUBRICS.get(category, RUBRICS["trade_decision"])
-    client = make_client(judge_model, settings, max_tokens=1200, temperature=0.0, thinking="low")
+    client = make_client(judge_model, settings, max_tokens=4096, thinking="low")
     usage = _attach_usage_capture(client)
     system_prompt = JUDGE_PERSONAS.get(persona, JUDGE_PERSONAS["general"])
     prompt = (

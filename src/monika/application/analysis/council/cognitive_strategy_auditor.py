@@ -610,7 +610,7 @@ async def audit_edge_candidate(
         manifest=manifest,
     )
     vision_blocks: Optional[list[dict[str, Any]]] = (
-        [{"type": "text", "text": usr_text}, {"type": "image", "data": chart_b64, "mime_type": "image/png"}]
+        [{"type": "image", "data": chart_b64, "mime_type": "image/png"}, {"type": "text", "text": usr_text}]
         if chart_b64 is not None
         else None
     )

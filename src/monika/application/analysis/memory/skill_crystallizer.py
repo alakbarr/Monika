@@ -279,19 +279,19 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
 
 ## Entry Trigger & Conditions
 - Confirm active market regime aligns with `{normalized_regime}` on `{timeframe}` before entry.
-- Execute only when confluence score >= 10 / 20 (or active StrategyProfile threshold) and projected R:R >= {min_rr:.2f}.
+- Execute only when confluence score >= 14 / 20 (or active StrategyProfile threshold) and projected R:R >= {min_rr:.2f}.
 
 ## Core Tactical Directives
 {rules_body}
 
 ## Execution Invariants
-- Minimum Confluence Score: 10 / 20
+- Minimum Confluence Score: 14 / 20
 - Minimum Reward-to-Risk: {min_rr:.2f}
 - Mandatory Stop Loss Buffer: >= 1.0x verified H4 ATR 14
 
 ## Invalidation Scenarios
 - Invalidate immediately if an opposing higher-timeframe structural break (BOS/ChoCH) occurs prior to entry trigger.
-- Cancel setup if Tier-1 macroeconomic volatility event occurs within 30 minutes before or after entry window.
+- Cancel setup if Tier-1 macroeconomic volatility event occurs within 15 minutes before or after entry window.
 - Invalidate if price fails to generate immediate displacement following the initial liquidity sweep.
 """
 

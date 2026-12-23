@@ -28,4 +28,4 @@
 - **Hostile Market Defense**: Otomatis lindungi atau tutup posisi sebelum rilis berita Tier-1 berisiko tinggi (NFP, CPI, FOMC) atau saat flash crash terdeteksi.
 - **Drawdown & Kill-Switch**:
   - **4.0% Daily Drawdown**: Pause otomatis pada pembukaan posisi baru.
-  - **15.0% Weekly Drawdown**: Batas maksimum drawdown mingguan total ekuitas.
+  - **10.0% Weekly Drawdown**: Batas maksimum drawdown mingguan total ekuitas.

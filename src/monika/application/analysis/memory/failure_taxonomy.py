@@ -59,7 +59,7 @@ PREVENTATIVE_RULES: Dict[FailureCategory, str] = {
         "Avoid stacking correlated long/short positions across multiple pairs."
     ),
     FailureCategory.NEWS_SPIKE: (
-        "Do not enter within 30 minutes before or after high-impact macroeconomic releases (CPI, NFP, FOMC). "
+        "Do not enter within 15 minutes before or after high-impact macroeconomic releases (CPI, NFP, FOMC). "
         "Widen SL or cancel pending orders during scheduled release windows."
     ),
     FailureCategory.EXECUTION_SLIPPAGE: (
