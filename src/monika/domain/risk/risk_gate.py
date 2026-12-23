@@ -569,13 +569,17 @@ class RiskGate:
         is_paper: bool | None = None,
         reservation_id: str | None = None,
     ) -> tuple[bool, str]:
+        kwargs: dict[str, Any] = {
+            "simulated_positions": simulated_positions,
+            "is_backtest": is_backtest,
+            "is_paper": is_paper,
+        }
+        if reservation_id is not None:
+            kwargs["reservation_id"] = reservation_id
         return await self.portfolio_checks.check_daily_new_entry_heat(
             session,
             proposed_sizing,
-            simulated_positions=simulated_positions,
-            is_backtest=is_backtest,
-            is_paper=is_paper,
-            reservation_id=reservation_id,
+            **kwargs,
         )
 
     async def _check_copula_tail_risk(

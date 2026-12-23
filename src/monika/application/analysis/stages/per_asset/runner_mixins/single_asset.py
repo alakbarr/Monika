@@ -8,6 +8,7 @@ from datetime import timedelta
 from typing import Any, Optional
 
 from monika.application.analysis.stages.per_asset.context_builder import SYMBOL_TO_COT
+from monika.application.analysis.stages.per_asset.specialist_helpers import attach_pretriage_snapshot
 from monika.application.analysis.stages.per_asset.runner_mixins.base import _get_clock, _RunnerComponentBase
 from monika.application.analysis.stages.per_asset.runner_mixins.single_asset_helpers import (
     compute_prompt_invariants,
@@ -138,8 +139,7 @@ class SingleAssetAnalysisComponent(_RunnerComponentBase):
         data_bundle, raw_bundle_data, bundle_success, tool_order_guidance = await self._fetch_stage2_bundle(
             session, symbol, cot_code
         )
-
-        # Compute Zero-Arithmetic Invariants (SOTA Grounding)
+        attach_pretriage_snapshot(symbol, raw_bundle_data)
         curr_px, atr_f, adr_f = await compute_prompt_invariants(
             self.settings, symbol, raw_bundle_data, initial_context_blocks, session=session
         )

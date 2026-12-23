@@ -19,6 +19,15 @@ if TYPE_CHECKING:
     from monika.application.execution.service.order_executor import ExecutionResult
 
 
+def _as_finite_float(value: object) -> float | None:
+    """Return finite float if value is a real int/float (excluding bool/MagicMock)."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        fval = float(value)
+        if fval == fval and abs(fval) != float("inf"):
+            return fval
+    return None
+
+
 async def evaluate_sizing_via_proposal(
     gate: Any,
     *,
@@ -37,20 +46,33 @@ async def evaluate_sizing_via_proposal(
 
     if not sizing or not getattr(sizing, "is_valid", False):
         reasons = list(getattr(sizing, "rejection_reasons", None) or ["Invalid sizing"])
+        raw_lots = _as_finite_float(getattr(sizing, "recommended_lots", 0.0)) if sizing else 0.0
         return RiskVerdict(
             approved=False,
             symbol=symbol,
-            proposed_lots=float(getattr(sizing, "recommended_lots", 0.0) or 0.0) if sizing else 0.0,
+            proposed_lots=raw_lots if raw_lots is not None else 0.0,
             checks_passed=[],
             checks_failed=["sizing_valid"],
             rejection_reasons=reasons,
         )
 
-    entry_price = float(getattr(sizing, "entry_price", 0.0) or 0.0)
-    stop_loss = float(getattr(sizing, "stop_loss", 0.0) or 0.0)
-    tp_raw = getattr(sizing, "take_profit", None)
-    take_profit = float(tp_raw) if tp_raw else 0.0
-    lot_size = float(getattr(sizing, "recommended_lots", 0.0) or 0.0)
+    entry_raw = _as_finite_float(getattr(sizing, "entry_price", None))
+    if entry_raw is None and analysis is not None:
+        entry_raw = _as_finite_float(getattr(analysis, "price_at_analysis", None))
+    entry_price = entry_raw if entry_raw is not None else 0.0
+
+    sl_raw = _as_finite_float(getattr(sizing, "stop_loss", None))
+    if sl_raw is None and analysis is not None:
+        sl_raw = _as_finite_float(getattr(analysis, "stop_loss", None))
+    stop_loss = sl_raw if sl_raw is not None else 0.0
+
+    tp_raw = _as_finite_float(getattr(sizing, "take_profit", None))
+    if tp_raw is None and analysis is not None:
+        tp_raw = _as_finite_float(getattr(analysis, "take_profit", None))
+    take_profit = tp_raw if tp_raw is not None else 0.0
+
+    lot_raw = _as_finite_float(getattr(sizing, "recommended_lots", None))
+    lot_size = lot_raw if lot_raw is not None else 0.0
     raw_meta = getattr(sizing, "metadata", None)
     meta: dict[str, Any] = dict(raw_meta) if isinstance(raw_meta, dict) else {}
     if analysis is not None:

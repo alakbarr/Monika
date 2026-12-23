@@ -123,11 +123,13 @@ class TechnicalIndicatorService:
         settings: Optional[dict[str, Any]] = None,
         *,
         store: Optional[TechnicalIndicatorStorePort] = None,
+        mt5_client: Optional[object] = None,
     ) -> None:
         self.session: Optional[object] = session
         self.settings: dict[str, Any] = settings or {}
         self._calculator = DomainTechnicalIndicatorCalculator(settings=self.settings)
         self._store: Optional[TechnicalIndicatorStorePort] = store
+        self.mt5_client: Optional[object] = mt5_client
         cfg = self.settings.get("trading", {}).get("indicators", {}) or self.settings.get("indicators", {})
         self.ma_periods: list[int] = list(cfg.get("ma_periods", [20, 50, 200]))
         self.rsi_period: int = int(cfg.get("rsi_period", 14))
@@ -209,8 +211,25 @@ class TechnicalIndicatorService:
                     symbol=symbol,
                     df=df,
                     timeframe=timeframe,
-                    mt5_client=getattr(self, "mt5_client", None),
+                    mt5_client=self.mt5_client,
                 )
+                of_payload = of_snapshot.to_dict()
+                of_payload["order_flow_mode"] = str(of_payload.get("mode") or "unavailable")
+                of_payload["orderbook_imbalance"] = of_payload.get("order_book_imbalance")
+                of_payload["cvd"] = of_payload.get("cvd_session_delta")
+                try:
+                    import math
+                    from monika.domain.indicators.microstructure import get_microstructure_metrics
+
+                    micro = get_microstructure_metrics(symbol=symbol, ohlcv_df=df)
+                    for mk in ("kyle_lambda", "amihud_illiquidity", "roll_spread"):
+                        mv = micro.get(mk)
+                        if isinstance(mv, (int, float)) and not isinstance(mv, bool) and math.isfinite(float(mv)):
+                            of_payload[mk] = float(mv)
+                        elif mk in micro:
+                            of_payload[mk] = None
+                except Exception as micro_err:
+                    logger.debug("Microstructure metrics skipped for %s/%s: %s", symbol, timeframe, micro_err)
                 bar_ts = pd.Timestamp(str(df.index[-1])).to_pydatetime()
                 assert isinstance(bar_ts, datetime)
                 bar_ts = (
@@ -219,7 +238,7 @@ class TechnicalIndicatorService:
                 await self._get_store().save_order_flow_snapshot(
                     symbol=symbol,
                     timeframe=timeframe,
-                    payload_json=fast_json.dumps(of_snapshot.to_dict()),
+                    payload_json=fast_json.dumps(of_payload),
                     timestamp=bar_ts,
                     tx=self.session,
                 )

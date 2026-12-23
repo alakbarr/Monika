@@ -12,11 +12,42 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 from typing import Any, Optional
 
 from monika.domain.ports.runtime_ports import commit_session
 
 logger = logging.getLogger("TradingAgent.FundamentalStage")
+
+
+def _extract_dec2_conf(judge: dict[str, Any]) -> Optional[float]:
+    for key in ("dec2_conf", "judge_confidence", "confidence"):
+        raw = judge.get(key)
+        if raw is None or isinstance(raw, bool):
+            continue
+        try:
+            val = float(raw)
+        except ValueError, TypeError:
+            continue
+        if math.isfinite(val):
+            return max(0.0, min(1.0, val))
+    return None
+
+
+def _should_run_macro_rebuttal(judge: dict[str, Any], settings: dict[str, Any]) -> tuple[bool, str]:
+    """Conditional Round-2 macro rebuttal gate honoring trading.macro_conditional_rebuttal_enabled."""
+    trading_cfg = settings.get("trading", {}) if isinstance(settings, dict) else {}
+    if isinstance(trading_cfg, dict) and not bool(trading_cfg.get("macro_conditional_rebuttal_enabled", True)):
+        return False, "disabled_by_config"
+    bull_score = int(judge.get("bull_arguments_score", 5) or 5)
+    bear_score = int(judge.get("bear_arguments_score", 5) or 5)
+    score_gap = abs(bull_score - bear_score)
+    dec2_conf = _extract_dec2_conf(judge)
+    if score_gap <= 2:
+        return True, f"close_score_gap:{score_gap}"
+    if dec2_conf is not None and dec2_conf < 0.55:
+        return True, f"low_dec2_conf:{dec2_conf:.2f}"
+    return False, f"decisive_consensus:gap={score_gap}"
 
 
 async def run_macro_debate(stage_instance, session: Any, brief, prefetched_data: Optional[Any] = None) -> dict:
@@ -25,6 +56,8 @@ async def run_macro_debate(stage_instance, session: Any, brief, prefetched_data:
     (bukan cuma pasif menurunkan confidence)."""
     outcome = {
         "ran": False,
+        "rebuttal_ran": False,
+        "rebuttal_reason": "not_evaluated",
         "winner": "TIE",
         "legacy_winner": "TIE",
         "escalation_required": False,
@@ -130,6 +163,46 @@ async def run_macro_debate(stage_instance, session: Any, brief, prefetched_data:
             judge_raw = await run_macro_judge(bull, bear, context, stage_instance.settings)
         judge = validate_macro_judge_output(judge_raw, bull, bear)
 
+        rebuttal_ran = False
+        run_r2, r2_reason = _should_run_macro_rebuttal(judge, stage_instance.settings)
+        if run_r2:
+            rebuttal_ran = True
+            r2_context = (
+                f"{context}\n\n"
+                f"[ROUND 2 MACRO REBUTTAL TRIGGERED: {r2_reason}]\n"
+                f"ROUND 1 BULL THESIS:\n{json.dumps(bull, default=str)[:3000]}\n\n"
+                f"ROUND 1 BEAR THESIS:\n{json.dumps(bear, default=str)[:3000]}\n\n"
+                f"ROUND 1 JUDGE SUMMARY (Bull={judge.get('bull_arguments_score')}, "
+                f"Bear={judge.get('bear_arguments_score')}, Winner={judge.get('winner')}):\n"
+                f"{str(judge.get('rationale', ''))[:1500]}\n\n"
+                "Directly rebut the strongest empirical flaw in the opposing Round 1 thesis using verified data."
+            )
+            bull_r2, bear_r2 = await asyncio.gather(
+                run_bull_analyst(r2_context, stage_instance.settings),
+                run_bear_analyst(r2_context, stage_instance.settings),
+                return_exceptions=True,
+            )
+            for r2_res in (bull_r2, bear_r2):
+                if isinstance(r2_res, asyncio.CancelledError):
+                    raise r2_res
+            if not isinstance(bull_r2, BaseException) and isinstance(bull_r2, dict) and "error" not in bull_r2:
+                bull = bull_r2
+            elif isinstance(bull_r2, BaseException):
+                logger.warning("Macro bull R2 rebuttal failed (keeping R1): %s", bull_r2)
+            if not isinstance(bear_r2, BaseException) and isinstance(bear_r2, dict) and "error" not in bear_r2:
+                bear = bear_r2
+            elif isinstance(bear_r2, BaseException):
+                logger.warning("Macro bear R2 rebuttal failed (keeping R1): %s", bear_r2)
+            try:
+                judge_r2_raw = await run_macro_judge(
+                    bull, bear, context, stage_instance.settings, tool_executor=executor
+                )
+            except TypeError:
+                judge_r2_raw = await run_macro_judge(bull, bear, context, stage_instance.settings)
+            judge = validate_macro_judge_output(judge_r2_raw, bull, bear)
+        else:
+            logger.info("Macro debate R2 rebuttal skipped (%s).", r2_reason)
+
         bull_str = json.dumps(bull, indent=2) if isinstance(bull, dict) else str(bull)
         bear_str = json.dumps(bear, indent=2) if isinstance(bear, dict) else str(bear)
         brief.debate_bull_thesis = bull_str
@@ -140,6 +213,8 @@ async def run_macro_debate(stage_instance, session: Any, brief, prefetched_data:
         outcome.update(
             {
                 "ran": True,
+                "rebuttal_ran": rebuttal_ran,
+                "rebuttal_reason": r2_reason,
                 "winner": brief.debate_winner,
                 "legacy_winner": judge.get("legacy_winner", "TIE"),
                 "dxy_bias": judge.get("dxy_bias", "NEUTRAL"),
@@ -158,6 +233,8 @@ async def run_macro_debate(stage_instance, session: Any, brief, prefetched_data:
             b_data = json.loads(brief.structured_json)
             b_data["debate_winner"] = brief.debate_winner
             b_data["debate_winner_legacy"] = judge.get("legacy_winner", "TIE")
+            b_data["debate_rebuttal_ran"] = rebuttal_ran
+            b_data["debate_rebuttal_reason"] = r2_reason
             b_data["debate_bull_thesis"] = bull
             b_data["debate_bear_thesis"] = bear
             b_data["debate_bull_score"] = judge.get("bull_arguments_score", 5)

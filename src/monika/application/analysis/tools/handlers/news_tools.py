@@ -177,10 +177,25 @@ async def handle_get_news_digest(args: dict, **ctx) -> dict:
     macro_narrative = ""
     key_themes = []
     overall_sentiment = "neutral"
+    max_slice_age_hours = float(args.get("max_slice_age_hours", 2.0))
+    slice_freshness_hours: Optional[float] = None
+    is_fresh_slice = False
+    slice_id: Optional[Any] = None
 
     try:
         slice_row: Any = await store.get_latest_news_digest_slice(tx=session)
         if slice_row:
+            slice_id = getattr(slice_row, "id", None)
+            slice_ts = getattr(slice_row, "generated_at", None) or getattr(slice_row, "created_at", None)
+            if isinstance(slice_ts, datetime):
+                ts_utc = (
+                    slice_ts.replace(tzinfo=timezone.utc)
+                    if slice_ts.tzinfo is None
+                    else slice_ts.astimezone(timezone.utc)
+                )
+                now_utc = now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc)
+                slice_freshness_hours = round(max(0.0, (now_utc - ts_utc).total_seconds() / 3600.0), 2)
+                is_fresh_slice = slice_freshness_hours <= max_slice_age_hours
             if slice_row.currency_sections:
                 try:
                     currency_impacts = json.loads(slice_row.currency_sections)
@@ -226,6 +241,9 @@ async def handle_get_news_digest(args: dict, **ctx) -> dict:
         "macro_narrative": macro_narrative,
         "key_themes": key_themes,
         "currency_impacts": currency_impacts,
+        "slice_id": slice_id,
+        "slice_freshness_hours": slice_freshness_hours,
+        "is_fresh_slice": is_fresh_slice,
     }
 
 

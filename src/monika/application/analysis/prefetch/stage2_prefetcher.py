@@ -12,10 +12,12 @@ Tujuan: Menghemat token & waktu dengan mengubah belasan panggilan tool menjadi s
 import asyncio
 import base64
 import logging
+import math
 from pathlib import Path
 from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
+from monika.application.analysis.stages.per_asset.bundle_dto import Stage2Bundle
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.runtime_ports import (
     get_timesfm_engine,
@@ -23,46 +25,50 @@ from monika.domain.ports.runtime_ports import (
 
 logger = logging.getLogger("TradingAgent.Stage2Prefetcher")
 
-# Tool yang akan di pre-fetch
-# Ini mencakup alur Tahap 2 standar yang biasanya dipanggil manual oleh model
-STANDARD_FETCH_TASKS = [
-    ("get_fundamental_brief", {}),
-    ("get_market_session", {}),
-    ("get_dxy", {"days_back": 5}),
-    ("get_vix", {"days_back": 5}),
-    ("get_open_positions", {}),
-    ("get_risk_state", {}),
-    ("get_economic_calendar", {"impact_filter": "high_and_medium", "hours_ahead": 48, "hours_behind": 12}),
-    ("get_interest_rates", {}),
-    ("get_fedwatch_probabilities", {}),
-    ("get_bond_yield_spreads", {}),
-]
+DEFAULT_SHARED_CACHE_TTL_SECONDS = 1800.0
 
-SYMBOL_FETCH_TASKS = [
-    # (tool_name, extra_inp) — symbol will be injected
-    ("get_technical_indicators", {"timeframe": "D1"}),
-    ("get_technical_indicators", {"timeframe": "H4"}),
-    ("get_technical_indicators", {"timeframe": "H1"}),
-    ("get_technical_indicators", {"timeframe": "M15"}),
-    ("get_atr", {"timeframe": "H4"}),
-    ("get_price_history", {"timeframe": "H4", "limit": 12}),
-    ("get_price_history", {"timeframe": "H1", "limit": 10}),
-    ("get_price_history", {"timeframe": "M15", "limit": 8}),
-    ("get_swing_points", {"timeframe": "D1", "limit": 4}),
-    ("get_swing_points", {"timeframe": "H4", "limit": 6}),
-    ("get_swing_points", {"timeframe": "M15", "limit": 6}),
-    ("get_structure_breaks", {"timeframe": "D1"}),
-    ("get_structure_breaks", {"timeframe": "H4"}),
-    ("get_structure_breaks", {"timeframe": "M15"}),
-    ("get_smc_zones", {"timeframe": "H4"}),
-    ("get_smc_zones", {"timeframe": "M15"}),
-    ("get_fibonacci_levels", {"timeframe": "H4"}),
-    ("get_liquidity_sweep_context", {}),
-    ("get_macro_bias_score", {}),
-    ("get_volume_profile_context", {}),
-    ("get_volatility_regime", {"timeframe": "H4"}),
-    ("get_daily_range_context", {}),
-]
+# Canonical single-source Stage 2 prefetch schema
+STAGE2_FETCH_SCHEMA: dict[str, tuple[tuple[str, dict[str, Any]], ...]] = {
+    "standard": (
+        ("get_fundamental_brief", {}),
+        ("get_market_session", {}),
+        ("get_dxy", {"days_back": 5}),
+        ("get_vix", {"days_back": 5}),
+        ("get_open_positions", {}),
+        ("get_risk_state", {}),
+        ("get_economic_calendar", {"impact_filter": "high_and_medium", "hours_ahead": 48, "hours_behind": 12}),
+        ("get_interest_rates", {}),
+        ("get_fedwatch_probabilities", {}),
+        ("get_bond_yield_spreads", {}),
+    ),
+    "symbol": (
+        ("get_technical_indicators", {"timeframe": "D1"}),
+        ("get_technical_indicators", {"timeframe": "H4"}),
+        ("get_technical_indicators", {"timeframe": "H1"}),
+        ("get_technical_indicators", {"timeframe": "M15"}),
+        ("get_atr", {"timeframe": "H4"}),
+        ("get_price_history", {"timeframe": "H4", "limit": 12}),
+        ("get_price_history", {"timeframe": "H1", "limit": 10}),
+        ("get_price_history", {"timeframe": "M15", "limit": 8}),
+        ("get_swing_points", {"timeframe": "D1", "limit": 4}),
+        ("get_swing_points", {"timeframe": "H4", "limit": 6}),
+        ("get_swing_points", {"timeframe": "M15", "limit": 6}),
+        ("get_structure_breaks", {"timeframe": "D1"}),
+        ("get_structure_breaks", {"timeframe": "H4"}),
+        ("get_structure_breaks", {"timeframe": "M15"}),
+        ("get_smc_zones", {"timeframe": "H4"}),
+        ("get_smc_zones", {"timeframe": "M15"}),
+        ("get_fibonacci_levels", {"timeframe": "H4"}),
+        ("get_liquidity_sweep_context", {}),
+        ("get_macro_bias_score", {}),
+        ("get_volume_profile_context", {}),
+        ("get_volatility_regime", {"timeframe": "H4"}),
+        ("get_daily_range_context", {}),
+    ),
+}
+
+STANDARD_FETCH_TASKS = list(STAGE2_FETCH_SCHEMA["standard"])
+SYMBOL_FETCH_TASKS = list(STAGE2_FETCH_SCHEMA["symbol"])
 
 
 from monika.application.analysis.prefetch.stage2_formatters import _Stage2FormattersComponent
@@ -72,8 +78,103 @@ from monika.application.analysis.prefetch.stage2_report import _stage2_report__f
 class Stage2DataBundler(_Stage2FormattersComponent):
     """Pre-fetches and formats all Stage 2 data into a compact structured report."""
 
+    def _prepare_shared_global_cache(self, cycle_id: Optional[str], cache_ttl_seconds: float, now_ts: float) -> dict:
+        if not hasattr(self, "_shared_global_cache"):
+            self._shared_global_cache = {}
+        cached_cycle = getattr(self, "_shared_global_cache_cycle_id", None)
+        cached_at = float(getattr(self, "_shared_global_cache_at", 0.0) or 0.0)
+        cache_expired = (cycle_id is not None and cached_cycle != cycle_id) or (
+            cached_at > 0.0 and (now_ts - cached_at) > max(0.0, float(cache_ttl_seconds))
+        )
+        if cache_expired:
+            self._shared_global_cache = {}
+        return self._shared_global_cache
+
+    async def _hydrate_order_flow_and_bundle(self, symbol: str, data: dict[str, Any], now: Any) -> Stage2Bundle:
+        of_payload: dict[str, Any] = {"order_flow_mode": "unavailable"}
+        try:
+            from monika.application.services.order_flow_service import OrderFlowService
+
+            of_snap = await OrderFlowService.fetch_latest_order_flow(self.executor.session, symbol)
+            if of_snap is not None:
+                snap_dict = of_snap.to_dict()
+                of_payload = {
+                    "order_flow_mode": str(snap_dict.get("mode") or "unavailable"),
+                    "orderbook_imbalance": snap_dict.get("order_book_imbalance"),
+                    "cvd": snap_dict.get("cvd_session_delta"),
+                    "vpin": snap_dict.get("vpin"),
+                }
+        except Exception as of_err:
+            logger.debug(f"[{symbol}] OrderFlow hydration fallback to unavailable: {of_err}")
+        try:
+            import pandas as pd
+            from monika.domain.indicators.microstructure import get_microstructure_metrics
+
+            bar_src = data.get("get_price_history_H1") or data.get("get_price_history_H4") or {}
+            raw_bars = (
+                bar_src.get("bars") or bar_src.get("candles") or bar_src.get("data")
+                if isinstance(bar_src, dict)
+                else (bar_src if isinstance(bar_src, list) else [])
+            )
+            if isinstance(raw_bars, list) and len(raw_bars) >= 20:
+                df_micro = pd.DataFrame(raw_bars)
+                if "close" in df_micro.columns and "volume" in df_micro.columns:
+                    micro = get_microstructure_metrics(symbol=symbol, ohlcv_df=df_micro)
+                    for mk in ("kyle_lambda", "amihud_illiquidity", "roll_spread"):
+                        mv = micro.get(mk)
+                        if isinstance(mv, (int, float)) and not isinstance(mv, bool) and math.isfinite(float(mv)):
+                            of_payload[mk] = float(mv)
+        except Exception as micro_err:
+            logger.debug(f"[{symbol}] Microstructure hydration skipped: {micro_err}")
+        data["get_order_flow"] = of_payload
+        try:
+            from monika.application.validation.data_validator import is_forex_market_closed
+
+            weekend_freeze = bool(is_forex_market_closed(now))
+        except Exception:
+            weekend_freeze = False
+        return Stage2Bundle.from_raw_tools(symbol, data, weekend_freeze=weekend_freeze)
+
+    async def _populate_shared_global_cache(
+        self,
+        data: dict[str, Any],
+        fetch_errors: list[str],
+        cycle_id: Optional[str],
+        cache_ttl_seconds: float,
+    ) -> None:
+        now_ts = clock.now().timestamp()
+        shared_cache = self._prepare_shared_global_cache(cycle_id, cache_ttl_seconds, now_ts)
+        if shared_cache:
+            data.update(shared_cache)
+        else:
+            for tool_name, inp in STAGE2_FETCH_SCHEMA["standard"]:
+                try:
+                    async with asyncio.timeout(10.0):
+                        result = await self.executor.execute(tool_name, dict(inp))
+                        if "error" not in result:
+                            data[tool_name] = result
+                            shared_cache[tool_name] = result
+                except Exception as e:
+                    fetch_errors.append(self._format_fetch_error(tool_name, e))
+            self._shared_global_cache_cycle_id = cycle_id
+            self._shared_global_cache_at = now_ts
+        for alias, src_key in (
+            ("interest_rates", "get_interest_rates"),
+            ("fedwatch_probabilities", "get_fedwatch_probabilities"),
+            ("bond_yield_spreads", "get_bond_yield_spreads"),
+        ):
+            if src_key in data:
+                data[alias] = data[src_key]
+                shared_cache[alias] = data[src_key]
+
     async def fetch_bundle(
-        self, symbol: str, cot_code: Optional[str] = None, read_only: Optional[bool] = None
+        self,
+        symbol: str,
+        cot_code: Optional[str] = None,
+        read_only: Optional[bool] = None,
+        *,
+        cycle_id: Optional[str] = None,
+        cache_ttl_seconds: float = DEFAULT_SHARED_CACHE_TTL_SECONDS,
     ) -> tuple[str, dict]:
         """Menarik seluruh dataset yang dibutuhkan dan memformatnya menjadi string konteks. Mengembalikan `("", {})` jika gagal total."""
         effective_read_only = self.read_only if read_only is None else bool(read_only)
@@ -133,35 +234,9 @@ class Stage2DataBundler(_Stage2FormattersComponent):
             data["data_freshness_warnings"] = freshness_warnings
         fetch_errors = []
 
-        # Task standar (tidak perlu spesifik simbol, di-cache pada instance bundler)
-        if not hasattr(self, "_shared_global_cache"):
-            self._shared_global_cache = {}
+        await self._populate_shared_global_cache(data, fetch_errors, cycle_id, cache_ttl_seconds)
 
-        if self._shared_global_cache:
-            data.update(self._shared_global_cache)
-        else:
-            for tool_name, inp in STANDARD_FETCH_TASKS:
-                inp = dict(inp)
-                try:
-                    async with asyncio.timeout(10.0):
-                        result = await self.executor.execute(tool_name, inp)
-                        if "error" not in result:
-                            data[tool_name] = result
-                            self._shared_global_cache[tool_name] = result
-                except Exception as e:
-                    fetch_errors.append(self._format_fetch_error(tool_name, e))
-
-        if "get_interest_rates" in data:
-            data["interest_rates"] = data["get_interest_rates"]
-            self._shared_global_cache["interest_rates"] = data["get_interest_rates"]
-        if "get_fedwatch_probabilities" in data:
-            data["fedwatch_probabilities"] = data["get_fedwatch_probabilities"]
-            self._shared_global_cache["fedwatch_probabilities"] = data["get_fedwatch_probabilities"]
-        if "get_bond_yield_spreads" in data:
-            data["bond_yield_spreads"] = data["get_bond_yield_spreads"]
-            self._shared_global_cache["bond_yield_spreads"] = data["get_bond_yield_spreads"]
-
-        for tool_name, extra_inp in SYMBOL_FETCH_TASKS:
+        for tool_name, extra_inp in STAGE2_FETCH_SCHEMA["symbol"]:
             inp = {"symbol": symbol, **extra_inp}
             tf = extra_inp.get("timeframe")
             task_key = f"{tool_name}_{tf}" if tf else tool_name
@@ -472,8 +547,8 @@ class Stage2DataBundler(_Stage2FormattersComponent):
             logger.warning(f"[{symbol}] Stage2 pre-bundle completely failed — AI will use tools")
             return "", {}
 
-        # Setelah fetch, periksa apakah data OHLCV usang (stale)
         now = clock.now()
+        data["stage2_bundle"] = await self._hydrate_order_flow_and_bundle(symbol, data, now)
         staleness_warnings = self._check_bundle_freshness(data, now)
 
         # Format ke dalam bundel yang mudah dibaca (clean markdown tanpa unicode box-drawing overhead)

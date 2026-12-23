@@ -49,12 +49,22 @@ async def apply_timesfm_sizing_multiplier(
     from monika.domain.ports import get_default_risk_data_provider, get_default_timesfm_alpha_calculator
     from monika.domain.risk.timesfm_math import (
         compute_cross_asset_vol_shock_multiplier,
+        compute_track_a_soft_skew_multiplier,
         evaluate_strategy_timesfm_sizing,
+        resolve_timesfm_outage_multiplier,
     )
 
     tfm_cfg = get_timesfm_config(settings_dict)
     raw_sizing = tfm_cfg.get("sizing")
     tfm_sizing_cfg: dict[str, Any] = raw_sizing if isinstance(raw_sizing, dict) else {}
+    raw_tfm_settings = settings_dict.get("timesfm") if isinstance(settings_dict, dict) else None
+    explicit_outage_policy = raw_tfm_settings.get("outage_policy") if isinstance(raw_tfm_settings, dict) else None
+    outage_policy = str(tfm_cfg.get("outage_policy") or "defensive_scale")
+    raw_vix = timesfm_meta.get("vix") if isinstance(timesfm_meta, dict) else None
+    vix_val = float(raw_vix) if isinstance(raw_vix, (int, float)) and not isinstance(raw_vix, bool) else None
+    if isinstance(timesfm_meta, dict) and timesfm_meta.get("outage"):
+        om = resolve_timesfm_outage_multiplier(outage_policy, strategy_id=source_strategy_id, vix=vix_val)
+        return (0.0, risk_ceiling) if om <= 0.0 else (risk_pct * om, risk_ceiling)
     if deterministic_quant and not tfm_sizing_cfg.get("enabled", False):
         return risk_pct, risk_ceiling
 
@@ -114,6 +124,14 @@ async def apply_timesfm_sizing_multiplier(
                 if provider
                 else None
             )
+            if isinstance(tfm_fc, dict) and tfm_fc and tfm_fc.get("is_fallback", False):
+                om = resolve_timesfm_outage_multiplier(outage_policy, strategy_id=source_strategy_id, vix=vix_val)
+                return (0.0, risk_ceiling) if om <= 0.0 else (risk_pct * om, risk_ceiling)
+            if (tfm_fc is None or not tfm_fc) and (
+                explicit_outage_policy is not None or source_strategy_id == "equity_gap_fade_bear_short"
+            ):
+                om = resolve_timesfm_outage_multiplier(outage_policy, strategy_id=source_strategy_id, vix=vix_val)
+                return (0.0, risk_ceiling) if om <= 0.0 else (risk_pct * om, risk_ceiling)
             if isinstance(tfm_fc, dict) and tfm_fc and not tfm_fc.get("is_fallback", False):
                 sota_meta = tfm_fc.get("sota_meta") if isinstance(tfm_fc.get("sota_meta"), dict) else None
                 vol_ratio = float(tfm_fc.get("volatility_expansion_ratio", 1.0))
@@ -158,6 +176,14 @@ async def apply_timesfm_sizing_multiplier(
                                 f"[{symbol}] TimesFM skew multiplier applied: {skew_mult:.2f}x "
                                 f"(bias={skew_alpha.get('bias')}, skew={skew_alpha.get('skew_ratio')})"
                             )
+                    elif quantiles and tfm_calc is None and source_strategy_id not in defensive_set:
+                        soft_m = compute_track_a_soft_skew_multiplier(quantiles, entry_price, direction=direction)
+                        if enforce_ceiling and not risk_cfg.get("dynamic_risk_scaling", True) and not allow_boost:
+                            soft_m = min(soft_m, 1.0)
+                        if soft_m != 1.0:
+                            risk_pct *= soft_m
+                            if risk_ceiling is not None and allow_boost and soft_m > 1.0:
+                                risk_ceiling = min(hard_cap_pct, risk_ceiling * soft_m)
 
         shock_cfg = tfm_cfg.get("vol_shock") if isinstance(tfm_cfg.get("vol_shock"), dict) else None
         if shock_cfg and shock_cfg.get("enabled", False):

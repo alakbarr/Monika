@@ -105,7 +105,7 @@ class TestExecutionService:
         svc.sizer = mock_sizer
 
         mock_gate = AsyncMock()
-        mock_gate.check.return_value = MagicMock(
+        mock_gate.evaluate_proposal.return_value = MagicMock(
             approved=True, checks_passed=[], checks_failed=[], rejection_reasons=[]
         )
         svc.gate = mock_gate
@@ -168,7 +168,7 @@ class TestExecutionService:
         svc.sizer = mock_sizer
 
         mock_gate = AsyncMock()
-        mock_gate.check.return_value = MagicMock(
+        mock_gate.evaluate_proposal.return_value = MagicMock(
             approved=True, checks_passed=[], checks_failed=[], rejection_reasons=[]
         )
         svc.gate = mock_gate
@@ -371,7 +371,7 @@ class TestExecutionService:
         svc.sizer = mock_sizer
 
         mock_gate = AsyncMock()
-        mock_gate.check.return_value = MagicMock(
+        mock_gate.evaluate_proposal.return_value = MagicMock(
             approved=True, checks_passed=[], checks_failed=[], rejection_reasons=[]
         )
         svc.gate = mock_gate
@@ -424,7 +424,7 @@ class TestExecutionService:
         svc.sizer = mock_sizer
 
         mock_gate = AsyncMock()
-        mock_gate.check.return_value = MagicMock(
+        mock_gate.evaluate_proposal.return_value = MagicMock(
             approved=True, checks_passed=[], checks_failed=[], rejection_reasons=[]
         )
         svc.gate = mock_gate

@@ -252,7 +252,7 @@ def _classify_specialist_and_regime(
         except Exception as exc:
             logger.debug("FactSheet specialist output parse skipped: %s", exc)
 
-    from monika.application.analysis.stages.per_asset.specialist_council import compute_specialist_consensus_summary
+    from monika.application.analysis.stages.per_asset.specialist_helpers import compute_specialist_consensus_summary
     from monika.core.config.risk_defaults import DEFAULT_DEALING_RANGE_DISCOUNT, DEFAULT_DEALING_RANGE_PREMIUM
 
     spec_summary = compute_specialist_consensus_summary(biases_dict, dealing_range_pos=dealing_range_pos)

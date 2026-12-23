@@ -25,6 +25,16 @@ from monika.application.analysis.stages.fundamental_stage_helpers import (
 )
 
 
+def _attach_debate_outcome(
+    result: Dict[str, Any], debate_outcome: Dict[str, Any], brief_id: Any, elapsed: float
+) -> None:
+    result["brief_id"] = brief_id
+    result["elapsed_seconds"] = elapsed
+    if isinstance(debate_outcome, dict) and "rebuttal_ran" in debate_outcome:
+        result["debate_rebuttal_ran"] = bool(debate_outcome["rebuttal_ran"])
+        result["debate_rebuttal_reason"] = str(debate_outcome.get("rebuttal_reason") or "")
+
+
 async def _fundamental_stage_finalize__finalize_stage1_brief(
     self: "FundamentalStage",
     *,
@@ -322,8 +332,7 @@ async def _fundamental_stage_finalize__finalize_stage1_brief(
     except Exception as es_err:
         logger.debug(f"Event store emit analysis.stage1.completed error: {es_err}")
 
-    result["brief_id"] = brief_id
-    result["elapsed_seconds"] = elapsed
+    _attach_debate_outcome(result, _debate_outcome, brief_id, elapsed)
 
     try:
         from monika.application.analysis.event_broadcaster import emit_analysis_event

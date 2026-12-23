@@ -48,24 +48,98 @@ def _clamp_prob(raw_conf: Optional[float]) -> float:
     return max(0.50, min(0.99, val))
 
 
-def detect_same_model_groupthink(settings: Optional[Mapping[str, Any]]) -> bool:
-    """Return True if bull, bear, and judge roles resolve to an identical primary model."""
+_MODEL_FAMILY_TOKENS: tuple[tuple[str, str], ...] = (
+    ("gemini", "gemini"),
+    ("claude", "claude"),
+    ("gpt", "openai"),
+    ("o1-", "openai"),
+    ("o3-", "openai"),
+    ("o4-", "openai"),
+    ("deepseek", "deepseek"),
+    ("qwen", "qwen"),
+    ("llama", "llama"),
+    ("grok", "xai"),
+    ("mistral", "mistral"),
+    ("jev", "jev"),
+)
+
+
+def _extract_model_family(model_name: str) -> str:
+    low = model_name.strip().lower()
+    if "/" in low:
+        low = low.rsplit("/", 1)[-1]
+    for token, family in _MODEL_FAMILY_TOKENS:
+        if token in low:
+            return family
+    return low.split("-", 1)[0] if "-" in low else low
+
+
+def _extract_thinking_depth(entry: Mapping[str, Any]) -> str:
+    for key in ("thinking_level", "thinking_depth", "reasoning_effort"):
+        raw = entry.get(key)
+        if raw is not None and str(raw).strip():
+            return str(raw).strip().lower()
+    raw_budget = entry.get("thinking_budget")
+    if isinstance(raw_budget, int) and not isinstance(raw_budget, bool) and raw_budget > 0:
+        if raw_budget >= 8192:
+            return "high"
+        if raw_budget >= 2048:
+            return "medium"
+        return "low"
+    return "default"
+
+
+def assess_debate_groupthink(settings: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+    """Assess exact-model collapse vs shared model-family groupthink and thinking-depth asymmetry."""
+    empty: dict[str, Any] = {
+        "groupthink_warning": False,
+        "same_exact_model": False,
+        "same_model_family": False,
+        "thinking_depth_asymmetry": False,
+        "family": None,
+        "models": [],
+        "thinking_depths": [],
+    }
     if not isinstance(settings, Mapping):
-        return False
+        return empty
     llm_cfg = settings.get("llm")
     if not isinstance(llm_cfg, Mapping):
-        return False
+        return empty
     roles = llm_cfg.get("task_roles")
     if not isinstance(roles, Mapping):
-        return False
+        return empty
     models: list[str] = []
+    families: list[str] = []
+    depths: list[str] = []
     for role_name in ("debate_bull", "debate_bear", "debate_judge"):
         entry = roles.get(role_name)
-        prim = str(entry.get("primary") or "").strip().lower() if isinstance(entry, Mapping) else ""
+        if not isinstance(entry, Mapping):
+            return empty
+        prim = str(entry.get("primary") or "").strip().lower()
         if not prim:
-            return False
+            return empty
         models.append(prim)
-    return len(set(models)) == 1
+        families.append(_extract_model_family(prim))
+        depths.append(_extract_thinking_depth(entry))
+    same_exact = len(set(models)) == 1
+    same_family = len(set(families)) == 1
+    depth_asymmetry = len(set(depths)) >= 2
+    # Genuine collapse when identical model OR shared family without thinking-depth asymmetry.
+    warning = (same_exact and not depth_asymmetry) or (same_family and not depth_asymmetry)
+    return {
+        "groupthink_warning": warning,
+        "same_exact_model": same_exact,
+        "same_model_family": same_family,
+        "thinking_depth_asymmetry": depth_asymmetry,
+        "family": families[0] if same_family else None,
+        "models": models,
+        "thinking_depths": depths,
+    }
+
+
+def detect_same_model_groupthink(settings: Optional[Mapping[str, Any]]) -> bool:
+    """Return True on identical-model or same-family collapse lacking thinking-depth asymmetry."""
+    return bool(assess_debate_groupthink(settings)["groupthink_warning"])
 
 
 def score_closed_trades_brier(
@@ -180,6 +254,7 @@ def inject_brier_context(
 
 
 __all__ = [
+    "assess_debate_groupthink",
     "compute_analyst_brier_snapshot",
     "detect_same_model_groupthink",
     "inject_brier_context",

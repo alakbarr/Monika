@@ -120,14 +120,18 @@ def compute_trade_tail_metrics(
     *,
     horizon_step: int = -1,
     d1_quantiles: Mapping[str, Sequence[float]] | None = None,
+    direction: str = "buy",
 ) -> dict[str, float]:
-    """Compute dimensionless tail/elasticity metrics for mean-reversion gate, sizing, and exits."""
+    """Compute direction-aware tail/elasticity metrics for mean-reversion gate, sizing, and exits."""
     q10_s = quantiles.get("q10") or ()
     q50_s = quantiles.get("q50") or ()
     q90_s = quantiles.get("q90") or ()
+    q20_s = quantiles.get("q20") or ()
+    q80_s = quantiles.get("q80") or ()
     if not q10_s or not q50_s or not q90_s or entry_price <= 0.0 or atr <= 0.0:
         return {
             "down_tail_to_sl": 1.0,
+            "adverse_tail_to_sl": 1.0,
             "d1_drift_atr": 0.0,
             "vol_ratio": 1.0,
             "tail_asymmetry": 0.0,
@@ -137,22 +141,103 @@ def compute_trade_tail_metrics(
     q10 = float(q10_s[idx])
     q50 = float(q50_s[idx])
     q90 = float(q90_s[idx])
+    is_short = str(direction or "buy").strip().lower() in ("sell", "short")
     sl_dist = abs(entry_price - stop_loss) if stop_loss > 0.0 else (atr * 3.0)
     down_tail = max(0.0, entry_price - q10)
     up_tail = max(0.0, q90 - entry_price)
+    adverse_tail = up_tail if is_short else down_tail
+    favorable_tail = down_tail if is_short else up_tail
     spread = max(1e-9, q90 - q10)
     step_count = max(1, (idx + 1) if idx >= 0 else len(q50_s))
     exp_range = atr * math.sqrt(step_count) * 2.05
     d1_src = d1_quantiles if d1_quantiles else quantiles
     d1_q50_s = d1_src.get("q50") or ()
     d1_q50 = float(d1_q50_s[0]) if d1_q50_s else q50
-    return {
+    result: dict[str, float] = {
         "down_tail_to_sl": round(down_tail / max(1e-9, sl_dist), 4),
+        "adverse_tail_to_sl": round(adverse_tail / max(1e-9, sl_dist), 4),
         "d1_drift_atr": round((d1_q50 - entry_price) / max(1e-9, atr), 4),
         "vol_ratio": round(spread / max(1e-9, exp_range), 4),
         "tail_asymmetry": round(((q90 - q50) - (q50 - q10)) / spread, 4),
-        "excursion_ratio": round(up_tail / max(1e-9, sl_dist), 4),
+        "excursion_ratio": round(favorable_tail / max(1e-9, sl_dist), 4),
     }
+    if is_short and q80_s:
+        q80_idx = horizon_step if (-len(q80_s) <= horizon_step < len(q80_s)) else -1
+        result["adverse_inner_tail_to_sl"] = round(
+            max(0.0, float(q80_s[q80_idx]) - entry_price) / max(1e-9, sl_dist), 4
+        )
+    elif not is_short and q20_s:
+        q20_idx = horizon_step if (-len(q20_s) <= horizon_step < len(q20_s)) else -1
+        result["adverse_inner_tail_to_sl"] = round(
+            max(0.0, entry_price - float(q20_s[q20_idx])) / max(1e-9, sl_dist), 4
+        )
+    return result
+
+
+def compute_track_a_soft_skew_multiplier(
+    quantiles: Mapping[str, Sequence[float]] | None,
+    entry_price: float,
+    direction: str = "buy",
+    *,
+    horizon_step: int = -1,
+) -> float:
+    """Compute Track A soft skew-sizing multiplier strictly clamped in [0.80, 1.15] (fail-safe 1.0)."""
+    if not isinstance(quantiles, Mapping) or not isinstance(entry_price, (int, float)) or isinstance(entry_price, bool):
+        return 1.0
+    ep = float(entry_price)
+    if not math.isfinite(ep) or ep <= 0.0:
+        return 1.0
+    q10_s = quantiles.get("q10") or ()
+    q50_s = quantiles.get("q50") or ()
+    q90_s = quantiles.get("q90") or ()
+    if not q10_s or not q50_s or not q90_s:
+        return 1.0
+    idx = horizon_step if (-len(q50_s) <= horizon_step < len(q50_s)) else -1
+    if not (-len(q10_s) <= idx < len(q10_s)) or not (-len(q90_s) <= idx < len(q90_s)):
+        return 1.0
+    try:
+        q10 = float(q10_s[idx])
+        q50 = float(q50_s[idx])
+        q90 = float(q90_s[idx])
+    except TypeError, ValueError:
+        return 1.0
+    if not (math.isfinite(q10) and math.isfinite(q50) and math.isfinite(q90)):
+        return 1.0
+    spread = q90 - q10
+    if spread <= 1e-9:
+        return 1.0
+    raw_skew = ((q90 - q50) - (q50 - q10)) / spread
+    is_short = str(direction or "buy").strip().lower() in ("sell", "short")
+    aligned_skew = -raw_skew if is_short else raw_skew
+    if not math.isfinite(aligned_skew):
+        return 1.0
+    mult = 1.0 + 0.25 * aligned_skew
+    return round(max(0.80, min(1.15, mult)), 4)
+
+
+def resolve_timesfm_outage_multiplier(
+    outage_policy: str | None,
+    *,
+    strategy_id: str | None = None,
+    vix: float | None = None,
+) -> float:
+    """Resolve sizing multiplier under TimesFM outage; E8 ALWAYS fails closed (0.0)."""
+    sid = str(strategy_id or "").strip().lower()
+    if sid == "equity_gap_fade_bear_short":
+        return 0.0
+    policy = str(outage_policy or "defensive_scale").strip().lower()
+    if policy == "fail_closed":
+        return 0.0
+    if policy == "defensive_scale":
+        if (
+            isinstance(vix, (int, float))
+            and not isinstance(vix, bool)
+            and math.isfinite(float(vix))
+            and float(vix) >= 28.0
+        ):
+            return 0.0
+        return 0.75
+    return 0.0
 
 
 def compute_3frame_composite_score(
@@ -162,9 +247,9 @@ def compute_3frame_composite_score(
 ) -> dict[str, float]:
     """Fuse Univariate LogPrice, Joint 2D [Stock, US500], and Idiosyncratic Residual metrics."""
     dt_ens3 = (
-        float(lp_metrics.get("down_tail_to_sl", 1.0))
-        + float(joint_metrics.get("down_tail_to_sl", 1.0))
-        + float(idio_metrics.get("down_tail_to_sl", 1.0))
+        float(lp_metrics.get("adverse_tail_to_sl", lp_metrics.get("down_tail_to_sl", 1.0)))
+        + float(joint_metrics.get("adverse_tail_to_sl", joint_metrics.get("down_tail_to_sl", 1.0)))
+        + float(idio_metrics.get("adverse_tail_to_sl", idio_metrics.get("down_tail_to_sl", 1.0)))
     ) / 3.0
     d1_ens3 = (
         float(lp_metrics.get("d1_drift_atr", 0.0))

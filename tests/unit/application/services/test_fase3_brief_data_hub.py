@@ -940,7 +940,7 @@ async def test_quant_arbitration_persists_suppressed_and_held_quant_evaluations(
                 SimpleNamespace(
                     valid=True,
                     direction="sell",
-                    strategy_id="london_gold_breakout",
+                    strategy_id="validated_quant_alpha",
                     confidence=0.81,
                     entry_price=2640.0,
                     stop_loss=2655.0,
@@ -955,7 +955,7 @@ async def test_quant_arbitration_persists_suppressed_and_held_quant_evaluations(
             return True
 
         def is_live_ready(self, sid: str) -> bool:
-            return sid == "london_gold_breakout"
+            return sid == "validated_quant_alpha"
 
     class _FakeArb:
         def __init__(self, settings: Any) -> None:
@@ -979,7 +979,7 @@ async def test_quant_arbitration_persists_suppressed_and_held_quant_evaluations(
         "get_tier",
         staticmethod(
             lambda sid, symbol="": (
-                StrategyTier.VALIDATED if sid == "london_gold_breakout" else StrategyTier.EXPERIMENTAL
+                StrategyTier.VALIDATED if sid == "validated_quant_alpha" else StrategyTier.EXPERIMENTAL
             )
         ),
     )
@@ -1003,7 +1003,7 @@ async def test_quant_arbitration_persists_suppressed_and_held_quant_evaluations(
     assert by_sym["EURUSD"].decision_source == "quant_tsm_momentum"
     assert by_sym["EURUSD"].execution_status == "held"
     assert "incubating_held" in (by_sym["EURUSD"].arbitration_reason or "")
-    assert by_sym["XAUUSD"].decision_source == "quant_london_gold_breakout"
+    assert by_sym["XAUUSD"].decision_source == "quant_validated_quant_alpha"
     assert by_sym["XAUUSD"].execution_status == "suppressed"
     assert by_sym["XAUUSD"].arbitration_reason == "vix_macro_veto"
 

@@ -41,8 +41,8 @@ async def test_stage1_data_bundler():
         assert "get_bond_yield_spreads" in satisfied_tools
         assert "get_central_bank_expectations" in satisfied_tools
         assert "diff_central_bank_documents" in satisfied_tools
-        # Verify executor was called for multiple tools (21 stage1 tools + 6 cross-asset momentum + 1 FedWatch repricing shift)
-        assert mock_executor_instance.execute.call_count == 28
+        # Verify executor was called for multiple tools (21 stage1 tools + 6 cross-asset momentum + 1 FedWatch repricing shift + 3 G10 macro matrix)
+        assert mock_executor_instance.execute.call_count == 31
         mock_executor_instance.execute.assert_any_call("get_dxy", {})
         mock_executor_instance.execute.assert_any_call("get_vix", {})
         mock_executor_instance.execute.assert_any_call("get_funding_rate", {})

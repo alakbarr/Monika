@@ -654,7 +654,7 @@ async def test_connors_rsi2_reads_d1_asset_market_snapshot_and_runner_polls_open
     assert EdgeStrategyRunner._is_nyse_equity_open_window(datetime(2026, 6, 3, 2, 0, tzinfo=timezone.utc)) is False
     assert MarketDataScheduler._quant_d1_sync_slot(datetime(2026, 6, 3, 12, 35, tzinfo=timezone.utc)) == (
         "2026-06-03",
-        "open",
+        "premarket",
     )  # 08:35 EDT
 
     MarketSnapshotService.reset()

@@ -186,11 +186,19 @@ async def eval_equity_sma5_d1(
         return True, lock_sl, f"equity_profit_lock (+{profit_lock_mult:.1f} ATR)", None
 
     dyn_cfg = get_timesfm_config(getattr(manager, "settings", None)).get("dynamic_exit")
-    pos_sid = getattr(pos, "source_strategy_id", None) or override_cfg.get("strategy_id")
-    app_strats = dyn_cfg.get("applicable_strategies") if isinstance(dyn_cfg, dict) else None
-    dyn_applicable = not (
-        isinstance(app_strats, list) and (len(app_strats) == 0 or (pos_sid is not None and pos_sid not in app_strats))
+    raw_pos_sid = getattr(pos, "source_strategy_id", None) or override_cfg.get("strategy_id")
+    pos_sid = raw_pos_sid.strip() if isinstance(raw_pos_sid, str) and raw_pos_sid.strip() else None
+    default_dyn_strats = (
+        "connors_rsi2_equity",
+        "index_ibs_pullback",
+        "equity_intraday_gap_fade",
+        "equity_gap_fade_bear_short",
     )
+    app_strats = dyn_cfg.get("applicable_strategies") if isinstance(dyn_cfg, dict) else None
+    if isinstance(app_strats, list):
+        dyn_applicable = len(app_strats) > 0 and (pos_sid is None or pos_sid in app_strats)
+    else:
+        dyn_applicable = pos_sid is None or pos_sid in default_dyn_strats
     if (
         isinstance(dyn_cfg, dict)
         and dyn_cfg.get("enabled", False)
@@ -215,6 +223,7 @@ async def eval_equity_sma5_d1(
                     current_price,
                     float(current_sl or (entry - sign * risk_dist)),
                     entry_atr_val,
+                    direction=str(pos.direction),
                 )
                 exc_ratio = float(tail_m.get("excursion_ratio", 1.0))
                 if vr < float(dyn_cfg.get("low_vol_ratio_threshold", 0.90)) or exc_ratio < float(

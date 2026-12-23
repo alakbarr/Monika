@@ -341,7 +341,7 @@ class TestDeterministicTriggerEngine:
         }
 
         mock_gate = AsyncMock()
-        mock_gate.check.return_value = MagicMock(
+        mock_gate.evaluate_proposal.return_value = MagicMock(
             approved=True, checks_passed=["equity_ok"], checks_failed=[], rejection_reasons=[]
         )
         svc.gate = mock_gate
@@ -525,7 +525,7 @@ class TestDeterministicTriggerEngine:
         session.execute = AsyncMock(return_value=mock_result)
 
         mock_gate = AsyncMock()
-        mock_gate.check.return_value = MagicMock(
+        mock_gate.evaluate_proposal.return_value = MagicMock(
             approved=True, checks_passed=["ok"], checks_failed=[], rejection_reasons=[]
         )
         svc.gate = mock_gate

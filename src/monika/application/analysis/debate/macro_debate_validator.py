@@ -1,5 +1,11 @@
 import logging
+import math
 from typing import Any, Dict, List
+
+from monika.application.analysis.debate.analyst_brier_ledger import (
+    assess_debate_groupthink,
+    detect_same_model_groupthink,
+)
 
 logger = logging.getLogger("TradingAgent.MacroDebateValidator")
 
@@ -59,19 +65,37 @@ def validate_macro_judge_output(
         risk_asset_bias = "NEUTRAL"
     validated["risk_asset_bias"] = risk_asset_bias
 
-    try:
-        bull_score = int(validated.get("bull_arguments_score", 5))
-    except ValueError, TypeError:
+    raw_bull = validated.get("bull_arguments_score", 5)
+    raw_bear = validated.get("bear_arguments_score", 5)
+    if isinstance(raw_bull, bool):
         bull_score = 5
-    try:
-        bear_score = int(validated.get("bear_arguments_score", 5))
-    except ValueError, TypeError:
+    else:
+        try:
+            bull_f = float(raw_bull)
+            bull_score = int(bull_f) if math.isfinite(bull_f) else 5
+        except ValueError, TypeError:
+            bull_score = 5
+    if isinstance(raw_bear, bool):
         bear_score = 5
+    else:
+        try:
+            bear_f = float(raw_bear)
+            bear_score = int(bear_f) if math.isfinite(bear_f) else 5
+        except ValueError, TypeError:
+            bear_score = 5
 
     bull_score = max(1, min(10, bull_score))
     bear_score = max(1, min(10, bear_score))
     validated["bull_arguments_score"] = bull_score
     validated["bear_arguments_score"] = bear_score
+
+    raw_dec2 = validated.get("dec2_conf")
+    if raw_dec2 is not None and not isinstance(raw_dec2, bool):
+        try:
+            dec2_f = float(raw_dec2)
+            validated["dec2_conf"] = max(0.0, min(1.0, dec2_f)) if math.isfinite(dec2_f) else None
+        except ValueError, TypeError:
+            validated["dec2_conf"] = None
 
     escalation_required = bool(validated.get("escalation_required", False))
     hallucination_detected = False
@@ -156,3 +180,13 @@ def validate_macro_judge_output(
     validated["hallucination_reasons"] = hallucination_reasons
 
     return validated
+
+
+__all__ = [
+    "LEGACY_WINNER_MAPPING",
+    "WINNER_MAPPING",
+    "assess_debate_groupthink",
+    "detect_same_model_groupthink",
+    "normalize_winner",
+    "validate_macro_judge_output",
+]

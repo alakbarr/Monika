@@ -463,7 +463,7 @@ def _score_specialist_synergy(
 ) -> tuple[int, bool, list[str]]:
     raw_spec = specialist_biases or (settings.get("specialist_biases") if isinstance(settings, dict) else None)
     if isinstance(raw_spec, dict) and raw_spec:
-        from monika.application.analysis.stages.per_asset.specialist_council import compute_specialist_consensus_summary
+        from monika.application.analysis.stages.per_asset.specialist_helpers import compute_specialist_consensus_summary
 
         if any(k in raw_spec for k in ("technical", "macro", "sentiment", "biases")):
             spec_dr_pos = (

@@ -75,6 +75,71 @@ SYMBOL_FETCH_TASKS = [
 ]
 
 
+_SKIP_RAW_BUNDLE_KEYS = frozenset(
+    {
+        "timesfm_forecast",
+        "user_chart_workspace",
+        "user_chart_vision_image",
+        "multi_tf_vision_image",
+        "stage2_bundle",
+        "get_order_flow",
+    }
+)
+
+
+def _compress_price_history_section(text: str, keep_bars: int = 10) -> str:
+    """Compress OHLCV section to last N bars."""
+    lines_list = text.split("\n")
+    in_price_section = False
+    other_lines: List[str] = []
+    price_data_lines: List[str] = []
+    for line in lines_list:
+        if "── GET PRICE HISTORY" in line.upper():
+            in_price_section = True
+            other_lines.append(line)
+            price_data_lines = []
+        elif in_price_section and line.startswith("──"):
+            if price_data_lines:
+                header = price_data_lines[0]
+                kept = price_data_lines[-keep_bars:] if len(price_data_lines) > keep_bars else price_data_lines
+                other_lines.extend([header] + kept)
+            in_price_section = False
+            price_data_lines = []
+            other_lines.append(line)
+        elif in_price_section:
+            price_data_lines.append(line)
+        else:
+            other_lines.append(line)
+    return "\n".join(other_lines)
+
+
+def _format_order_flow_microstructure_lines(symbol: str, data: Dict[str, Any]) -> List[str]:
+    """Render typed Stage2Bundle order-flow and Rust microstructure section."""
+    from monika.application.analysis.stages.per_asset.bundle_dto import Stage2Bundle
+
+    bundle_dto = data.get("stage2_bundle")
+    if not isinstance(bundle_dto, Stage2Bundle):
+        bundle_dto = Stage2Bundle.from_raw_tools(symbol, data)
+    of_mode = bundle_dto.order_flow_mode or "unavailable"
+    out = ["── ORDER FLOW & MICROSTRUCTURE ──"]
+    if (
+        of_mode == "unavailable"
+        and bundle_dto.kyle_lambda is None
+        and bundle_dto.amihud_illiquidity is None
+        and bundle_dto.roll_spread is None
+    ):
+        out.append("Mode: unavailable")
+        return out
+    out.append(
+        f"Mode: {of_mode} | OBI: {bundle_dto.orderbook_imbalance} | CVD: {bundle_dto.cvd} | VPIN: {bundle_dto.vpin}"
+    )
+    out.append(
+        f"Kyle Lambda: {bundle_dto.kyle_lambda} | Amihud Illiquidity: {bundle_dto.amihud_illiquidity} | Roll Spread: {bundle_dto.roll_spread}"
+    )
+    out.append("")
+    return out
+
+
 async def _stage2_report__format_bundle_report(
     self: "Stage2DataBundler",
     *,
@@ -119,7 +184,7 @@ async def _stage2_report__format_bundle_report(
         raw_drc["target_tp_max_distance"] = round(eff_tp_max, 6)
 
     for key, value in data.items():
-        if key in ("timesfm_forecast", "user_chart_workspace", "user_chart_vision_image", "multi_tf_vision_image"):
+        if key in _SKIP_RAW_BUNDLE_KEYS:
             continue  # Formatted cleanly in dedicated blocks or multimodal image pipeline
         label = key.upper().replace("_", " ")
         lines.append(f"── {label} ──")
@@ -465,6 +530,8 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
     except Exception as pb_screen_err:
         logger.debug(f"[{symbol}] Playbook screener execution non-fatal: {pb_screen_err}")
 
+    lines.extend(_format_order_flow_microstructure_lines(symbol, data))
+
     # Inject snapshot timestamp into bundle tail metadata
     lines.append(f"── BUNDLE METADATA ──\nData snapshot time: {ts}\n")
 
@@ -482,36 +549,10 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
         )
 
         # Priority: Remove price history bars first (most verbose), keep SMC zones 100% intact
-        # Step 1: Compress price history to last 10 bars instead of 30
-        def compress_price_history_section(text: str, keep_bars: int = 10) -> str:
-            """Compress OHLCV section to last N bars."""
-            lines_list = text.split("\n")
-            in_price_section = False
-            other_lines = []
-            price_data_lines = []
-
-            for line in lines_list:
-                if "── GET PRICE HISTORY" in line.upper():
-                    in_price_section = True
-                    other_lines.append(line)
-                    price_data_lines = []
-                elif in_price_section and line.startswith("──"):
-                    # Keep last keep_bars price data lines
-                    if price_data_lines:
-                        header = price_data_lines[0]
-                        kept = price_data_lines[-keep_bars:] if len(price_data_lines) > keep_bars else price_data_lines
-                        other_lines.extend([header] + kept)
-                    in_price_section = False
-                    price_data_lines = []
-                    other_lines.append(line)
-                elif in_price_section:
-                    price_data_lines.append(line)
-                else:
-                    other_lines.append(line)
-
-            return "\n".join(other_lines)
-
-        raw_bundle = compress_price_history_section("\n".join(lines), keep_bars=10)
+        # Step 1: Compress price history to last 10 bars instead of 30 (and drop no-op unavailable DOM stub)
+        raw_bundle = _compress_price_history_section("\n".join(lines), keep_bars=10).replace(
+            "── ORDER FLOW & MICROSTRUCTURE ──\nMode: unavailable\n", ""
+        )
         dropped_sections.append("price_history (dikompresi ke 10 bar terakhir)")
 
         # Step 2: Jika masih terlalu besar, remove retail sentiment (less critical than SMC structure)

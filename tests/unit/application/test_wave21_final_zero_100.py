@@ -264,8 +264,9 @@ async def test_preflight_sizing_non_metals_skip_elif(monkeypatch: pytest.MonkeyP
                 return_value=SimpleNamespace(is_valid=False, rejection_reasons=["stop"], recommended_lots=0.0)
             )
         ),
-        gate=SimpleNamespace(check=AsyncMock()),
+        gate=SimpleNamespace(check=AsyncMock(), evaluate_proposal=AsyncMock()),
         mt5=SimpleNamespace(get_symbol_info=AsyncMock(return_value=None)),
+        _log_result=AsyncMock(),
     )
     ana = SimpleNamespace(
         id=1,

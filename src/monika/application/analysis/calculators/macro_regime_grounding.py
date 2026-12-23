@@ -37,6 +37,67 @@ from monika.domain.risk.position_sizing import get_instrument_spec
 _NY_TZ = ZoneInfo("America/New_York")
 US3_INDEX_SYMBOLS: frozenset[str] = frozenset({"US100", "US500", "US30", "USTEC"})
 
+# Champion Track A orthogonal archetype universe (4 empirically proven archetypes)
+TRACK_A_METALS_SYMBOLS: tuple[str, ...] = ("XAUUSD", "XAGUSD")
+TRACK_A_FX_MAJORS_SYMBOLS: tuple[str, ...] = ("EURUSD", "GBPUSD", "AUDUSD", "USDCHF", "USDCAD", "NZDUSD")
+TRACK_A_CRYPTO_SYMBOLS: tuple[str, ...] = ("BTCUSD", "ETHUSD", "SOLUSD")
+TRACK_A_CHAMPION_ARCHETYPES: dict[str, tuple[str, ...]] = {
+    "A1_METALS_PB": TRACK_A_METALS_SYMBOLS,
+    "A2_METALS_BRK": TRACK_A_METALS_SYMBOLS,
+    "A4_FX_MAJORS_MACRO_TREND": TRACK_A_FX_MAJORS_SYMBOLS,
+    "A5_CRYPTO_PANIC_DIP": TRACK_A_CRYPTO_SYMBOLS,
+}
+TRACK_A_EXCLUDED_ARCHETYPES: frozenset[str] = frozenset({"A3_FX_FADE", "A6_INDEX_BRK"})
+_TRACK_A_ARCHETYPE_ALIASES: dict[str, str] = {
+    "A1_METALS_PB": "A1_METALS_PB",
+    "A1 METALS PB": "A1_METALS_PB",
+    "A2_METALS_BRK": "A2_METALS_BRK",
+    "A2 METALS BRK": "A2_METALS_BRK",
+    "A3_FX_FADE": "A3_FX_FADE",
+    "A3 FX FADE": "A3_FX_FADE",
+    "A4_FX_MAJORS_MACRO_TREND": "A4_FX_MAJORS_MACRO_TREND",
+    "A4 FX MAJORS MACRO TREND": "A4_FX_MAJORS_MACRO_TREND",
+    "A5_CRYPTO_PANIC_DIP": "A5_CRYPTO_PANIC_DIP",
+    "A5 CRYPTO PANIC-DIP": "A5_CRYPTO_PANIC_DIP",
+    "A5 CRYPTO PANIC DIP": "A5_CRYPTO_PANIC_DIP",
+    "A6_INDEX_BRK": "A6_INDEX_BRK",
+    "A6 INDEX BRK": "A6_INDEX_BRK",
+}
+
+
+def normalize_track_a_archetype(archetype_id: str) -> str:
+    """Normalize Champion Track A archetype identifiers and display aliases."""
+    raw = " ".join(str(archetype_id or "").strip().upper().split())
+    return _TRACK_A_ARCHETYPE_ALIASES.get(raw, raw.replace(" ", "_").replace("-", "_"))
+
+
+def evaluate_track_a_archetype_gate(
+    *,
+    symbol: str,
+    archetype_id: str,
+    london_gold_active: bool = False,
+    active_quant_strategies: tuple[str, ...] | set[str] | frozenset[str] = (),
+    holding_days: float = 0.0,
+) -> tuple[bool, str]:
+    """Enforce Champion Track A archetype whitelist, exclusions, and XAUUSD overlap guard."""
+    norm_sym = canonical_symbol(symbol)
+    canon_arch = normalize_track_a_archetype(archetype_id)
+    if canon_arch in TRACK_A_EXCLUDED_ARCHETYPES:
+        return False, f"excluded_archetype:{canon_arch}"
+    allowed_symbols = TRACK_A_CHAMPION_ARCHETYPES.get(canon_arch)
+    if allowed_symbols is None:
+        return False, f"unknown_track_a_archetype:{canon_arch}"
+    if norm_sym not in allowed_symbols:
+        return False, f"symbol_not_allowed_for_{canon_arch}:{norm_sym}"
+    active_norm = {str(s).strip().lower() for s in active_quant_strategies if s}
+    if norm_sym == "XAUUSD":
+        if london_gold_active or "london_gold_breakout" in active_norm:
+            return False, "xauusd_london_gold_breakout_overlap"
+        if canon_arch in ("A1_METALS_PB", "A2_METALS_BRK") and float(holding_days) > 1.0:
+            return False, "xauusd_multiday_overlap_with_london_gold_breakout"
+    return True, f"ok:{canon_arch}"
+
+
 # Canonical bracket geometry by asset class (all R:R >= 1.50; zero-exception policy)
 COUNCIL_BRACKET_SPECS: dict[str, tuple[str, float, float, int]] = {
     "Indices": ("H4", 3.00, 4.50, 120),
@@ -362,9 +423,27 @@ async def build_grounding_packet(
     settings: Mapping[str, Any],
     spread_cost: Optional[float] = None,
     memory_store: Optional[MemoryStorePort] = None,
+    track_a_archetype: Optional[str] = None,
+    london_gold_active: bool = False,
+    active_quant_strategies: tuple[str, ...] | set[str] | frozenset[str] = (),
+    holding_days: float = 0.0,
 ) -> Optional[dict[str, Any]]:
     """Assemble a strictly causal, fail-closed Macro-Regime Council grounding packet."""
     norm_sym = canonical_symbol(symbol)
+    if track_a_archetype is not None:
+        ta_ok, _ = evaluate_track_a_archetype_gate(
+            symbol=norm_sym,
+            archetype_id=track_a_archetype,
+            london_gold_active=london_gold_active,
+            active_quant_strategies=active_quant_strategies,
+            holding_days=holding_days,
+        )
+        if not ta_ok:
+            return None
+    elif norm_sym == "XAUUSD" and (
+        london_gold_active or "london_gold_breakout" in {str(s).strip().lower() for s in active_quant_strategies if s}
+    ):
+        return None
     asset_class = classify_council_asset_class(norm_sym)
     if asset_class is None:
         return None

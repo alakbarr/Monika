@@ -508,6 +508,12 @@ def predict_batch(req: BatchPredictRequest) -> BatchPredictResponse:
                         if inner is not None and orig_det is not None:
                             inner.use_linear_detrending = orig_det
 
+        missing_idxs = [i for i, r in enumerate(results) if r is None]
+        if missing_idxs:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Batch inference missing results for item indices {missing_idxs}",
+            )
         final_results = [r for r in results if r is not None]
         final_all_var = all_var_res if any(it.return_all_variates for it in req.items) else None
         inf_ms = (time.perf_counter() - t0) * 1000

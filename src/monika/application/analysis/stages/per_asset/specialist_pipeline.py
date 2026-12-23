@@ -18,7 +18,7 @@ from monika.application.analysis.stages.per_asset.context_builder import (
     SPECIALIST_PROMPTS,
     _render_specialist_prompt,
 )
-from monika.application.analysis.stages.per_asset.specialist_council import (
+from monika.application.analysis.stages.per_asset.specialist_helpers import (
     compute_specialist_consensus_summary,
 )
 from monika.core.primitives.decision_primitives import (
@@ -90,9 +90,27 @@ class SpecialistPipelineComponent(_SpecialistPipelineHelpersComponent):
             },
             allow_indeterminate=True,
         )
-        state = {
-            "symbol": symbol,
-            "telemetry_snapshot": {
+        pre_snap = raw_bundle_data.get("pretriage_snapshot") if isinstance(raw_bundle_data, dict) else None
+        if isinstance(pre_snap, dict):
+            telemetry_snapshot = {
+                "adx": pre_snap.get("adx_h4") if pre_snap.get("adx_h4") is not None else raw_bundle_data.get("adx"),
+                "spread_ratio": pre_snap.get("spread_ratio"),
+                "vpin": pre_snap.get("vpin"),
+                "minutes_to_tier1_event": pre_snap.get("minutes_to_tier1_event"),
+                "priced_in_score": pre_snap.get("priced_in_score"),
+                "regime": pre_snap.get("regime_h4"),
+                "triggers_detected": pre_snap.get("triggers_detected"),
+                "weekend_freeze": pre_snap.get("weekend_freeze"),
+                "macro_regime": pre_snap.get("macro_regime"),
+                "orderbook_imbalance": pre_snap.get("orderbook_imbalance"),
+                "cvd": pre_snap.get("cvd"),
+                "kyle_lambda": pre_snap.get("kyle_lambda"),
+                "amihud_illiquidity": pre_snap.get("amihud_illiquidity"),
+                "roll_spread": pre_snap.get("roll_spread"),
+                "order_flow_mode": pre_snap.get("order_flow_mode"),
+            }
+        else:
+            telemetry_snapshot = {
                 k: raw_bundle_data.get(k)
                 for k in (
                     "adx",
@@ -106,7 +124,10 @@ class SpecialistPipelineComponent(_SpecialistPipelineHelpersComponent):
                     "macro_regime",
                 )
                 if isinstance(raw_bundle_data, dict) and k in raw_bundle_data
-            },
+            }
+        state = {
+            "symbol": symbol,
+            "telemetry_snapshot": {k: v for k, v in telemetry_snapshot.items() if v is not None},
         }
         try:
             async with asyncio.timeout(8.0):

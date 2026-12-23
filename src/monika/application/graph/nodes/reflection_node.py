@@ -1,13 +1,78 @@
 import logging
+import math
+import re
 from typing import Any, AsyncContextManager, Dict, List, Optional
 
 from langchain_core.runnables.config import RunnableConfig
 
 import monika.core.primitives.clock as clock
 from monika.application.graph.state import TradingState
+from monika.domain.market.currency_utils import get_symbol_currencies
 from monika.domain.ports.graph_store_port import GraphStorePort
 
 logger = logging.getLogger("TradingAgent.Graph.ReflectionNode")
+
+_SYMBOL_CURRENCY_MAP: dict[str, tuple[str, str]] = {
+    "EURUSD": ("EUR", "USD"),
+    "GBPUSD": ("GBP", "USD"),
+    "USDJPY": ("USD", "JPY"),
+    "AUDUSD": ("AUD", "USD"),
+    "USDCAD": ("USD", "CAD"),
+    "USDCHF": ("USD", "CHF"),
+    "NZDUSD": ("NZD", "USD"),
+    "EURJPY": ("EUR", "JPY"),
+    "GBPJPY": ("GBP", "JPY"),
+    "AUDJPY": ("AUD", "JPY"),
+    "CADJPY": ("CAD", "JPY"),
+    "CHFJPY": ("CHF", "JPY"),
+    "NZDJPY": ("NZD", "JPY"),
+    "EURGBP": ("EUR", "GBP"),
+    "XAUUSD": ("XAU", "USD"),
+    "XAGUSD": ("XAG", "USD"),
+    "XPTUSD": ("XPT", "USD"),
+    "XPDUSD": ("XPD", "USD"),
+    "XTIUSD": ("OIL", "USD"),
+    "XBRUSD": ("OIL", "USD"),
+    "BTCUSD": ("BTC", "USD"),
+    "ETHUSD": ("ETH", "USD"),
+    "SOLUSD": ("SOL", "USD"),
+    "US30": ("USD", "USD"),
+    "US500": ("USD", "USD"),
+    "US100": ("USD", "USD"),
+    "USTEC": ("USD", "USD"),
+    "DE30": ("EUR", "EUR"),
+    "EU50": ("EUR", "EUR"),
+    "FR40": ("EUR", "EUR"),
+    "UK100": ("GBP", "GBP"),
+    "JP225": ("JPY", "JPY"),
+    "AU200": ("AUD", "AUD"),
+    "HK50": ("HKD", "HKD"),
+}
+
+
+def _resolve_pair(sym_raw: str) -> tuple[Optional[str], Optional[str]]:
+    clean = re.sub(r"[^A-Z0-9]", "", sym_raw.upper())
+    mapped = _SYMBOL_CURRENCY_MAP.get(sym_raw.upper()) or _SYMBOL_CURRENCY_MAP.get(clean[:6])
+    if mapped is not None:
+        return mapped
+    ccys = [c for c in get_symbol_currencies(sym_raw) if c and c != "EQ_EARN"]
+    if len(ccys) >= 2:
+        return ccys[0], ccys[1]
+    if len(ccys) == 1:
+        return ccys[0], None
+    if len(clean) == 6 and clean.isalpha():
+        return clean[:3], clean[3:]
+    return None, None
+
+
+def _safe_sort_metric(raw_val: Any) -> float:
+    if raw_val is None or isinstance(raw_val, bool):
+        return 0.0
+    try:
+        fv = float(raw_val)
+    except ValueError, TypeError:
+        return 0.0
+    return fv if math.isfinite(fv) else 0.0
 
 
 def _graph_store() -> GraphStorePort:
@@ -35,23 +100,7 @@ async def reflection_node(state: TradingState, config: Optional[RunnableConfig] 
 
     # --- STEP 1: MACRO NARRATIVE CROSS-VALIDATION FIRST ---
     # Filter trades that contradict Stage 1 Fundamental Brief before evaluating cross-pair contradictions
-    SYMBOL_CURRENCY_MAP = {
-        "EURUSD": ("EUR", "USD"),
-        "GBPUSD": ("GBP", "USD"),
-        "USDJPY": ("USD", "JPY"),
-        "AUDUSD": ("AUD", "USD"),
-        "USDCAD": ("USD", "CAD"),
-        "USDCHF": ("USD", "CHF"),
-        "NZDUSD": ("NZD", "USD"),
-        "EURJPY": ("EUR", "JPY"),
-        "GBPJPY": ("GBP", "JPY"),
-        "EURGBP": ("EUR", "GBP"),
-        "XAUUSD": ("XAU", "USD"),
-        "XTIUSD": ("OIL", "USD"),
-        "XBRUSD": ("OIL", "USD"),
-        "BTCUSD": ("BTC", "USD"),
-        "ETHUSD": ("ETH", "USD"),
-    }
+
     try:
         async with get_session() as session:
             brief_row: Any = await _graph_store().get_latest_fundamental_brief(as_of=now_dt, tx=session)
@@ -68,12 +117,7 @@ async def reflection_node(state: TradingState, config: Optional[RunnableConfig] 
 
                 for sym, r in actionable:
                     direction = r.get("decision", "wait")
-                    import re
-
-                    clean_sym = re.sub(r"[^A-Z]", "", sym.upper())[:6]
-                    base, quote = SYMBOL_CURRENCY_MAP.get(sym, SYMBOL_CURRENCY_MAP.get(clean_sym, (None, None)))
-                    if base is None and len(clean_sym) == 6:
-                        base, quote = clean_sym[:3], clean_sym[3:]
+                    base, quote = _resolve_pair(sym)
 
                     if base is None or quote is None:
                         consistent_trades.append((sym, r))
@@ -148,7 +192,7 @@ async def reflection_node(state: TradingState, config: Optional[RunnableConfig] 
                 ]
             summary["reflection_contradiction_filtered"] = c["description"]
     except Exception as e:
-        logger.debug(f"[Reflection] Cross-pair contradiction check failed: {e}")
+        logger.warning(f"[Reflection] Cross-pair contradiction check failed (non-fatal): {e}")
 
     # Dynamic net currency exposure decomposition across all major currencies
     # Base currency gets +1 for BUY, -1 for SELL
@@ -162,8 +206,8 @@ async def reflection_node(state: TradingState, config: Optional[RunnableConfig] 
     sorted_trades = sorted(
         actionable,
         key=lambda x: (
-            float(x[1].get("confidence", 0.0) or 0.0),
-            float(x[1].get("confluence_score", 0.0) or 0.0),
+            _safe_sort_metric(x[1].get("confidence")),
+            _safe_sort_metric(x[1].get("confluence_score")),
         ),
         reverse=True,
     )
@@ -174,12 +218,7 @@ async def reflection_node(state: TradingState, config: Optional[RunnableConfig] 
             filtered_actionable.append((sym, r))
             continue
 
-        import re
-
-        clean_sym = re.sub(r"[^A-Z]", "", sym.upper())[:6]
-        base, quote = SYMBOL_CURRENCY_MAP.get(sym, SYMBOL_CURRENCY_MAP.get(clean_sym, (None, None)))
-        if base is None and len(clean_sym) == 6:
-            base, quote = clean_sym[:3], clean_sym[3:]
+        base, quote = _resolve_pair(sym)
 
         if not base or not quote:
             filtered_actionable.append((sym, r))

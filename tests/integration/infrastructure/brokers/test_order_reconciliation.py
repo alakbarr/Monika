@@ -132,7 +132,7 @@ class TestPendingOrderAcceptedLifecycle:
             "execution": {"max_spread_multiplier": {"EURUSD": 5.0}},
         }
         svc = ExecutionService(settings=settings, broker_adapter=adapter, dry_run=False)
-        svc.gate.check = AsyncMock(
+        svc.gate.evaluate_proposal = AsyncMock(
             return_value=MagicMock(approved=True, checks_passed=[], checks_failed=[], rejection_reasons=[])
         )
 

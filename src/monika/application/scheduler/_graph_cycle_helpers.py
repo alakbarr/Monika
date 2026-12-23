@@ -369,8 +369,44 @@ async def run_session_trigger(scheduler: Any) -> dict:
                 await lease_mgr.release_lease(sym, holder_id=session_holder_id)
 
 
+def _parse_hhmm_minutes(hhmm: object, default_mins: int) -> int:
+    text = str(hhmm or "").strip()
+    if ":" not in text:
+        return default_mins
+    h_str, m_str = text.split(":", 1)
+    try:
+        h_val, m_val = int(h_str), int(m_str)
+    except ValueError:
+        return default_mins
+    if 0 <= h_val <= 23 and 0 <= m_val <= 59:
+        return h_val * 60 + m_val
+    return default_mins
+
+
+def _is_prewarm_past_abort(now_utc: datetime, abort_et: str) -> bool:
+    from zoneinfo import ZoneInfo
+
+    et_dt = now_utc.astimezone(ZoneInfo("America/New_York"))
+    if et_dt.weekday() >= 5:
+        return False
+    mins = et_dt.hour * 60 + et_dt.minute
+    abort_mins = _parse_hhmm_minutes(abort_et, 9 * 60 + 25)
+    return abort_mins <= mins < (9 * 60 + 30)
+
+
+def _select_prewarm_equity_symbols(settings: dict[str, Any], max_equities: int) -> list[str]:
+    from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+
+    trading = settings.get("trading", {}) if isinstance(settings, dict) else {}
+    quant_univ = trading.get("quant_universe") or []
+    equities = [str(s) for s in quant_univ if s and is_equity_cfd_symbol(str(s))]
+    limit = max(1, min(60, int(max_equities)))
+    return list(dict.fromkeys(equities))[:limit]
+
+
 async def _run_quant_profile_timesfm_batch(scheduler: Any, target_syms: list[str]) -> int:
-    """Execute scheduled TimesFM profile refreshes for `quant_profile` mode."""
+    """Execute scheduled TimesFM profile refreshes (H1/3h, H4/6h, D1/12h) & 09:00 ET equity prewarm."""
+    import monika.core.primitives.clock as clock
     from monika.application.scheduler import graph_cycle_scheduler as _gcs
     from monika.core.config.risk_defaults import get_timesfm_config
 
@@ -379,7 +415,22 @@ async def _run_quant_profile_timesfm_batch(scheduler: Any, target_syms: list[str
         return 0
     profiles = tfm_cfg.get("schedule_profiles")
     if not isinstance(profiles, list) or not profiles:
-        profiles = [{"timeframe": "H1", "horizon_steps": 24, "cache_ttl_hours": 3.5}]
+        profiles = [
+            {"timeframe": "H1", "horizon_steps": 24, "cache_ttl_hours": 3.0},
+            {"timeframe": "H4", "horizon_steps": 48, "cache_ttl_hours": 6.0},
+            {"timeframe": "D1", "horizon_steps": 8, "cache_ttl_hours": 12.0},
+        ]
+
+    prewarm_enabled = bool(tfm_cfg.get("prewarm_enabled", True))
+    prewarm_max_eq = int(tfm_cfg.get("prewarm_max_equities", 36))
+    prewarm_abort_et = str(tfm_cfg.get("prewarm_abort_et") or "09:25")
+    now_utc = clock.now()
+    prewarm_aborted = _is_prewarm_past_abort(now_utc, prewarm_abort_et)
+    prewarm_syms = (
+        _select_prewarm_equity_symbols(scheduler.settings or {}, prewarm_max_eq)
+        if (prewarm_enabled and not prewarm_aborted)
+        else []
+    )
 
     refreshed = 0
     async with _gcs.get_session() as tfm_sess:
@@ -397,10 +448,15 @@ async def _run_quant_profile_timesfm_batch(scheduler: Any, target_syms: list[str
                 continue
             tf_name = str(prof.get("timeframe", "H1"))
             h_steps = int(prof.get("horizon_steps", 24))
-            ttl_h = float(prof.get("cache_ttl_hours", 3.5))
+            ttl_h = float(prof.get("cache_ttl_hours", 3.0))
             raw_ctx = prof.get("context_length")
             ctx_len = int(raw_ctx) if isinstance(raw_ctx, (int, float)) and int(raw_ctx) >= 16 else None
-            extra_syms = open_pos_syms if tf_name == "D1" else []
+            extra_syms = [*open_pos_syms, *prewarm_syms] if tf_name == "D1" else []
+            if tf_name == "D1" and prewarm_syms and _is_prewarm_past_abort(clock.now(), prewarm_abort_et):
+                logger.warning(
+                    "[QuantProfileTimesFM] Aborting US equity prewarm past deadline %s ET.", prewarm_abort_et
+                )
+                extra_syms = open_pos_syms
             batch_syms = list(dict.fromkeys([*target_syms, *extra_syms]))
             if not batch_syms:
                 continue
@@ -447,8 +503,11 @@ async def refresh_timesfm_for_quant_profile(scheduler: Any) -> dict[str, Any]:
     raw_universe = getattr(scheduler, "asset_universe", None) or settings.get("trading", {}).get("asset_universe") or []
     target_syms = list(raw_universe)
     if is_weekend_close:
-        always_open = set(settings.get("trading", {}).get("24_7_assets", ["BTCUSD"]))
-        target_syms = [a for a in target_syms if a in always_open]
+        from monika.application.scheduler._market_data_sync_helpers import WEEKEND_CRYPTO_SYMBOLS
+
+        always_open = set(settings.get("trading", {}).get("24_7_assets", list(WEEKEND_CRYPTO_SYMBOLS)))
+        always_open |= set(WEEKEND_CRYPTO_SYMBOLS)
+        target_syms = [a for a in target_syms if str(a).upper() in always_open]
 
     refreshed = 0
     if target_syms:

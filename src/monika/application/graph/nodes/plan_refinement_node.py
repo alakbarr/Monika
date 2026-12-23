@@ -1,4 +1,5 @@
 import logging
+import math
 import re
 from typing import Any, AsyncContextManager, Dict, List, Optional
 
@@ -111,10 +112,27 @@ async def plan_refinement_node(state: TradingState, config: Optional[RunnableCon
                 logger.info(f"[PlanRefinementNode] Trade {sym} rejection reasons are non-negotiable: {reasons}")
                 continue
 
-            entry = float(trade.get("entry_price") or trade.get("price") or 0.0)
-            sl = float(trade.get("stop_loss") or trade.get("sl") or 0.0)
-            tp = float(trade.get("take_profit") or trade.get("tp") or 0.0)
-            risk_mult = float(trade.get("risk_multiplier") or 1.0)
+            def _finite_float(val: Any, default: float = 0.0) -> Optional[float]:
+                if val is None:
+                    return default
+                if isinstance(val, bool):
+                    return None
+                try:
+                    fv = float(val)
+                except ValueError, TypeError:
+                    return None
+                return fv if math.isfinite(fv) else None
+
+            entry_opt = _finite_float(trade.get("entry_price") or trade.get("price"), 0.0)
+            sl_opt = _finite_float(trade.get("stop_loss") or trade.get("sl"), 0.0)
+            tp_opt = _finite_float(trade.get("take_profit") or trade.get("tp"), 0.0)
+            rm_opt = _finite_float(trade.get("risk_multiplier"), 1.0)
+            if entry_opt is None or sl_opt is None or tp_opt is None or rm_opt is None or rm_opt <= 0.0:
+                logger.warning(
+                    "[PlanRefinementNode] Non-finite or invalid trade fields for %s. Dropping (fail-closed).", sym
+                )
+                continue
+            entry, sl, tp, risk_mult = entry_opt, sl_opt, tp_opt, rm_opt
             decision = str(trade.get("decision") or "").lower()
 
             adjusted = False
@@ -169,11 +187,11 @@ async def plan_refinement_node(state: TradingState, config: Optional[RunnableCon
             # 3. Adjust for entry price drift / staleness (use updated SL/TP if adjusted by step 2)
             if any(tok in " ".join(reasons).lower() for tok in ["drift", "staleness"]):
                 live_price = item.get("current_price")
-                if live_price and float(live_price) > 0:
+                live_flt = _finite_float(live_price, 0.0)
+                if live_flt is not None and live_flt > 0:
                     current_entry = float(trade.get("entry_price") or entry)
                     current_sl = float(trade.get("stop_loss") or sl)
                     current_tp = float(trade.get("take_profit") or tp)
-                    live_flt = float(live_price)
 
                     invalidated = (decision == "buy" and live_flt <= current_sl) or (
                         decision == "sell" and live_flt >= current_sl
@@ -194,6 +212,25 @@ async def plan_refinement_node(state: TradingState, config: Optional[RunnableCon
                     )
 
             if adjusted:
+                # Enforce strict directional geometry invariant post-refinement (fail-closed)
+                f_ent = _finite_float(trade.get("entry_price"), entry)
+                f_sl = _finite_float(trade.get("stop_loss"), sl)
+                f_tp = _finite_float(trade.get("take_profit"), tp)
+                if f_ent is None or f_sl is None or f_tp is None or f_ent <= 0 or f_sl <= 0 or f_tp <= 0:
+                    logger.warning("[PlanRefinementNode] Invalid refined levels for %s. Dropping (fail-closed).", sym)
+                    continue
+                if (decision == "buy" and not (f_sl < f_ent < f_tp)) or (
+                    decision == "sell" and not (f_tp < f_ent < f_sl)
+                ):
+                    logger.warning(
+                        "[PlanRefinementNode] Refined geometry inverted for %s (%s: entry=%s sl=%s tp=%s). Dropping.",
+                        sym,
+                        decision,
+                        f_ent,
+                        f_sl,
+                        f_tp,
+                    )
+                    continue
                 # Recalculate position sizing fail-closed
                 try:
                     from monika.core.container import resolve_shared_position_sizer
@@ -204,8 +241,6 @@ async def plan_refinement_node(state: TradingState, config: Optional[RunnableCon
                     raw_eq = trade.get("account_equity")
                     if raw_eq is None:
                         raw_eq = state.get("account_equity")
-                    import math
-
                     equity = float(raw_eq) if raw_eq is not None else 0.0
                     if not math.isfinite(equity) or equity <= 0:
                         logger.warning(
@@ -252,7 +287,7 @@ async def plan_refinement_node(state: TradingState, config: Optional[RunnableCon
                             ).strip()
                             await store.commit_tx(tx=session)
                     except Exception as db_err:
-                        logger.debug(f"[PlanRefinementNode] Failed to update AssetAnalysis {analysis_id}: {db_err}")
+                        logger.warning(f"[PlanRefinementNode] Failed to update AssetAnalysis {analysis_id}: {db_err}")
 
                 refined_trades.append((sym, trade))
                 logger.info(f"[PlanRefinementNode] Successfully refined {sym}: {'; '.join(adjustment_notes)}")

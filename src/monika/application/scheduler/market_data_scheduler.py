@@ -15,13 +15,22 @@ Fungsi:
 """
 
 import asyncio
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 import inspect
 import logging
 import math
 from typing import Any, AsyncContextManager, Optional
 
-from monika.application.validation.data_validator import is_crypto_symbol, is_forex_market_closed
+from monika.application.scheduler._market_data_sync_helpers import (
+    compute_backoff_minutes,
+    compute_weekend_sync_targets,
+    dedupe_symbol_subset,
+    parse_tick_timestamp,
+    quant_d1_sync_slot,
+    supports_counts_by_pair,
+)
+from monika.application.validation.data_validator import is_forex_market_closed
 from monika.application.services.market_structure_service import (
     MarketStructureService as MarketStructureAnalyzer,
 )
@@ -114,7 +123,7 @@ class MarketDataScheduler:
                 if failed_keys and all(k in failed_keys for k in pair_keys):
                     prev = self._symbol_ohlcv_backoff.get(sym_up)
                     streak = (prev[0] + 1) if prev else 1
-                    wait_min = 3 if streak == 1 else (15 if streak == 2 else 60)
+                    wait_min = compute_backoff_minutes(streak)
                     until_dt = now_utc + timedelta(minutes=wait_min)
                     self._symbol_ohlcv_backoff[sym_up] = (streak, until_dt)
                     logger.info(
@@ -230,27 +239,121 @@ class MarketDataScheduler:
 
     @staticmethod
     def _quant_d1_sync_slot(now_utc: datetime) -> Optional[tuple[str, str]]:
-        """Determine NYSE D1 ingestion window ('open' post-09:30 ET, 'close' post-16:00 ET) or None."""
-        from zoneinfo import ZoneInfo
+        """Determine NYSE D1 ingestion window ('premarket', 'open_bar', 'post_close') or None."""
+        return quant_d1_sync_slot(now_utc)
 
-        from monika.application.validation.data_validator import _is_nyse_holiday
+    async def _publish_ticks(self, target_symbols: list[str], now_utc: datetime) -> None:
+        bus = self.event_bus
+        if bus is None:
+            try:
+                from monika.core.primitives.event_bus import get_event_bus
 
-        et_dt = now_utc.astimezone(ZoneInfo("America/New_York"))
-        if et_dt.weekday() >= 5 or _is_nyse_holiday(et_dt.date()):
-            return None
-        mins = et_dt.hour * 60 + et_dt.minute
-        day_str = et_dt.date().isoformat()
-        if (8 * 60 + 30) <= mins <= (10 * 60 + 15):
-            return (day_str, "open")
-        if mins >= (16 * 60):
-            return (day_str, "close")
-        return None
+                bus = get_event_bus()
+            except Exception:
+                bus = None
+        mt5 = self._mt5
+        if not bus or mt5 is None or not hasattr(mt5, "get_current_price"):
+            return
+        from monika.core.primitives.event_bus import TickPriceEvent
 
-    async def sync_now(self, session: Optional[Any] = None) -> dict:
-        """
-        Menjalankan sinkronisasi data pasar instan untuk semua simbol dan timeframe aktif.
-        Dapat dipanggil saat startup, setelah reconnect internet, atau secara periodik.
-        """
+        for sym in target_symbols:
+            try:
+                async with asyncio.timeout(10.0):
+                    quote = await mt5.get_current_price(sym)
+                if not quote or not isinstance(quote, dict):
+                    continue
+                bid = float(quote.get("bid", 0.0) or 0.0)
+                ask = float(quote.get("ask", 0.0) or 0.0)
+                last = float(quote.get("last", 0.0) or 0.0)
+                if bid <= 0 and ask <= 0:
+                    continue
+                quote_dt, is_stale = parse_tick_timestamp(quote.get("time"), now_utc)
+                if is_stale:
+                    logger.debug("[MarketDataSync] Dropping stale tick for %s", sym)
+                    continue
+                t_evt = TickPriceEvent(
+                    symbol=sym,
+                    bid=bid,
+                    ask=ask,
+                    last=last or ((bid + ask) / 2.0 if bid and ask else bid or ask),
+                    spread=round(ask - bid, 5) if ask > bid else 0.0,
+                    timestamp=quote_dt or datetime.now(timezone.utc),
+                )
+                await bus.publish(t_evt)
+            except Exception as tick_err:
+                logger.debug(f"[MarketDataSync] Failed to publish tick for {sym}: {tick_err}")
+
+    async def _sync_tier2_quant(
+        self,
+        sess: Any,
+        session: Optional[Any],
+        tier2_symbols: list[str],
+        target_symbols: list[str],
+        should_sync_tier2: bool,
+        tier2_slot: Optional[tuple[str, str]],
+        now_utc: datetime,
+        summary: dict[str, Any],
+    ) -> None:
+        effective_tier2_sync = should_sync_tier2
+        effective_tier2_slot = tier2_slot
+        if not effective_tier2_sync and tier2_symbols and self._last_quant_d1_sync_slot is None:
+            try:
+                from datetime import datetime as _real_datetime
+
+                probe_store = _market_store()
+                sample_rows = await probe_store.fetch_recent_closes_for_regime(
+                    symbols=tier2_symbols[:5], timeframe="D1", limit=5, tx=sess
+                )
+                newest_t2 = max((r[1] for r in sample_rows if isinstance(r[1], _real_datetime)), default=None)
+                if newest_t2 is None:
+                    effective_tier2_sync = True
+                    effective_tier2_slot = (now_utc.date().isoformat(), "cold_start_catchup")
+                else:
+                    t2_utc = newest_t2 if newest_t2.tzinfo is not None else newest_t2.replace(tzinfo=timezone.utc)
+                    if (now_utc - t2_utc).total_seconds() > (96.0 * 3600.0):
+                        effective_tier2_sync = True
+                        effective_tier2_slot = (now_utc.date().isoformat(), "cold_start_catchup")
+            except Exception as t2_probe_err:
+                logger.debug(f"[MarketDataSync] Tier-2 cold-start probe skipped: {t2_probe_err}")
+
+        mt5 = self._mt5
+        if not effective_tier2_sync or mt5 is None:
+            return
+        store = _market_store()
+        tier2_batch = list(tier2_symbols)
+        target_upper = {s.upper() for s in target_symbols}
+        if "US500" not in target_upper and "US500" not in {s.upper() for s in tier2_batch}:
+            tier2_batch.append("US500")
+        tier2_prices_total = 0
+        tier2_inds_total = 0
+        for idx in range(0, len(tier2_batch), 25):
+            chunk = tier2_batch[idx : idx + 25]
+            b_prices = await mt5.fetch_and_save_all(sess, symbols=chunk, timeframes=["D1"], count=220)
+            if isinstance(b_prices, dict):
+                summary["price_fetch"].update(b_prices)
+                tier2_prices_total += sum(b_prices.values())
+            await store.commit_tx(sess, label=f"tier2_d1_ohlcv_{idx}")
+            await store.safe_expunge_tx(sess)
+            b_calc = TechnicalIndicatorCalculator(sess, self.settings.get("trading", {}))
+            if hasattr(b_calc, "mt5_client") and getattr(b_calc, "mt5_client", None) is None:
+                b_calc.mt5_client = self._mt5
+            b_inds = await b_calc.compute_all_symbols(chunk, ["D1"])
+            if isinstance(b_inds, dict):
+                summary["indicators"].update(b_inds)
+                tier2_inds_total += sum(b_inds.values())
+            if session is None:
+                await store.commit_tx(sess, label=f"tier2_d1_ind_{idx}")
+            await store.safe_expunge_tx(sess)
+        self._last_quant_d1_sync_slot = effective_tier2_slot
+        summary["tier2_quant"] = {
+            "slot": list(effective_tier2_slot) if effective_tier2_slot else None,
+            "symbols": len(tier2_batch),
+            "price_bars": tier2_prices_total,
+            "indicators": tier2_inds_total,
+        }
+
+    async def sync_now(self, session: Optional[Any] = None, symbols: Optional[Sequence[str]] = None) -> dict:
+        """Menjalankan sinkronisasi data pasar instan (opsional subset `symbols`)."""
         if self._sync_lock.locked():
             logger.debug("[MarketDataSync] Sinkronisasi sedang berlangsung, melewati panggilan bersamaan.")
             return {"status": "in_progress", "reason": "sync_already_running"}
@@ -259,27 +362,27 @@ class MarketDataScheduler:
             if not self._mt5:
                 logger.warning("[MarketDataSync] MT5 client tidak tersedia, sinkronisasi dibatalkan.")
                 return {"status": "skipped", "reason": "no_mt5_client"}
-
-            # Pastikan koneksi MT5 aktif
             if not await self._mt5.ensure_connected():
                 logger.warning("[MarketDataSync] MT5 offline, tidak dapat mengambil data pasar.")
                 return {"status": "failed", "reason": "mt5_disconnected"}
 
             now_utc = datetime.now(timezone.utc)
             forex_closed = is_forex_market_closed(now_utc)
-            tier2_symbols = self._get_tier2_quant_symbols()
+            is_subset_sync = symbols is not None
+            tier2_symbols = [] if is_subset_sync else self._get_tier2_quant_symbols()
             tier2_slot = self._quant_d1_sync_slot(now_utc)
             should_sync_tier2 = bool(
                 tier2_symbols and tier2_slot is not None and tier2_slot != self._last_quant_d1_sync_slot
             )
-
-            # Tentukan simbol target (jika weekend, prioritaskan aset crypto 24/7;
-            # saat cold-start pertama di weekend, lakukan SATU kali catch-up untuk simbol non-crypto yang tertinggal sebelum Jumat 20:00 UTC)
             is_cold_boot = not getattr(self, "_initial_sync_done", False)
             db_last_timestamps: dict[tuple[str, str], datetime] = {}
-            active_universe = await self._resolve_active_sync_symbols(now_utc)
+            active_universe = (
+                dedupe_symbol_subset(self.asset_universe, symbols)
+                if is_subset_sync
+                else await self._resolve_active_sync_symbols(now_utc)
+            )
             target_symbols = [s for s in active_universe if not self._is_symbol_backed_off(s, now_utc)]
-            if is_cold_boot and target_symbols:
+            if is_cold_boot and target_symbols and not is_subset_sync:
                 try:
                     from monika.core.container import resolve_port
                     from monika.domain.ports.calibration_validation_store_port import CalibrationValidationStorePort
@@ -296,40 +399,24 @@ class MarketDataScheduler:
                 except Exception as db_ts_err:
                     logger.debug(f"[MarketDataSync] Cold-start DB timestamp scan skipped: {db_ts_err}")
             if forex_closed:
-                crypto_symbols = [s for s in target_symbols if is_crypto_symbol(s)]
-                stale_non_crypto: list[str] = []
-                if is_cold_boot and db_last_timestamps:
-                    days_since_fri = (now_utc.weekday() - 4) % 7
-                    fri_close_utc = (now_utc - timedelta(days=days_since_fri)).replace(
-                        hour=20, minute=0, second=0, microsecond=0
-                    )
-                    for s in target_symbols:
-                        if is_crypto_symbol(s):
-                            continue
-                        s_ts = db_last_timestamps.get((s.upper(), "M15")) or db_last_timestamps.get((s.upper(), "H1"))
-                        if s_ts is None:
-                            stale_non_crypto.append(s)
-                        else:
-                            s_utc = (
-                                s_ts.replace(tzinfo=timezone.utc)
-                                if s_ts.tzinfo is None
-                                else s_ts.astimezone(timezone.utc)
-                            )
-                            if s_utc < fri_close_utc:
-                                stale_non_crypto.append(s)
-                if crypto_symbols or stale_non_crypto or should_sync_tier2:
-                    target_symbols = list(dict.fromkeys(crypto_symbols + stale_non_crypto))
-                    if crypto_symbols or stale_non_crypto:
+                combined, crypto_symbols, stale_non_crypto = compute_weekend_sync_targets(
+                    target_symbols,
+                    is_cold_boot=is_cold_boot,
+                    db_last_timestamps=db_last_timestamps,
+                    now_utc=now_utc,
+                )
+                if combined or should_sync_tier2:
+                    target_symbols = combined
+                    if combined:
                         logger.debug(
                             f"[MarketDataSync] Pasar forex tutup. Target sync: crypto={crypto_symbols}, cold_catchup={stale_non_crypto}"
                         )
                 else:
-                    self._initial_sync_done = True
-                    logger.debug(
-                        "[MarketDataSync] Pasar forex tutup dan tidak ada simbol crypto. Sinkronisasi dilewati."
-                    )
+                    if not is_subset_sync:
+                        self._initial_sync_done = True
                     return {"status": "skipped", "reason": "market_closed"}
-            self._initial_sync_done = True
+            if not is_subset_sync:
+                self._initial_sync_done = True
 
             summary: dict[str, Any] = {
                 "started_at": now_utc.isoformat(),
@@ -339,25 +426,15 @@ class MarketDataScheduler:
                 "schmitt_regime": {},
             }
 
-            async def _execute_sync(sess: Any):
+            async def _execute_sync(sess: Any) -> None:
                 if not self._mt5:
                     return
                 if target_symbols:
-                    # 1. Fetch & Save OHLCV (M15, H1, H4, D1, W1) for Tier-1 universe (chunked <=5 for IPC headroom)
                     price_results: dict[str, Any] = {}
-                    chunk_size = 5
                     fetch_fn = self._mt5.fetch_and_save_all
-                    supports_counts_map = False
-                    try:
-                        sig = inspect.signature(fetch_fn)
-                        supports_counts_map = "counts_by_pair" in sig.parameters or any(
-                            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-                        )
-                    except ValueError, TypeError:
-                        supports_counts_map = False
-
-                    for idx in range(0, len(target_symbols), chunk_size):
-                        sym_chunk = target_symbols[idx : idx + chunk_size]
+                    has_counts_map = supports_counts_by_pair(fetch_fn)
+                    for idx in range(0, len(target_symbols), 5):
+                        sym_chunk = target_symbols[idx : idx + 5]
                         chunk_count, counts_by_pair = self._compute_adaptive_counts(
                             sym_chunk, now_utc, db_last_timestamps=db_last_timestamps or None
                         )
@@ -366,7 +443,7 @@ class MarketDataScheduler:
                             "timeframes": self.timeframes,
                             "count": chunk_count,
                         }
-                        if supports_counts_map and counts_by_pair is not None:
+                        if has_counts_map and counts_by_pair is not None:
                             fetch_kwargs["counts_by_pair"] = counts_by_pair
                         try:
                             async with asyncio.timeout(60.0):
@@ -394,64 +471,8 @@ class MarketDataScheduler:
                             except Exception as rb_err:
                                 logger.debug(f"[MarketDataSync] Post-timeout chunk cleanup skipped: {rb_err}")
                     summary["price_fetch"].update(price_results)
+                    await self._publish_ticks(target_symbols, now_utc)
 
-                    # Publish live TickPriceEvent for each synced symbol to EventBus
-                    bus = self.event_bus
-                    if bus is None:
-                        try:
-                            from monika.core.primitives.event_bus import get_event_bus
-
-                            bus = get_event_bus()
-                        except Exception:
-                            bus = None
-
-                    if bus and hasattr(self._mt5, "get_current_price"):
-                        for sym in target_symbols:
-                            try:
-                                async with asyncio.timeout(10.0):
-                                    quote = await self._mt5.get_current_price(sym)
-                                if quote and isinstance(quote, dict):
-                                    bid = float(quote.get("bid", 0.0) or 0.0)
-                                    ask = float(quote.get("ask", 0.0) or 0.0)
-                                    last = float(quote.get("last", 0.0) or 0.0)
-                                    if bid > 0 or ask > 0:
-                                        raw_time = quote.get("time")
-                                        quote_dt: Optional[datetime] = None
-                                        if isinstance(raw_time, datetime):
-                                            quote_dt = (
-                                                raw_time.replace(tzinfo=timezone.utc)
-                                                if raw_time.tzinfo is None
-                                                else raw_time.astimezone(timezone.utc)
-                                            )
-                                        elif (
-                                            isinstance(raw_time, (int, float))
-                                            and not isinstance(raw_time, bool)
-                                            and math.isfinite(float(raw_time))
-                                            and float(raw_time) > 0.0
-                                        ):
-                                            quote_dt = datetime.fromtimestamp(float(raw_time), tz=timezone.utc)
-                                        if quote_dt is not None and (now_utc - quote_dt).total_seconds() > 259200.0:
-                                            logger.debug(
-                                                "[MarketDataSync] Dropping stale tick for %s (age=%.0fs)",
-                                                sym,
-                                                (now_utc - quote_dt).total_seconds(),
-                                            )
-                                            continue
-                                        from monika.core.primitives.event_bus import TickPriceEvent
-
-                                        t_evt = TickPriceEvent(
-                                            symbol=sym,
-                                            bid=bid,
-                                            ask=ask,
-                                            last=last or ((bid + ask) / 2.0 if bid and ask else bid or ask),
-                                            spread=round(ask - bid, 5) if ask > bid else 0.0,
-                                            timestamp=quote_dt or datetime.now(timezone.utc),
-                                        )
-                                        await bus.publish(t_evt)
-                            except Exception as tick_err:
-                                logger.debug(f"[MarketDataSync] Failed to publish tick for {sym}: {tick_err}")
-
-                    # 2. Compute Technical Indicators (M15, H1, H4, D1) for Tier-1
                     store = _market_store()
                     try:
                         await store.safe_expunge_tx(sess)
@@ -459,10 +480,11 @@ class MarketDataScheduler:
                         logger.debug("MarketDataScheduler pre-indicator expunge skipped: %s", exc)
                     indicator_timeframes = list(self.timeframes)
                     calc = TechnicalIndicatorCalculator(sess, self.settings.get("trading", {}))
+                    if hasattr(calc, "mt5_client") and getattr(calc, "mt5_client", None) is None:
+                        calc.mt5_client = self._mt5
                     ind_results = await calc.compute_all_symbols(target_symbols, indicator_timeframes)
                     summary["indicators"].update(ind_results or {})
 
-                    # 3. Analyze Market Structure (Swings, SR, FVG) for Tier-1 only
                     try:
                         await store.safe_expunge_tx(sess)
                     except Exception as exc:
@@ -477,74 +499,15 @@ class MarketDataScheduler:
                     except Exception as exc:
                         logger.debug("MarketDataScheduler post-structure expunge skipped: %s", exc)
 
-                    # 3b. Refresh cross-asset contagion regime detector for RiskGate
-                    regime_info = await self._refresh_schmitt_regime(sess, self.asset_universe, now_utc)
-                    if regime_info is not None:
-                        summary["schmitt_regime"] = regime_info
+                    if not is_subset_sync:
+                        regime_info = await self._refresh_schmitt_regime(sess, self.asset_universe, now_utc)
+                        if regime_info is not None:
+                            summary["schmitt_regime"] = regime_info
 
-                # 4. Tier-2 Quant Universe (D1-only batched ingestion post NYSE open/close OR cold-start catch-up)
-                effective_tier2_sync = should_sync_tier2
-                effective_tier2_slot = tier2_slot
-                if not effective_tier2_sync and tier2_symbols and self._last_quant_d1_sync_slot is None:
-                    try:
-                        from datetime import datetime as _real_datetime
-
-                        probe_store = _market_store()
-                        sample_rows = await probe_store.fetch_recent_closes_for_regime(
-                            symbols=tier2_symbols[:5],
-                            timeframe="D1",
-                            limit=5,
-                            tx=sess,
-                        )
-                        newest_t2 = max((r[1] for r in sample_rows if isinstance(r[1], _real_datetime)), default=None)
-                        if newest_t2 is None:
-                            effective_tier2_sync = True
-                            effective_tier2_slot = (now_utc.date().isoformat(), "cold_start_catchup")
-                        else:
-                            t2_utc = (
-                                newest_t2 if newest_t2.tzinfo is not None else newest_t2.replace(tzinfo=timezone.utc)
-                            )
-                            if (now_utc - t2_utc).total_seconds() > (96.0 * 3600.0):
-                                effective_tier2_sync = True
-                                effective_tier2_slot = (now_utc.date().isoformat(), "cold_start_catchup")
-                    except Exception as t2_probe_err:
-                        logger.debug(f"[MarketDataSync] Tier-2 cold-start probe skipped: {t2_probe_err}")
-
-                if effective_tier2_sync:
-                    store = _market_store()
-                    tier2_batch = list(tier2_symbols)
-                    target_upper = {s.upper() for s in target_symbols}
-                    if "US500" not in target_upper and "US500" not in {s.upper() for s in tier2_batch}:
-                        tier2_batch.append("US500")
-
-                    tier2_prices_total = 0
-                    tier2_inds_total = 0
-                    batch_size = 25
-                    for idx in range(0, len(tier2_batch), batch_size):
-                        chunk = tier2_batch[idx : idx + batch_size]
-                        b_prices = await self._mt5.fetch_and_save_all(sess, symbols=chunk, timeframes=["D1"], count=220)
-                        if isinstance(b_prices, dict):
-                            summary["price_fetch"].update(b_prices)
-                            tier2_prices_total += sum(b_prices.values())
-                        await store.commit_tx(sess, label=f"tier2_d1_ohlcv_{idx}")
-                        await store.safe_expunge_tx(sess)
-
-                        b_calc = TechnicalIndicatorCalculator(sess, self.settings.get("trading", {}))
-                        b_inds = await b_calc.compute_all_symbols(chunk, ["D1"])
-                        if isinstance(b_inds, dict):
-                            summary["indicators"].update(b_inds)
-                            tier2_inds_total += sum(b_inds.values())
-                        if session is None:
-                            await store.commit_tx(sess, label=f"tier2_d1_ind_{idx}")
-                        await store.safe_expunge_tx(sess)
-
-                    self._last_quant_d1_sync_slot = effective_tier2_slot
-                    summary["tier2_quant"] = {
-                        "slot": list(effective_tier2_slot) if effective_tier2_slot else None,
-                        "symbols": len(tier2_batch),
-                        "price_bars": tier2_prices_total,
-                        "indicators": tier2_inds_total,
-                    }
+                if not is_subset_sync:
+                    await self._sync_tier2_quant(
+                        sess, session, tier2_symbols, target_symbols, should_sync_tier2, tier2_slot, now_utc, summary
+                    )
 
             try:
                 if session is not None:

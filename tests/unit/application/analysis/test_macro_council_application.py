@@ -968,7 +968,7 @@ async def test_macro_council_execution_preflight_allows_verified_scorecard_and_b
     )
     host.dry_run = True
     host._get_current_price = AsyncMock(return_value=(38500.0, False, 1.0))
-    host.gate = SimpleNamespace(check=AsyncMock(return_value=fake_verdict))
+    host.gate = SimpleNamespace(evaluate_proposal=AsyncMock(return_value=fake_verdict))
     s_fail, s_out = await sizing_mod.run_preflight_entry_and_sizing(
         host,
         session=MagicMock(),

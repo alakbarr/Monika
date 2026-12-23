@@ -514,7 +514,7 @@ class TestExecutionServiceOrderLifecycle:
         svc.sizer = mock_sizer
 
         mock_gate = AsyncMock()
-        mock_gate.check.return_value = MagicMock(
+        mock_gate.evaluate_proposal.return_value = MagicMock(
             approved=True, checks_passed=[], checks_failed=[], rejection_reasons=[]
         )
         svc.gate = mock_gate
@@ -596,7 +596,7 @@ class TestExecutionServiceOrderLifecycle:
         svc.sizer = mock_sizer
 
         mock_gate = AsyncMock()
-        mock_gate.check.return_value = MagicMock(
+        mock_gate.evaluate_proposal.return_value = MagicMock(
             approved=True, checks_passed=[], checks_failed=[], rejection_reasons=[]
         )
         svc.gate = mock_gate
@@ -677,12 +677,19 @@ class TestPointInTimeBacktestParity:
         # Mock sizer & risk gate in execution_service for predictable backtest run
         mock_sizer = MagicMock()
         mock_sizer.calculate_with_session = AsyncMock(
-            return_value=MagicMock(is_valid=True, recommended_lots=0.25, entry_price=1.0850, risk_percent=1.0)
+            side_effect=lambda *_a, **kw: MagicMock(
+                is_valid=True,
+                recommended_lots=0.25,
+                entry_price=kw.get("entry_price", 1.0850),
+                stop_loss=kw.get("stop_loss", 1.0800),
+                take_profit=kw.get("take_profit", 1.0950),
+                risk_percent=1.0,
+            )
         )
         engine.execution_service.sizer = mock_sizer
 
         mock_gate = AsyncMock()
-        mock_gate.check.return_value = MagicMock(
+        mock_gate.evaluate_proposal.return_value = MagicMock(
             approved=True, checks_passed=[], checks_failed=[], rejection_reasons=[]
         )
         engine.execution_service.gate = mock_gate
@@ -1089,7 +1096,7 @@ class TestOrderStateMachineEdgeCasesAndRobustness:
         engine.execution_service.sizer = mock_sizer
 
         mock_gate = AsyncMock()
-        mock_gate.check.return_value = MagicMock(
+        mock_gate.evaluate_proposal.return_value = MagicMock(
             approved=True, checks_passed=[], checks_failed=[], rejection_reasons=[]
         )
         engine.execution_service.gate = mock_gate

@@ -26,7 +26,11 @@ async def _precheck_pending_symbols_with_risk_gate(
 
     eff_settings = settings if isinstance(settings, dict) else {"paper_trading": True}
     gate = RiskGate(eff_settings)
-    ok_paused, reason_paused = await gate._check_not_paused(session)
+    try:
+        ok_paused, reason_paused = await gate._check_not_paused(session)
+    except Exception as exc:
+        logger.warning("[PaperMonitor] RiskGate pause check failed closed for pending orders: %s", exc)
+        return set(), len(pending)
     if not ok_paused:
         logger.warning("[PaperMonitor] Pending fill blocked globally by RiskGate pause check: %s", reason_paused)
         return set(), len(pending)
@@ -41,26 +45,32 @@ async def _precheck_pending_symbols_with_risk_gate(
         strat = item.get("source_strategy_id")
         dec = item.get("decision_source")
         direction = str(item.get("direction") or "").lower().strip() or None
-        checks = [
-            await gate._check_restricted_asset(sym),
-            await gate._check_max_positions(
-                session,
-                is_paper=True,
-                symbol=sym,
-                source_strategy_id=str(strat) if strat else None,
-                decision_source=str(dec) if dec else None,
-                exclude_order_id=order_id,
-            ),
-            await gate._check_no_duplicate(
-                session,
-                sym,
-                is_paper=True,
-                direction=direction,
-                source_strategy_id=str(strat) if strat else None,
-                decision_source=str(dec) if dec else None,
-                exclude_order_id=order_id,
-            ),
-        ]
+        try:
+            checks = [
+                await gate._check_restricted_asset(sym),
+                await gate._check_max_positions(
+                    session,
+                    is_paper=True,
+                    symbol=sym,
+                    source_strategy_id=str(strat) if strat else None,
+                    decision_source=str(dec) if dec else None,
+                    exclude_order_id=order_id,
+                ),
+                await gate._check_no_duplicate(
+                    session,
+                    sym,
+                    is_paper=True,
+                    direction=direction,
+                    source_strategy_id=str(strat) if strat else None,
+                    decision_source=str(dec) if dec else None,
+                    exclude_order_id=order_id,
+                ),
+            ]
+        except Exception as exc:
+            logger.warning("[PaperMonitor] Pending fill RiskGate check failed closed for %s: %s", sym, exc)
+            blocked_symbols.add(sym)
+            blocked_count += 1
+            continue
         failed = [reason for ok, reason in checks if not ok]
         if failed:
             logger.warning("[PaperMonitor] Pending fill blocked for %s (id=%s): %s", sym, order_id, "; ".join(failed))
@@ -243,7 +253,11 @@ async def run_paper_trade_monitor(agent: Any) -> None:
                             await cal.save_to_store(session)
                     except Exception as cal_err:
                         logger.debug("PaperMonitor Decision calibrator observation skipped: %s", cal_err)
-                await evaluate_manual_paper_pending_orders(session, settings=getattr(agent, "settings", None))
+                agent_settings = getattr(agent, "settings", None)
+                if agent_settings:
+                    await evaluate_manual_paper_pending_orders(session, settings=agent_settings)
+                else:
+                    await evaluate_manual_paper_pending_orders(session)
         except Exception as e:
             logger.error(f"Paper trade monitor error (non-fatal): {e}")
 

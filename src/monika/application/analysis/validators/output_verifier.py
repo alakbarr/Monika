@@ -9,6 +9,7 @@ Validates trade proposals with deterministic constraints before entering the deb
 
 import json
 import logging
+import math
 from typing import List, Optional, Tuple
 
 from monika.application.analysis.calculators.daily_range_calculator import compute_daily_range_context
@@ -29,8 +30,14 @@ class OutputVerifier:
         Verify output. If fails, inject error -> LLM self-corrects.
         Returns: (verified_output, corrections_log)
         """
+        if not isinstance(raw_output, dict):
+            return {
+                "decision": "wait",
+                "is_verified": False,
+                "verification_failures": ["Output is not a valid dictionary payload."],
+            }, []
         corrections = []
-        output = raw_output or {}
+        output = raw_output
         failures: List[str] = []
 
         for attempt in range(max(0, max_retries) + 1):
@@ -155,13 +162,16 @@ class OutputVerifier:
             spec = get_instrument_spec(symbol)
             if spec and spec.digits:
                 digits = int(spec.digits)
-        except Exception:
+        except Exception as spec_err:
+            logger.debug("[%s] Instrument spec digits lookup fallback to 5: %s", symbol, spec_err)
             digits = 5
 
         try:
             entry = round(float(entry), digits)
             sl = round(float(sl), digits)
             tp = round(float(tp), digits)
+            if not (math.isfinite(entry) and math.isfinite(sl) and math.isfinite(tp)):
+                return output, []
         except TypeError, ValueError:
             return output, []
 
@@ -399,6 +409,9 @@ class OutputVerifier:
                 entry = float(entry)
                 sl = float(sl)
                 tp = float(tp)
+                if not (math.isfinite(entry) and math.isfinite(sl) and math.isfinite(tp)):
+                    failures.append("Entry, SL, and TP must be finite numerical float values.")
+                    return failures
             except TypeError, ValueError:
                 failures.append("Entry, SL, and TP must be numerical float values.")
                 return failures
@@ -457,7 +470,7 @@ class OutputVerifier:
                         if sl_dist > sl_max:
                             failures.append(f"SL dist {sl_dist:.5f} exceeds ADR ceiling {sl_max:.5f}")
                 except Exception as e:
-                    logger.debug(f"ADR check non-fatal skip: {e}")
+                    logger.warning("[%s] ADR check failed (non-fatal skip): %s", symbol, e)
 
             # Check 4b: TimesFM 3.0 Reachability Envelope Compliance (exempt frozen Council & swing sleeves)
             if session and not is_council_out:
@@ -486,7 +499,7 @@ class OutputVerifier:
                                     f"SELL TP {tp:.5f} falls below TimesFM 3.0 Q10 floor ({q10:.5f}). Statistically ungrounded target."
                                 )
                 except Exception as tfm_err:
-                    logger.debug(f"TimesFM check in OutputVerifier non-fatal skip: {tfm_err}")
+                    logger.warning("[%s] TimesFM check in OutputVerifier failed (non-fatal skip): %s", symbol, tfm_err)
 
         # Check 5: Anti-hallucination (price near valid levels if context available)
         if entry is not None and context_data and adopted_bracket_name not in ("LONG_OPTION_A", "SHORT_OPTION_B"):
@@ -499,15 +512,27 @@ class OutputVerifier:
                     f"Entry {entry} is far (>{tol_desc}) from any structural level in context. Nearest: {nearest}"
                 )
 
-        # Check 6: Confluence score present
+        # Check 6: Confluence score present and finite
         confluence_score = output.get("confluence_score")
-        if confluence_score is None:
+        if confluence_score is None or isinstance(confluence_score, bool):
             failures.append("confluence_score REQUIRED for buy/sell")
+        else:
+            try:
+                if not math.isfinite(float(confluence_score)):
+                    failures.append("confluence_score must be finite")
+            except TypeError, ValueError:
+                failures.append("confluence_score must be numeric")
 
-        # Check 7: Priced-in score present
+        # Check 7: Priced-in score present and finite
         priced_in_score = output.get("priced_in_score")
-        if priced_in_score is None:
+        if priced_in_score is None or isinstance(priced_in_score, bool):
             failures.append("priced_in_score REQUIRED for buy/sell")
+        else:
+            try:
+                if not math.isfinite(float(priced_in_score)):
+                    failures.append("priced_in_score must be finite")
+            except TypeError, ValueError:
+                failures.append("priced_in_score must be numeric")
 
         return failures
 

@@ -49,8 +49,12 @@ async def rebuttal_node(state: TradingState, config: Optional[RunnableConfig] = 
     )
     settings = scheduler.settings if scheduler else {}
     debate_cfg = settings.get("agent_architecture", {})
+    trading_cfg = settings.get("trading", {}) if isinstance(settings, dict) else {}
 
     if not debate_cfg.get("enable_debate", True):
+        return {}
+    if isinstance(trading_cfg, dict) and not bool(trading_cfg.get("macro_conditional_rebuttal_enabled", True)):
+        logger.info("Rebuttal node skipped: trading.macro_conditional_rebuttal_enabled=False")
         return {}
 
     debate_states = dict(state.get("debate_states", {}))
@@ -67,6 +71,15 @@ async def rebuttal_node(state: TradingState, config: Optional[RunnableConfig] = 
         deb = debate_states.get(sym, {})
         if not deb.get("needs_rebuttal"):
             return sym, None
+        raw_bull_s = deb.get("bull_score")
+        raw_bear_s = deb.get("bear_score")
+        raw_dec2 = deb.get("dec2_conf")
+        if raw_bull_s is not None and raw_bear_s is not None:
+            gap = abs(float(raw_bull_s) - float(raw_bear_s))
+            dec2_f = float(raw_dec2) if isinstance(raw_dec2, (int, float)) and not isinstance(raw_dec2, bool) else None
+            if gap > 2.0 and (dec2_f is None or dec2_f >= 0.55):
+                logger.info("[%s] Conditional R2 rebuttal skipped (gap=%.1f, dec2_conf=%s).", sym, gap, dec2_f)
+                return sym, {"needs_rebuttal": False, "rebuttal_skipped_reason": f"decisive_consensus:gap={gap:.1f}"}
 
         verified_bull_claim = deb.get("verified_bull_claim")
         bear_dissent = deb.get("bear_dissent")

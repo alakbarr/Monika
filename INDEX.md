@@ -7072,7 +7072,9 @@
   - `compute_yang_zhang_log_vol(open_px: Sequence[float] | np.ndarray, high_px: Sequence[float] | np.ndarray, low_px: Sequence[float] | np.ndarray, ...) -> np.ndarray`: Compute causal per-bar Yang-Zhang log-volatility proxy from OHLC arrays.
   - `compute_robust_wilder_atr(df: Any, fallback_atr: float) -> float`: Compute winsorized Wilder ATR(14) with anti-spike floor from OHLCV DataFrame (safe on mocks).
   - `compute_ols_beta_causal(stock_lp: Sequence[float] | np.ndarray, bench_lp: Sequence[float] | np.ndarray, window: int) -> float`: Compute strictly causal OLS beta of stock log-returns on benchmark, clamped to [0.0, 3.0].
-  - `compute_trade_tail_metrics(quantiles: Mapping[str, Sequence[float]], entry_price: float, stop_loss: float, ...) -> dict[str, float]`: Compute dimensionless tail/elasticity metrics for mean-reversion gate, sizing, and exits.
+  - `compute_trade_tail_metrics(quantiles: Mapping[str, Sequence[float]], entry_price: float, stop_loss: float, ...) -> dict[str, float]`: Compute direction-aware tail/elasticity metrics for mean-reversion gate, sizing, and exits.
+  - `compute_track_a_soft_skew_multiplier(quantiles: Mapping[str, Sequence[float]] | None, entry_price: float, direction: str) -> float`: Compute Track A soft skew-sizing multiplier strictly clamped in [0.80, 1.15] (fail-safe 1.0).
+  - `resolve_timesfm_outage_multiplier(outage_policy: str | None) -> float`: Resolve sizing multiplier under TimesFM outage; E8 ALWAYS fails closed (0.0).
   - `compute_3frame_composite_score(lp_metrics: Mapping[str, float], joint_metrics: Mapping[str, float], idio_metrics: Mapping[str, float]) -> dict[str, float]`: Fuse Univariate LogPrice, Joint 2D [Stock, US500], and Idiosyncratic Residual metrics.
   - `evaluate_causal_wf_decision() -> tuple[bool, float, str]`: Evaluate strictly causal expanding walk-forward gate & smooth sigmoid multiplier.
   - `evaluate_strategy_timesfm_sizing() -> tuple[float, str] | None`: Evaluate deterministic strategy-aware TimesFM sizing multiplier (returns 0.0 on fail-closed veto).
@@ -8997,6 +8999,8 @@
 #### `macro_regime_grounding.py` - *Strictly causal Macro-Regime & Archetype Grounding Calculator for Macro-Regime Council.*
 - **Path**: [`src/monika/application/analysis/calculators/macro_regime_grounding.py`](src/monika/application/analysis/calculators/macro_regime_grounding.py)
 - **Top-Level Functions**:
+  - `normalize_track_a_archetype(archetype_id: str) -> str`: Normalize Champion Track A archetype identifiers and display aliases.
+  - `evaluate_track_a_archetype_gate() -> tuple[bool, str]`: Enforce Champion Track A archetype whitelist, exclusions, and XAUUSD overlap guard.
   - `classify_council_asset_class(symbol: str) -> Optional[str]`: Map canonical symbol to one of the 5 Macro-Regime Council asset classes, or None.
   - `is_us3_quiet_window_et(ts_utc: datetime) -> bool`: Return True during the [08:55, 09:45] ET US cash open quiet window for US100/US500/US30.
   - `compute_macro_regime_pillars(macro_snapshot: Mapping[str, Any]) -> dict[str, Any]`: Compute 5 deterministic macro pillars + exact TW/RK grounding tags from causal data.
@@ -9122,7 +9126,8 @@
 #### `analyst_brier_ledger.py` - *Rolling empirical Brier ledger & same-model groupthink detector for Debate analysts.*
 - **Path**: [`src/monika/application/analysis/debate/analyst_brier_ledger.py`](src/monika/application/analysis/debate/analyst_brier_ledger.py)
 - **Top-Level Functions**:
-  - `detect_same_model_groupthink(settings: Optional[Mapping[str, Any]]) -> bool`: Return True if bull, bear, and judge roles resolve to an identical primary model.
+  - `assess_debate_groupthink(settings: Optional[Mapping[str, Any]]) -> dict[str, Any]`: Assess exact-model collapse vs shared model-family groupthink and thinking-depth asymmetry.
+  - `detect_same_model_groupthink(settings: Optional[Mapping[str, Any]]) -> bool`: Return True on identical-model or same-family collapse lacking thinking-depth asymmetry.
   - `score_closed_trades_brier(rows: list[ClosedTradeWithAnalysis]) -> dict[str, Any]`: Compute Laplace-shrunk Brier scores for bull/bear advocates and specialists from trade history.
   - `async compute_analyst_brier_snapshot(session: Optional[object]) -> dict[str, Any]`: Fetch closed market-outcome trades and compute shrunken Brier scores + groupthink flag.
   - `inject_brier_context(original_context: Optional[dict[str, Any]], snapshot: Mapping[str, Any]) -> dict[str, Any]`: Non-destructively inject rolling Brier ledger metrics into original_context.
@@ -10207,16 +10212,17 @@
   - `class TradeAction(str, Enum)`
   - `class SpecialistVote`
   - `class CouncilVerdict`
-  - `class SpecialistCouncil`: Coordinates deliberation among 5 domain specialists.
+  - `class SpecialistCouncil`: DEPRECATED shim pending Wave 2C removal of non-owned package/test imports.
     - `__init__(settings: Optional[Dict[str, Any]])`
     - `evaluate(symbol: str, regime: str, bundle_data: Dict[str, Any], ...) -> CouncilVerdict` - *Conduct full council deliberation across all 5 specialist domains.*
     - `summarize_consensus(biases: Dict[str, Any], dealing_range_pos: Optional[float]) -> Dict[str, Any]` - *Expose consensus summary dictionary with synergy_state and formatted_summary.*
-- **Top-Level Functions**:
-  - `format_specialist_consensus_summary(summary: Dict[str, Any]) -> str`: Format human-readable specialist consensus summary highlighting synergy vs crowding.
-  - `compute_specialist_consensus_summary(biases: Dict[str, Any], dealing_range_pos: Optional[float], retail_long_pct: Optional[float], ...) -> Dict[str, Any]`: Compute specialist consensus and institutional synergy classification.
 
 #### `specialist_helpers.py`
 - **Path**: [`src/monika/application/analysis/stages/per_asset/specialist_helpers.py`](src/monika/application/analysis/stages/per_asset/specialist_helpers.py)
+- **Top-Level Functions**:
+  - `format_specialist_consensus_summary(summary: Dict[str, Any]) -> str`: Format human-readable specialist consensus summary highlighting synergy vs crowding.
+  - `compute_specialist_consensus_summary(biases: Dict[str, Any], dealing_range_pos: float | None, retail_long_pct: float | None, ...) -> Dict[str, Any]`: Compute specialist consensus and institutional synergy classification (SSOT helper).
+  - `attach_pretriage_snapshot(symbol: str, raw_bundle_data: Any) -> None`: Attach a typed Stage2Bundle pretriage snapshot onto raw_bundle_data in place.
 
 #### `specialist_pipeline.py`
 - **Path**: [`src/monika/application/analysis/stages/per_asset/specialist_pipeline.py`](src/monika/application/analysis/stages/per_asset/specialist_pipeline.py)
@@ -14187,6 +14193,19 @@
 #### `__init__.py`
 - **Path**: [`src/monika/application/graph/nodes/debate/__init__.py`](src/monika/application/graph/nodes/debate/__init__.py)
 
+#### `_judge_session_helpers.py` - *Helpers for debate_judge_node: limits, fallback, per-call ToolExecutor, lie-detector.*
+- **Path**: [`src/monika/application/graph/nodes/debate/_judge_session_helpers.py`](src/monika/application/graph/nodes/debate/_judge_session_helpers.py)
+- **Classes**:
+  - `class PerCallToolExecutor`: Opens and closes a fresh short DB tx for each tool call (zero tx held over LLM).
+    - `__init__(open_tx: Callable[[], AsyncContextManager[object]], settings: Mapping[str, object], symbol: str)`
+    - `async execute(tool_name: str, tool_input: dict[str, object]) -> object`
+- **Top-Level Functions**:
+  - `enforce_judge_client_limits(client: object, settings: Mapping[str, object]) -> tuple[int, float]`: Ensure Judge max_tokens >= 16384 and per-turn timeout <= 60s.
+  - `is_transient_or_empty_verdict(verdict: object, err: BaseException | None) -> bool`: Return True on 503/overload/timeout errors or missing/empty judge verdicts.
+  - `resolve_judge_fallback_client(settings: Mapping[str, object], get_client_fn: Callable[..., object]) -> object`: Resolve gemini-3.1-flash-lite (High) fallback client for judge 503/empty recovery.
+  - `async load_brier_snapshot_short_tx(open_tx: Callable[[], AsyncContextManager[object]], settings: Mapping[str, object]) -> dict[str, object]`: Load rolling analyst Brier snapshot in a short DB tx closed before LLM calls.
+  - `async run_lie_detector_check(sym: str, verdict: Mapping[str, object], fact_sheet: Mapping[str, object], ...) -> dict[str, object]`: Verify Judge verdict grounding via gemini-decision-2 lie-detector Noul probe.
+
 #### `bear_dissent_node.py`
 - **Path**: [`src/monika/application/graph/nodes/debate/bear_dissent_node.py`](src/monika/application/graph/nodes/debate/bear_dissent_node.py)
 - **Top-Level Functions**:
@@ -14818,6 +14837,17 @@
   - `async evaluate_and_handle_threats(guardian: Any, eligible_pairs: list[tuple[Any, Any]], actions_taken: list[Any]) -> None`: Evaluate Decision Model adverse threat signals (including should_tighten_stop) and apply policy.
   - `async handle_threat_policy(guardian: Any, position: Any, current_price: float, ...) -> None`: Apply defensive SL tightening per scheduler.position_guardian_threat_policy.
 
+#### `_market_data_sync_helpers.py` - *Pure slot, weekend-crypto, subset-filter, and tick-timestamp helpers for MarketDataScheduler.*
+- **Path**: [`src/monika/application/scheduler/_market_data_sync_helpers.py`](src/monika/application/scheduler/_market_data_sync_helpers.py)
+- **Top-Level Functions**:
+  - `is_weekend_crypto_symbol(symbol: str) -> bool`: Return True for 24/7 crypto symbols exempted from weekend market-closed skips.
+  - `quant_d1_sync_slot(now_utc: datetime) -> Optional[tuple[str, str]]`: Return NYSE D1 ingestion window ('premarket', 'open_bar', 'post_close') or None.
+  - `dedupe_symbol_subset(active_universe: Sequence[str], requested_symbols: Optional[Sequence[str]]) -> list[str]`: Return deduplicated target symbols, filtered to `requested_symbols` when provided.
+  - `compute_weekend_sync_targets(target_symbols: Sequence[str]) -> tuple[list[str], list[str], list[str]]`: Partition weekend targets into (combined, crypto_symbols, stale_non_crypto).
+  - `parse_tick_timestamp(raw_time: object, now_utc: datetime) -> tuple[Optional[datetime], bool]`: Parse broker tick timestamp to UTC datetime and flag ticks older than 72h as stale.
+  - `supports_counts_by_pair(fetch_fn: object) -> bool`: Return True if `fetch_fn` accepts `counts_by_pair` or `**kwargs`.
+  - `compute_backoff_minutes(streak: int) -> int`: Return exponential backoff duration in minutes for repeated empty OHLCV fetches.
+
 #### `_news_responder.py` - *Breaking-news reanalysis, Decision Model shock evaluation, and SL-tightening responder helpers.*
 - **Path**: [`src/monika/application/scheduler/_news_responder.py`](src/monika/application/scheduler/_news_responder.py)
 - **Top-Level Functions**:
@@ -15144,7 +15174,7 @@
 - **Classes**:
   - `class MarketDataScheduler`: Background worker untuk sinkronisasi data pasar MT5 berkala.
     - `__init__(settings: dict, mt5_client: Optional[Any], event_bus: Optional[Any])`
-    - `async sync_now(session: Optional[Any]) -> dict` - *Menjalankan sinkronisasi data pasar instan untuk semua simbol dan timeframe aktif.*
+    - `async sync_now(session: Optional[Any], symbols: Optional[Sequence[str]]) -> dict` - *Menjalankan sinkronisasi data pasar instan (opsional subset `symbols`).*
     - `async ensure_deep_history(session: Optional[Any]) -> dict` - *Cold-start auto-bootstrap: ensures sufficient historical data for pattern similarity screening.*
     - `async start() -> None` - *Loop latar belakang untuk sinkronisasi berkala data pasar.*
     - `stop() -> None` - *Menghentikan background scheduler.*

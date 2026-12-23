@@ -140,6 +140,7 @@ class InfrastructureSandboxStorageAdapter(SandboxAndStoragePort):
         values: Sequence[float],
         *,
         horizon: int = 12,
+        allow_statistical_fallback: bool = True,
     ) -> NeuralForecastSummary:
         series = [float(v) for v in values]
         if len(series) < 4:
@@ -162,6 +163,13 @@ class InfrastructureSandboxStorageAdapter(SandboxAndStoragePort):
                 horizon,
             )
         if not isinstance(raw_q, dict):
+            if not allow_statistical_fallback:
+                return NeuralForecastSummary(
+                    available=False,
+                    symbol=symbol,
+                    timeframe=timeframe,
+                    error="sidecar_unavailable",
+                )
             import pandas as pd
 
             target_df = pd.DataFrame({"close": series})

@@ -30,6 +30,25 @@ def get_session() -> AsyncContextManager[Any]:
     return _graph_store().open_tx()
 
 
+def _resolve_target_symbols(
+    state: TradingState,
+    asset_universe: list[str],
+    *,
+    use_state_symbols: bool,
+) -> list[str]:
+    """Resolve active symbol targets respecting weekend crypto exemption."""
+    from monika.application.scheduler._market_data_sync_helpers import is_weekend_crypto_symbol
+    from monika.application.validation.data_validator import is_forex_market_closed
+
+    override = state.get("weekend_symbols_override")
+    if override and len(override) > 0:
+        return list(override)
+    base = list((state.get("symbols") if use_state_symbols else None) or asset_universe)
+    if is_forex_market_closed(clock.now()):
+        return [s for s in base if is_weekend_crypto_symbol(s)]
+    return base
+
+
 async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] = None) -> Dict[str, Any]:
     """
     Node untuk mengambil dan memvalidasi semua data (Scraping, MT5, Indikator).
@@ -162,7 +181,7 @@ async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] 
         summary["data_refresh"] = await refresh_call if inspect.isawaitable(refresh_call) else refresh_call
 
         # Resolve target symbols respecting weekend crypto mode
-        target_symbols = list(state.get("weekend_symbols_override") or state.get("symbols") or scheduler.asset_universe)
+        target_symbols = _resolve_target_symbols(state, scheduler.asset_universe, use_state_symbols=True)
 
         # Step 3: MT5 price fetch
         logger.info(f"[DataNode 3/8] Fetching MT5 price data for {len(target_symbols)} symbols...")
@@ -355,12 +374,7 @@ async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] 
         logger.info("[DataNode 8/8] Validating data freshness and executing active recovery...")
         from monika.application.validation.data_validator import validate_data_freshness
 
-        weekend_symbols_override = state.get("weekend_symbols_override")
-        target_symbols = (
-            weekend_symbols_override
-            if (weekend_symbols_override and len(weekend_symbols_override) > 0)
-            else scheduler.asset_universe
-        )
+        target_symbols = _resolve_target_symbols(state, scheduler.asset_universe, use_state_symbols=False)
         data_quality_cfg = scheduler.settings.get("data_quality", {})
         validation = await validate_data_freshness(
             session,

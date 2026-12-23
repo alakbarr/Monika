@@ -14,8 +14,15 @@ from langchain_core.runnables.config import RunnableConfig
 from monika.application.analysis.debate.adjustment_validator import validate_and_apply_judge_adjustments
 from monika.application.analysis.debate.investment_judge import evaluate_debate, has_degraded_or_parse_error
 from monika.application.analysis.memory.decision_log import DecisionLogger
+from monika.application.graph.nodes.debate._judge_session_helpers import (
+    PerCallToolExecutor,
+    enforce_judge_client_limits,
+    is_transient_or_empty_verdict,
+    load_brier_snapshot_short_tx,
+    resolve_judge_fallback_client,
+    run_lie_detector_check,
+)
 from monika.application.graph.nodes.debate.helpers import (
-    resolve_debate_timeout,
     sync_facade_patches,
 )
 from monika.application.graph.state import TradingState
@@ -100,7 +107,7 @@ async def _run_judge_adjudication_with_retry(
     judge_tool_executor: Any,
     settings: Dict[str, Any],
 ) -> Dict[str, Any]:
-    turn_timeout = resolve_debate_timeout(settings, judge_client)
+    _, turn_timeout = enforce_judge_client_limits(judge_client, settings)
     eval_params = inspect.signature(evaluate_debate).parameters
     accepts_exec = "tool_executor" in eval_params or any(
         p.kind == inspect.Parameter.VAR_KEYWORD for p in eval_params.values()
@@ -109,19 +116,32 @@ async def _run_judge_adjudication_with_retry(
     if accepts_exec:
         eval_kwargs["tool_executor"] = judge_tool_executor
 
+    first_err: Optional[BaseException] = None
+    verdict: Any = None
     try:
         async with asyncio.timeout(turn_timeout):
-            return await evaluate_debate(
+            verdict = await evaluate_debate(
                 judge_client, sym, enriched_context, verified_bull_claim, bear_dissent, **eval_kwargs
             )
     except Exception as judge_err:
-        logger.warning(
-            f"[{sym}] Judge adjudication attempt 1 failed ({judge_err}). Retrying with existing task_role client..."
+        first_err = judge_err
+        logger.warning(f"[{sym}] Judge adjudication attempt 1 failed ({judge_err}).")
+
+    if first_err is None and not is_transient_or_empty_verdict(verdict):
+        return verdict
+
+    retry_client = judge_client
+    if is_transient_or_empty_verdict(verdict, first_err):
+        fb_client = resolve_judge_fallback_client(settings, get_client_for_task)
+        if fb_client is not None:
+            retry_client = fb_client
+            _, turn_timeout = enforce_judge_client_limits(retry_client, settings)
+            logger.warning(f"[{sym}] Auto-falling back Judge to gemini-3.1-flash-lite (High) after 503/empty verdict.")
+
+    async with asyncio.timeout(turn_timeout):
+        return await evaluate_debate(
+            retry_client, sym, enriched_context, verified_bull_claim, bear_dissent, **eval_kwargs
         )
-        async with asyncio.timeout(turn_timeout):
-            return await evaluate_debate(
-                judge_client, sym, enriched_context, verified_bull_claim, bear_dissent, **eval_kwargs
-            )
 
 
 def _apply_desk_risk_veto_or_caution(
@@ -663,19 +683,12 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
     investment_verdicts = dict(state.get("investment_verdicts", {}))
     judge_client = get_client_for_task("debate_judge", settings)
 
-    from monika.application.analysis.debate.analyst_brier_ledger import (
-        compute_analyst_brier_snapshot,
-        inject_brier_context,
-    )
+    from monika.application.analysis.debate.analyst_brier_ledger import inject_brier_context
+    from monika.domain.ports.runtime_ports import resolve_native_decision_client
 
-    opt_session = configurable.get("session") if isinstance(configurable, dict) else None
-    brier_snap = await compute_analyst_brier_snapshot(opt_session, settings=settings)
-
-    judge_tool_executor = configurable.get("tool_executor") if isinstance(configurable, dict) else None
-    if judge_tool_executor is None and opt_session is not None:
-        from monika.application.analysis.tools.tool_executor import ToolExecutor
-
-        judge_tool_executor = ToolExecutor(opt_session, settings)
+    # Short-tx DB Brier snapshot strictly closed before any Judge LLM call runs.
+    brier_snap = await load_brier_snapshot_short_tx(get_session, settings)
+    configured_executor = configurable.get("tool_executor") if isinstance(configurable, dict) else None
 
     semaphore = asyncio.Semaphore(3)
 
@@ -693,6 +706,7 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
 
         fact_sheet = deb.get("fact_sheet") or {}
         enriched_context = inject_brier_context(original_context, brier_snap)
+        sym_executor = configured_executor or PerCallToolExecutor(get_session, settings, sym)
         async with semaphore:
             try:
                 verdict = await _run_judge_adjudication_with_retry(
@@ -703,9 +717,29 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                     bear_dissent,
                     bull_rebuttal,
                     fact_sheet,
-                    judge_tool_executor,
+                    sym_executor,
                     settings,
                 )
+                lie_check = await run_lie_detector_check(
+                    sym, verdict, fact_sheet, settings, resolve_native_decision_client
+                )
+                verdict["lie_detector"] = lie_check
+                if lie_check.get("flagged"):
+                    raw_prob = lie_check.get("deception_prob")
+                    prob = (
+                        float(raw_prob)
+                        if isinstance(raw_prob, (int, float)) and not isinstance(raw_prob, bool)
+                        else 0.0
+                    )
+                    verdict["lie_detector_flagged"] = True
+                    if prob >= 0.90:
+                        verdict["final_decision"] = "avoid"
+                        verdict["risk_multiplier"] = 0.0
+                        verdict["reason"] = f"{verdict.get('reason', '')} [LIE_DETECTOR_VETO: p={prob:.2f}]".strip()
+                    else:
+                        curr_rm = float(verdict.get("risk_multiplier") or verdict.get("recommended_multiplier") or 1.0)
+                        verdict["risk_multiplier"] = min(curr_rm, 0.50)
+                        verdict["reason"] = f"{verdict.get('reason', '')} [LIE_DETECTOR_CAUTION: p={prob:.2f}]".strip()
                 _apply_desk_risk_veto_or_caution(sym, deb, fact_sheet, verdict)
                 return await _persist_and_finalize_single_trade(
                     state,

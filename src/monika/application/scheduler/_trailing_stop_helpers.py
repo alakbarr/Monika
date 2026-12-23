@@ -146,14 +146,17 @@ async def adjust_trail_for_timesfm(
     mode = str(override_cfg.get("mode") or "")
     if override_cfg.get("disable_timesfm_trail") or mode in ("macro_council_fixed_horizon", "equity_intraday_eod"):
         return effective_trail_mult
+    pos_sid = str(getattr(pos, "source_strategy_id", "") or override_cfg.get("strategy_id") or "")
+    d1_strats = (
+        "connors_rsi2_equity",
+        "index_ibs_pullback",
+        "equity_intraday_gap_fade",
+        "equity_gap_fade_bear_short",
+    )
     tf_lookup = (
         "D1"
-        if mode == "equity_sma5_d1"
-        else (
-            "H4"
-            if str(getattr(pos, "source_strategy_id", "") or "") in ("metals_donchian_trend", "crypto_donchian_h4")
-            else "H1"
-        )
+        if (mode == "equity_sma5_d1" or pos_sid in d1_strats)
+        else ("H4" if pos_sid in ("metals_donchian_trend", "crypto_donchian_h4") else "H1")
     )
     try:
         tfm_fc: Any = await store.get_timesfm_volatility_forecast(
@@ -165,9 +168,15 @@ async def adjust_trail_for_timesfm(
         )
         if tfm_fc and not tfm_fc.get("is_fallback", False):
             vr = float(tfm_fc.get("volatility_expansion_ratio", 1.0))
-            if vr >= 1.30:
+            conformal_scale = tfm_fc.get("conformal_width_ratio") or tfm_fc.get("conformal_scale")
+            eff_vr = vr
+            if isinstance(conformal_scale, (int, float)) and not isinstance(conformal_scale, bool):
+                cf = float(conformal_scale)
+                if cf > 0.0:
+                    eff_vr = max(vr, cf)
+            if eff_vr >= 1.30:
                 return round(effective_trail_mult * 1.25, 2)
-            if vr <= 0.75:
+            if eff_vr <= 0.75:
                 return round(effective_trail_mult * 0.80, 2)
     except Exception as exc:
         logger.debug("TrailingStop evaluator volatility regime adjustment skipped: %s", exc)

@@ -201,6 +201,36 @@ class Stage1DataBundler:
                 logger.debug(f"Cross-asset momentum prefetch skipped for {sym}: {exc}")
         return matrix
 
+    @staticmethod
+    async def _fetch_crypto_depth() -> Dict[str, Any]:
+        snap = await fetch_crypto_orderbook_snapshot("BTCUSD")
+        return (
+            {
+                "exchange": snap.exchange,
+                "spread_bps": snap.spread_bps,
+                "imbalance_score": snap.imbalance_score,
+                "bid_liq_usd": snap.bid_liquidity_usd,
+                "ask_liq_usd": snap.ask_liquidity_usd,
+                "slippage": snap.slippage_estimates,
+            }
+            if snap
+            else {"error": "L2 depth unavailable"}
+        )
+
+    async def _fetch_g10_macro_matrix(self, base_eurusd_g10: object) -> Dict[str, Any]:
+        """Build compact G10 macro divergence matrix reusing already-fetched EURUSD payload."""
+        g10_matrix: Dict[str, Any] = {}
+        if isinstance(base_eurusd_g10, dict) and "error" not in base_eurusd_g10:
+            g10_matrix["EURUSD"] = base_eurusd_g10
+        for g10_pair in ("GBPUSD", "USDJPY", "AUDUSD"):
+            try:
+                g_res = await self.executor.execute("get_g10_macro_divergence", {"pair": g10_pair})
+                if isinstance(g_res, dict) and "error" not in g_res:
+                    g10_matrix[g10_pair] = g_res
+            except Exception as g10_exc:
+                logger.debug(f"G10 matrix prefetch skipped for {g10_pair}: {g10_exc}")
+        return g10_matrix
+
     async def prefetch_all_data(self) -> tuple[str, set[str], Dict[str, Any]]:
         """
         Executes standard Stage 1 tools asynchronously and returns:
@@ -214,7 +244,7 @@ class Stage1DataBundler:
             "economic_calendar": self.executor.execute(
                 "get_economic_calendar", {"hours_ahead": 48, "hours_behind": 24}
             ),
-            "news_digest": self.executor.execute("get_news_digest", {"hours_back": 12}),
+            "news_digest": self.executor.execute("get_news_digest", {"hours_back": 12, "max_slice_age_hours": 2.0}),
             "dxy": self.executor.execute("get_dxy", {}),
             "treasury_yields": self.executor.execute("get_treasury_yields", {"days_back": 5}),
             "interest_rates": self.executor.execute("get_interest_rates", {}),
@@ -241,21 +271,6 @@ class Stage1DataBundler:
         }
 
         # Extra parallel zero-browser real-time feeds
-        async def _fetch_crypto_depth():
-            snap = await fetch_crypto_orderbook_snapshot("BTCUSD")
-            return (
-                {
-                    "exchange": snap.exchange,
-                    "spread_bps": snap.spread_bps,
-                    "imbalance_score": snap.imbalance_score,
-                    "bid_liq_usd": snap.bid_liquidity_usd,
-                    "ask_liq_usd": snap.ask_liquidity_usd,
-                    "slippage": snap.slippage_estimates,
-                }
-                if snap
-                else {"error": "L2 depth unavailable"}
-            )
-
         async def _fetch_sovereign_spreads():
             return await get_sovereign_yield_spreads(session=self.session)
 
@@ -278,7 +293,7 @@ class Stage1DataBundler:
             return {"brent_price": price, "is_available": price is not None}
 
         external_coros = {
-            "crypto_l2_depth": _fetch_crypto_depth(),
+            "crypto_l2_depth": self._fetch_crypto_depth(),
             "gold_physical_radar": _fetch_gold_radar(),
             "brent_crude": _fetch_brent_crude(),
         }
@@ -312,6 +327,10 @@ class Stage1DataBundler:
         except Exception as cam_err:
             logger.debug(f"Cross-asset momentum matrix prefetch non-fatal error: {cam_err}")
             bundled_data["cross_asset_momentum"] = {}
+
+        g10_matrix = await self._fetch_g10_macro_matrix(bundled_data.get("g10_macro_divergence"))
+        if g10_matrix:
+            bundled_data["g10_macro_matrix"] = g10_matrix
 
         if is_macro_regime_council_mode(self.settings):
             try:

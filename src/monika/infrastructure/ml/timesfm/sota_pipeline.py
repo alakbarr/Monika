@@ -483,10 +483,11 @@ async def evaluate_equity_candidates_3frame_batch(
 
     eq_cache: Dict[str, pd.Series] = {}
     items: List[Dict[str, Any]] = []
-    meta_plan: List[Tuple[str, str, float, float, float, float, bool]] = []
+    meta_plan: List[Tuple[str, str, float, float, float, float, bool, str]] = []
     for cand in candidates:
         sym = str(cand["symbol"])
         sid = str(cand.get("strategy_id") or "")
+        direction = str(cand.get("direction") or "buy")
         entry_px = float(cand["entry_price"])
         sl_px = float(cand["stop_loss"])
         atr_val = float(cand["atr"])
@@ -541,13 +542,13 @@ async def evaluate_equity_candidates_3frame_batch(
                         "use_linear_detrending": False,
                     }
                 )
-                meta_plan.append((sym, sid, entry_px, sl_px, atr_val, beta, True))
+                meta_plan.append((sym, sid, entry_px, sl_px, atr_val, beta, True, direction))
                 has_bench = True
         if not has_bench:
             items.append(
                 {"context": [float(v) for v in lp_stock], "horizon": horizon_steps, "use_linear_detrending": False}
             )
-            meta_plan.append((sym, sid, entry_px, sl_px, atr_val, 0.0, False))
+            meta_plan.append((sym, sid, entry_px, sl_px, atr_val, 0.0, False, direction))
 
     if not items:
         return {}
@@ -557,7 +558,7 @@ async def evaluate_equity_candidates_3frame_batch(
 
     out_map: Dict[Tuple[str, str], Dict[str, Any]] = {}
     cursor = 0
-    for sym, sid, entry_px, sl_px, atr_val, beta, has_bench in meta_plan:
+    for sym, sid, entry_px, sl_px, atr_val, beta, has_bench, direction in meta_plan:
         lp_q_log = raw_results[cursor]
         if has_bench:
             idio_q_log = raw_results[cursor + 1]
@@ -570,16 +571,16 @@ async def evaluate_equity_candidates_3frame_batch(
             joint_q_px = _delta_log_to_price_quantiles(joint_q_log, lp_s_end, entry_px)
             if lp_q_px is None or idio_q_px is None or joint_q_px is None:
                 continue
-            lp_m = compute_trade_tail_metrics(lp_q_px, entry_px, sl_px, atr_val)
-            idio_m = compute_trade_tail_metrics(idio_q_px, entry_px, sl_px, atr_val)
-            joint_m = compute_trade_tail_metrics(joint_q_px, entry_px, sl_px, atr_val)
+            lp_m = compute_trade_tail_metrics(lp_q_px, entry_px, sl_px, atr_val, direction=direction)
+            idio_m = compute_trade_tail_metrics(idio_q_px, entry_px, sl_px, atr_val, direction=direction)
+            joint_m = compute_trade_tail_metrics(joint_q_px, entry_px, sl_px, atr_val, direction=direction)
         else:
             lp_s_end = float(items[cursor]["context"][-1])
             cursor += 1
             lp_q_px = _delta_log_to_price_quantiles(lp_q_log, lp_s_end, entry_px)
             if lp_q_px is None:
                 continue
-            lp_m = compute_trade_tail_metrics(lp_q_px, entry_px, sl_px, atr_val)
+            lp_m = compute_trade_tail_metrics(lp_q_px, entry_px, sl_px, atr_val, direction=direction)
             idio_m = lp_m
             joint_m = lp_m
         comp = compute_3frame_composite_score(lp_m, joint_m, idio_m)
@@ -633,6 +634,7 @@ async def apply_equity_3frame_gate_and_rerank(
                     {
                         "symbol": sym,
                         "strategy_id": sid,
+                        "direction": str(getattr(cand, "direction", "") or "buy"),
                         "entry_price": float(getattr(cand, "entry_price", 0.0) or 0.0),
                         "stop_loss": float(getattr(cand, "stop_loss", 0.0) or 0.0),
                         "atr": float(meta.get("atr", 0.0) or 0.0),
@@ -653,14 +655,31 @@ async def apply_equity_3frame_gate_and_rerank(
         as_of=now_dt,
     )
     if not frame_map:
-        if mr_cfg.get("fail_closed_on_unavailable", False):
-            fail_closed_routes: List[Tuple[float, float, str, List[Any], float, Any]] = []
-            for rank_sc, conf, sym, cands, ts_v, reg in pending_routes:
-                rem = [c for c in cands if str(getattr(c, "strategy_id", "") or "") not in applicable]
-                if rem:
-                    fail_closed_routes.append((rank_sc, conf, sym, rem, ts_v, reg))
-            return fail_closed_routes
-        return pending_routes
+        from monika.domain.risk.timesfm_math import resolve_timesfm_outage_multiplier
+
+        outage_policy = (
+            "fail_closed"
+            if mr_cfg.get("fail_closed_on_unavailable", False)
+            else str(tfm_cfg.get("outage_policy") or "defensive_scale")
+        )
+        outage_routes: List[Tuple[float, float, str, List[Any], float, Any]] = []
+        for rank_sc, conf, sym, cands, ts_v, reg in pending_routes:
+            rem: List[Any] = []
+            for c in cands:
+                c_sid = str(getattr(c, "strategy_id", "") or "")
+                c_meta = getattr(c, "meta", None)
+                c_vix = c_meta.get("vix") if isinstance(c_meta, dict) else None
+                if c_sid in applicable or c_sid == "equity_gap_fade_bear_short":
+                    om = resolve_timesfm_outage_multiplier(outage_policy, strategy_id=c_sid, vix=c_vix)
+                    if om <= 0.0:
+                        continue
+                    if isinstance(c_meta, dict):
+                        c_meta["timesfm_risk_multiplier"] = om
+                        c_meta["timesfm_outage_policy"] = outage_policy
+                rem.append(c)
+            if rem:
+                outage_routes.append((rank_sc, conf, sym, rem, ts_v, reg))
+        return outage_routes
 
     day_iso = utc_date_iso(now_dt)
     trackers: Dict[str, CausalExpandingScoreTracker] = {}

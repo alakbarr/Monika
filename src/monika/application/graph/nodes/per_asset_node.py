@@ -28,6 +28,86 @@ def get_session() -> AsyncContextManager[Any]:
     return _graph_store().open_tx()
 
 
+async def _build_run_all_kwargs(
+    *,
+    run_all_fn: Any,
+    state: TradingState,
+    configurable: dict[str, Any],
+    trading_cfg: dict[str, Any],
+    symbols_to_analyze: list[str],
+    per_symbol_contexts: dict[str, Any],
+    bypass_prescreen: bool,
+    skip_cooldown: bool,
+) -> dict[str, Any]:
+    run_kwargs: dict[str, Any] = {
+        "session_factory": get_session,
+        "symbols": symbols_to_analyze,
+        "extra_context": f"Market Regime: {state.get('market_regime', 'normal')}",
+        "per_symbol_contexts": per_symbol_contexts,
+        "bypass_prescreen": bypass_prescreen,
+        "skip_cooldown": skip_cooldown,
+        "user_market_intel": state.get("user_market_intel"),
+    }
+    scanner_cfg = trading_cfg.get("scanner", {}) if isinstance(trading_cfg, dict) else {}
+    if not (isinstance(scanner_cfg, dict) and bool(scanner_cfg.get("enabled", False)) and not bypass_prescreen):
+        return run_kwargs
+    from monika.core.risk.sleeve_policy import CORE_QUANT_ISOLATED_STRATEGIES
+
+    async with get_session() as occ_session:
+        open_pos = await _graph_store().list_open_positions(tx=occ_session)
+    quant_occupied = sorted(
+        {
+            str(getattr(p, "symbol", "")).strip().upper()
+            for p in open_pos
+            if str(getattr(p, "source_strategy_id", "") or "").strip().lower() in CORE_QUANT_ISOLATED_STRATEGIES
+            and getattr(p, "symbol", None)
+        }
+    )
+    manual_override = list(
+        configurable.get("manual_override_symbols")
+        or state.get("manual_override_symbols")
+        or scanner_cfg.get("manual_override")
+        or ()
+    )
+    blackout_syms = list(state.get("blackout_symbols") or scanner_cfg.get("blackout_symbols") or ())
+    sig_params = inspect.signature(run_all_fn).parameters
+    accepts_var = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig_params.values())
+    for k, v in (
+        ("enable_scanner", True),
+        ("manual_override_symbols", manual_override),
+        ("blackout_symbols", blackout_syms),
+        ("quant_occupied_symbols", quant_occupied),
+    ):
+        if accepts_var or k in sig_params:
+            run_kwargs[k] = v
+    return run_kwargs
+
+
+async def _invoke_per_asset_run_all(
+    run_all_fn: Any,
+    state: TradingState,
+    configurable: dict[str, Any],
+    trading_cfg: dict[str, Any],
+    symbols_to_analyze: list[str],
+    per_symbol_contexts: dict[str, Any],
+) -> Any:
+    is_ad_hoc = bool(configurable.get("is_ad_hoc") or state.get("summary", {}).get("is_ad_hoc"))
+    is_forced = bool(configurable.get("forced") or configurable.get("force"))
+    bypass = is_ad_hoc or is_forced
+    run_kwargs = await _build_run_all_kwargs(
+        run_all_fn=run_all_fn,
+        state=state,
+        configurable=configurable,
+        trading_cfg=trading_cfg,
+        symbols_to_analyze=symbols_to_analyze,
+        per_symbol_contexts=per_symbol_contexts,
+        bypass_prescreen=bypass,
+        skip_cooldown=bypass,
+    )
+    raw_res = run_all_fn(**run_kwargs)
+    return await raw_res if inspect.isawaitable(raw_res) else raw_res
+
+
 async def per_asset_analysis_node(state: TradingState, config: Optional[RunnableConfig] = None) -> Dict[str, Any]:
     """
     Node untuk menjalankan analisis teknikal dan sentimen per aset (Stage 2).
@@ -147,22 +227,9 @@ async def per_asset_analysis_node(state: TradingState, config: Optional[Runnable
     if per_asset_stage is not None:
         run_all_fn = getattr(per_asset_stage, "run_all", None)
         if callable(run_all_fn):
-            is_ad_hoc = bool(configurable.get("is_ad_hoc") or summary.get("is_ad_hoc"))
-            is_forced = bool(configurable.get("forced") or configurable.get("force"))
-            bypass_prescreen = is_ad_hoc or is_forced
-            skip_cooldown = is_ad_hoc or is_forced
-
-            raw_res = run_all_fn(
-                session_factory=get_session,
-                symbols=symbols_to_analyze,
-                extra_context=f"Market Regime: {state.get('market_regime', 'normal')}",
-                per_symbol_contexts=per_symbol_contexts,
-                bypass_prescreen=bypass_prescreen,
-                skip_cooldown=skip_cooldown,
-                user_market_intel=state.get("user_market_intel"),
+            raw_res = await _invoke_per_asset_run_all(
+                run_all_fn, state, configurable, trading_cfg, symbols_to_analyze, per_symbol_contexts
             )
-            if inspect.isawaitable(raw_res):
-                raw_res = await raw_res
             if isinstance(raw_res, dict):
                 pa_results = raw_res
     else:

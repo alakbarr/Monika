@@ -1736,8 +1736,8 @@ async def test_macro_data_and_market_data_scheduler_full_coverage(ops_ports, mon
     )
     assert mds._get_tier2_quant_symbols() == ["AAPL", "US500"]
     assert mds._quant_d1_sync_slot(datetime(2026, 8, 22, 14, 0, tzinfo=timezone.utc)) is None  # Saturday
-    assert mds._quant_d1_sync_slot(datetime(2026, 8, 19, 13, 45, tzinfo=timezone.utc)) == ("2026-08-19", "open")
-    assert mds._quant_d1_sync_slot(datetime(2026, 8, 19, 20, 15, tzinfo=timezone.utc)) == ("2026-08-19", "close")
+    assert mds._quant_d1_sync_slot(datetime(2026, 8, 19, 13, 45, tzinfo=timezone.utc)) == ("2026-08-19", "open_bar")
+    assert mds._quant_d1_sync_slot(datetime(2026, 8, 19, 20, 15, tzinfo=timezone.utc)) == ("2026-08-19", "post_close")
     assert mds._quant_d1_sync_slot(datetime(2026, 8, 19, 16, 0, tzinfo=timezone.utc)) is None
 
     await mds._sync_lock.acquire()

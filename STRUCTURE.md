@@ -811,6 +811,7 @@ Monika/
 │       │   │   ├── nodes/
 │       │   │   │   ├── debate/
 │       │   │   │   │   ├── __init__.py
+│       │   │   │   │   ├── _judge_session_helpers.py
 │       │   │   │   │   ├── bear_dissent_node.py
 │       │   │   │   │   ├── bull_advocate_node.py
 │       │   │   │   │   ├── debate_judge_node.py
@@ -913,6 +914,7 @@ Monika/
 │       │   │   ├── _graph_cycle_helpers.py
 │       │   │   ├── _graph_cycle_maintenance.py
 │       │   │   ├── _guardian_threat_friday.py
+│       │   │   ├── _market_data_sync_helpers.py
 │       │   │   ├── _news_responder.py
 │       │   │   ├── _news_state_filter.py
 │       │   │   ├── _order_reconciler_helpers.py
@@ -3938,6 +3940,8 @@ Monika/
 │   │   │   ├── test_commit1_calib_lanes.py
 │   │   │   ├── test_commit1_quant_sleeves.py
 │   │   │   ├── test_commit1_safety_locks.py
+│   │   │   ├── test_commit2_ai_debate_tracka.py
+│   │   │   ├── test_commit2_percep_timesfm.py
 │   │   │   ├── test_commit2_quant_wiring_t3.py
 │   │   │   ├── test_data_integrity_app_remediation.py
 │   │   │   ├── test_hitl_mt5_pnl_integrity_regressions.py
@@ -4983,4 +4987,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4484
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4488
