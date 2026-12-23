@@ -139,7 +139,7 @@ Unlike typical trading prompts that rely on hallucinated mental math or subjecti
    4. Maximum stop loss cap ($3.0\times\text{ATR}$ and $\le 1.0\times\text{ADR}$).
    5. Minimum Risk-to-Reward ratio $\ge 1.50$.
    6. Dealing range spatial position & anti-chasing ($pos \le 0.85$ for Buy; $pos \ge 0.15$ for Sell).
-   7. Daily drawdown circuit breaker ($\le 3.0\%$).
+   7. Daily / Weekly drawdown circuit breakers ($\le 4.0\%$ Daily / $\le 10.0\%$ Weekly).
    8. Spread expansion ratio ($\le 2.0\times$ typical spread).
    9. Rollover blackout window exclusion (`21:55-22:15 UTC`).
    10. Tier-1 high-impact news event window exclusion ($\le 15$ mins).

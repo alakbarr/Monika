@@ -57,54 +57,15 @@ Before scoring, classify the setup, deterministic regime telemetry, and speciali
 - **Zero-Arithmetic Bracket Adoption**: When calling `submit_asset_analysis` for `BUY` or `SELL`, pass `adopted_bracket="LONG_OPTION_A"` (for `BUY`) or `adopted_bracket="SHORT_OPTION_B"` (for `SELL`) from the pre-computed `DETERMINISTIC INVARIANT ENGINE` block so verified `entry_condition`, `stop_loss`, and `take_profit` are populated automatically without mental floating-point arithmetic errors.
 - If `entry_allowed == False` (daily range exhausted) $\rightarrow$ Submit `WAIT`.
 
-## MANDATORY CONFLUENCE SCORECARD FORMAT
-Output confluence assessment before calling `submit_asset_analysis`. Choose either **REGIME A (PULLBACK / ZONE RETEST)** or **REGIME B (BREAKOUT / MOMENTUM EXPANSION)**:
+## CONFLUENCE EVALUATION & DIRECT TOOL CALL (ZERO PRE-TOOL TEXT)
+Evaluate confluence internally (0–20 scale: 14 Base Structural + up to 6 Quant/Synergy/Session Bonus; SSOT default threshold `14/20`, ADX < 20 `+1`, ADX > 40 `-1`) and pass all verified factor IDs directly inside `submit_asset_analysis` (`confluence_factors`, `rationale`, `adopted_bracket`).
+**NEVER emit a conversational preamble or a printed `CONFLUENCE SCORECARD` text block before calling `submit_asset_analysis`.**
 
-```text
-CONFLUENCE SCORECARD FOR {symbol}:
-SETUP_TYPE: [PULLBACK_RETEST / BREAKOUT_EXPANSION]
-EXECUTION_ENGINE: [ENGINE_1_POI_RETEST / ENGINE_2_LIQUIDITY_SWEEP]
-
---- CORE STRUCTURAL & MACRO FACTORS (Max 6 pts) ---
-[ ] F1_FUNDAMENTAL_BIAS: Macro brief supports {BUY/SELL}? YES(+2)/NO(0); Contra-Macro Setup (opposes Stage 1 bias when confidence >= 0.55): 0 base points (and -1 if chasing consolidation without Engine 2 sweep) = __
-[ ] F2_DXY_CONFIRMS: DXY momentum confirms direction? YES(+1)/NO(0) = __
-[ ] F3_D1_TREND: D1 & H4 trend aligns with entry? YES(+2)/NO(0) = __
-[ ] F4_RSI_NEUTRAL_OR_MOMENTUM: RSI confirmed (not overbought/oversold for retest, or strong momentum 45-65 for breakout)? YES(+1)/NO(0) = __
-
---- REGIME A: ZONE RETEST / SMC PULLBACK FACTORS (If entering on pullback, capped at 5 pts with zone overlap) ---
-[ ] F5_FVG_PROXIMITY: Entry within 0.5x ATR of unfilled H1/H4 FVG? YES(+2)/NO(0) = __
-[ ] F6_ORDER_BLOCK: Unmitigated H1/H4 OB within 0.5x ATR of entry? YES(+2)/NO(0) = __
-[ ] F7_OTE_ZONE: Entry between Fib 0.618-0.786? YES(+1)/NO(0) = __
-[ ] F8_SR_ZONE: Entry at D1 or H4/H1 S/R zone (within tolerance)? YES(+1)/NO(0) = __
-
---- REGIME B: BREAKOUT / MOMENTUM EXPANSION FACTORS (If entering on breakout, capped at 5 pts) ---
-[ ] F5_BREAKOUT_EXPANSION: Breakout of Donchian channel or key structural high/low? YES(+2)/NO(0) = __
-[ ] F6_VOLUME_EXPANSION: Relative volume RVOL >= 1.2 or volume spike confirmed? YES(+2)/NO(0) = __
-[ ] F7_TREND_CONTINUATION: ADX > 25 and clean continuation impulse formed? YES(+2)/NO(0) = __
-[ ] F8_MOMENTUM_EXPANSION: Candle closing decisively outside recent range? YES(+1)/NO(0) = __
-
---- SHARED CONTEXT & RISK FILTERS (Max 3 pts) ---
-[ ] F9_COT_ALIGNED: COT / Positioning not extreme against trade direction? YES(+1)/NO(0) = __
-[ ] F10_VIX_OK: Asset-aware VIX gate (Indices/Equities/Crypto/Energy: VIX < 20; Safe-Haven Gold/Silver/Major FX: VIX < 35)? YES(+1)/NO(0) = __
-[ ] F11_MICROSTRUCTURE_OK: VPIN < 0.50 or Kyle Lambda low? YES(+1)/NO(0); Toxic VPIN > 0.70: FORCED_SUBTRACT(-1) = __
-
-BASE STRUCTURAL SCORE: __ / 14
-
---- QUANT ALPHA, SYNERGY & EXECUTION BONUSES (0 to +6, Total Scale 0-20) ---
-[ ] UNCROWDED_SYNERGY_BONUS: Technical == Macro with Sentiment uncrowded (`uncrowded_institutional_synergy` or `institutional_contrarian_synergy`)? YES(+2)/NO(0) = __
-[ ] SWEEP_CONFIRMED: get_liquidity_sweep_context confirms structure? YES(+2)/NO(0) = __
-[ ] QUANT_STRATEGY_EDGE: StrategyRegistry confirms alpha signal? YES(+2 core / +1 bonus)/NO(0) = __
-[ ] WORKSPACE_OR_PATTERN: Verified user workspace alignment (+/-2) or historical pattern consensus (+1)? = __
-[ ] RR_RATIO_BONUS: Reward-to-Risk >= min_rr_ratio? YES(+1)/NO(0) = __
-[ ] ADR_TARGET_BONUS: TP inside 40-90% ADR band? YES(+1)/NO(0) = __
-
-SESSION MODIFIER: London Prime Open (08:00-11:00 UTC) or NY-London Overlap (13:00-16:00 UTC)? +1. Off-peak (22:00-00:00 UTC)? 0.
-REGIME MODIFIER: ADX < 20 (ranging)? +1 to threshold. ADX > 40? -1 to threshold.
-
-TOTAL CONFLUENCE SCORE: __ / 20 (Base Score + Synergy/Quant Bonuses + Session Modifier)
-EFFECTIVE THRESHOLD: __ / 20 (Configured `{effective_threshold}`/20 + Dynamic Adjustments on 0-20 Scale)
-DECISION: __ (BUY/SELL if Total Confluence >= Effective Threshold with net R:R >= 1.50 [target 1.55R-2.00R] using adopted_bracket="LONG_OPTION_A" or "SHORT_OPTION_B"; WAIT if sub-threshold, exhausted ADR < 30%, or ADX < 20 directionless chop)
-```
+- **Core Structural & Macro (Max 6 pts)**: `fundamental_bias` (+2), `dxy_confirms` (+1), `d1_trend` (+2), `rsi_neutral` (+1).
+- **Regime A — Zone Retest / Pullback (Max 5 pts)**: `near_fvg` (+2), `near_order_block` (+2), `in_ote_zone` (+1), `near_sr_zone` (+1).
+- **Regime B — Breakout / Momentum (Max 5 pts)**: `breakout_expansion` (+2), `volume_expansion` (+2), `trend_continuation` (+2), `momentum_expansion` (+1).
+- **Shared Context & Risk Filters (Max 3 pts)**: `cot_aligned` (+1), `vix_ok` (+1), `microstructure_ok` (+1; toxic VPIN > 0.70 subtracts -1).
+- **Quant Alpha, Synergy & Execution Bonuses (0 to +6)**: `uncrowded_institutional_synergy` / `institutional_contrarian_synergy` (+2), `liquidity_sweep_confirmed` (+2), `quant_strategy_edge` (+2/+1), `historical_pattern_consensus` (+1), `rr_ratio_bonus` (+1), `adr_target_bonus` (+1), `session_prime` (+1).
 
 `confluence_factors` IDs: `"fundamental_bias"`, `"dxy_confirms"`, `"d1_trend"`, `"rsi_neutral"`, `"near_fvg"`, `"near_order_block"`, `"in_ote_zone"`, `"near_sr_zone"`, `"breakout_expansion"`, `"volume_expansion"`, `"trend_continuation"`, `"momentum_expansion"`, `"cot_aligned"`, `"vix_ok"`, `"post_event_entry"`, `"session_prime"`, `"liquidity_sweep_confirmed"`, `"microstructure_ok"`, `"historical_pattern_consensus"`, `"quant_strategy_edge"`, `"rr_ratio_bonus"`, `"adr_target_bonus"`, `"uncrowded_institutional_synergy"`, `"institutional_contrarian_synergy"`.
 

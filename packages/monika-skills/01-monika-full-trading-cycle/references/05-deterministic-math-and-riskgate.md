@@ -60,6 +60,6 @@ Sebelum order diizinkan untuk dieksekusi, sistem menjalankan 12 pemeriksaan dete
 | 7 | `daily_drawdown_limit` | Total kerugian harian saat ini $< 3.0\%$ dari ekuitas awal. |
 | 8 | `spread_spike_gate` | Spread saat ini $\le 2.0\times$ spread tipikal instrumen. |
 | 9 | `rollover_blackout_window` | Jam saat ini di luar jendela rollover `21:55 - 22:15 UTC`. |
-| 10 | `event_blackout_window` | Tidak berada dalam jendela rilis berita Tier-1 (-15m s/d +30m). |
+| 10 | `event_blackout_window` | Tidak berada dalam jendela rilis berita Tier-1 ($\pm 15\text{m}$). |
 | 11 | `systemic_crisis_gate` | VIX $\le 30.0$ dan HY OAS $< 450\text{ bps}$. |
 | 12 | `stale_data_verified` | Data pasar segar atau penalti ukuran 50% telah diterapkan. |

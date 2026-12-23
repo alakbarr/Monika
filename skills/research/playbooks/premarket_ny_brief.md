@@ -26,6 +26,10 @@ data_capabilities:
 
 ## 3. High-Impact Macro Filters
 - Review US 13:30 UTC releases (NFP, CPI, Retail Sales, Unemployment Claims).
+- Enforce SSOT Tier-1 news blackout (`±15m` around release).
+
+## 4. Verification & Fail-Closed Guard
+- If live DXY, yield, or calendar feeds are missing or stale, declare `NEUTRAL` / `UNKNOWN` — never fabricate consensus or market levels.
 
 ## Verdict Format
 *Verdicts are generated dynamically by MacroPlaybookRunner at runtime based on live market data.*

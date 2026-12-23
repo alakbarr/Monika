@@ -98,7 +98,7 @@
 | 4 | `max_stop_cap` | PASS | SL <= 3.0x ATR and <= 1.0x ADR |
 | 5 | `minimum_rr_ratio` | PASS | R:R = [X.XX] >= 1.50 |
 | 6 | `spatial_dealing_range_anti_chasing`| PASS | pos = [X.XX] within [0.15 .. 0.85] |
-| 7 | `daily_drawdown_limit` | PASS | Current loss = [X.XX]% < 3.00% |
+| 7 | `daily_drawdown_limit` | PASS | Current loss = [X.XX]% < 4.00% |
 | 8 | `spread_spike_gate` | PASS | Spread ratio = [X.XX]x <= 2.0x typical |
 | 9 | `rollover_blackout_window` | PASS | Outside 21:55 - 22:15 UTC |
 | 10 | `event_blackout_window` | PASS | No Tier-1 event in blackout range |

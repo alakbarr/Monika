@@ -442,9 +442,9 @@ def audit_risk_gate(
     else:
         checks_passed.append("spatial_dealing_range_anti_chasing")
 
-    if daily_drawdown_pct >= 3.0:
+    if daily_drawdown_pct >= 4.0:
         checks_failed.append("daily_drawdown_limit")
-        reasons.append(f"Daily drawdown limit breached ({daily_drawdown_pct:.2f}% >= 3.00%)")
+        reasons.append(f"Daily drawdown limit breached ({daily_drawdown_pct:.2f}% >= 4.00%)")
     else:
         checks_passed.append("daily_drawdown_limit")
 

@@ -55,6 +55,7 @@ class TradingSkillLinter:
     """Linter enforcing institutional production hygiene on trading skills."""
 
     MAX_DESCRIPTION_CHARS: int = 80
+    IDEAL_TIER2_SKILL_CHARS: int = 10000
     MAX_SKILL_CHARS: int = 25000
     MIN_SKILL_CHARS: int = 50
 
@@ -80,6 +81,37 @@ class TradingSkillLinter:
                     rule="MAX_LENGTH",
                     severity="WARNING",
                     message=f"Skill content ({len(content)} chars) exceeds recommended budget ({self.MAX_SKILL_CHARS} chars).",
+                )
+            )
+        elif filename.lower() == "skill.md" and len(content) > self.IDEAL_TIER2_SKILL_CHARS:
+            issues.append(
+                LintIssue(
+                    file=filename,
+                    rule="IDEAL_TIER2_BUDGET",
+                    severity="WARNING",
+                    message=(
+                        f"SKILL.md ({len(content)} chars) exceeds progressive disclosure target "
+                        f"({self.IDEAL_TIER2_SKILL_CHARS} chars); move encyclopedic tables to references/."
+                    ),
+                )
+            )
+
+        if re.search(r"output\s+confluence\s+assessment\s+before\s+calling", content, re.IGNORECASE):
+            issues.append(
+                LintIssue(
+                    file=filename,
+                    rule="PRE_TOOL_SCORECARD_TEXT",
+                    severity="WARNING",
+                    message="Skill instructs emitting pre-tool structured scorecard text before calling a tool.",
+                )
+            )
+        if re.search(r"15\.0%\s+weekly\s+drawdown|30\s+minutes\s+before\s+or\s+after", content, re.IGNORECASE):
+            issues.append(
+                LintIssue(
+                    file=filename,
+                    rule="SSOT_RISK_DRIFT",
+                    severity="WARNING",
+                    message="Skill contains legacy risk constant (use SSOT: 4.0% Daily / 10.0% Weekly DD, ±15m blackout).",
                 )
             )
 

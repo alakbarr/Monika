@@ -23,6 +23,9 @@ data_capabilities:
 ## 3. Weekly Structural Bias
 - Define directional macro biases for the subsequent trading week.
 
+## 4. Verification & Fail-Closed Guard
+- If latest CFTC COT or sovereign yield-spread feeds are missing or stale (> 8 days old), declare `NEUTRAL` / `UNKNOWN` — never interpolate or fabricate positioning percentiles.
+
 ## Verdict Format
 *Verdicts are generated dynamically by MacroPlaybookRunner at runtime based on live market data.*
 *Each verdict line MUST follow: `- {SYMBOL}: {BIAS} - {justification with concrete data points}`*

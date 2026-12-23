@@ -4088,6 +4088,7 @@ Monika/
 │   │   │   │   ├── test_async_locks.py
 │   │   │   │   ├── test_async_session_lock.py
 │   │   │   │   ├── test_async_tasks.py
+│   │   │   │   ├── test_commit4_decision_rubrics.py
 │   │   │   │   ├── test_decision_ensemble_and_calibrator.py
 │   │   │   │   ├── test_decision_schema_invariance.py
 │   │   │   │   ├── test_decision_v2_milestone1.py
@@ -5027,4 +5028,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4527
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4528

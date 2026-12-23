@@ -41,7 +41,7 @@
 | 4 | `max_stop_cap` | SL <= 3.0x ATR and <= 1.0x ADR | [PASS / FAIL] | Cap respected |
 | 5 | `minimum_rr_ratio` | R:R >= 1.50 | [PASS / FAIL] | Exact R:R = [X.XX] |
 | 6 | `spatial_dealing_range_anti_chasing`| pos in [0.15 .. 0.85] | [PASS / FAIL] | pos = [X.XXXX] |
-| 7 | `daily_drawdown_limit` | Daily drawdown < 3.00% | [PASS / FAIL] | Loss = [X.XX]% |
+| 7 | `daily_drawdown_limit` | Daily drawdown < 4.00% (Weekly < 10.00%) | [PASS / FAIL] | Loss = [X.XX]% |
 | 8 | `spread_spike_gate` | Spread ratio <= 2.0x typical | [PASS / FAIL] | Ratio = [X.XX]x |
 | 9 | `rollover_blackout_window` | Outside 21:55 - 22:15 UTC | [PASS / FAIL] | Checked against clock |
 | 10 | `event_blackout_window` | No Tier-1 event in window | [PASS / FAIL] | Calendar verified |

@@ -70,10 +70,10 @@ Sebelum order diizinkan untuk dieksekusi, sistem menjalankan 12 pemeriksaan dete
 | 4 | `max_stop_cap` | Jarak SL $\le 3.0\times\text{ATR}$ dan $\le 1.0\times\text{ADR}$. |
 | 5 | `minimum_rr_ratio` | Rasio R:R terhitung $\ge 1.50$. |
 | 6 | `spatial_dealing_range_anti_chasing` | Dilarang Buy jika $pos > 0.85$; dilarang Sell jika $pos < 0.15$. |
-| 7 | `daily_drawdown_limit` | Total kerugian harian saat ini $< 3.0\%$ dari ekuitas awal. |
+| 7 | `daily_drawdown_limit` | Total kerugian harian saat ini $< 4.0\%$ dari ekuitas awal (dan mingguan $< 10.0\%$). |
 | 8 | `spread_spike_gate` | Spread saat ini $\le 2.0\times$ spread tipikal instrumen. |
 | 9 | `rollover_blackout_window` | Jam saat ini di luar jendela rollover `21:55 - 22:15 UTC`. |
-| 10 | `event_blackout_window` | Tidak berada dalam jendela rilis berita Tier-1 (-15m s/d +30m). |
+| 10 | `event_blackout_window` | Tidak berada dalam jendela rilis berita Tier-1 ($\pm 15\text{m}$). |
 | 11 | `systemic_crisis_gate` | VIX $\le 30.0$ dan HY OAS $< 450\text{ bps}$. |
 | 12 | `stale_data_verified` | Data pasar segar atau penalti ukuran 50% telah diterapkan. |
 

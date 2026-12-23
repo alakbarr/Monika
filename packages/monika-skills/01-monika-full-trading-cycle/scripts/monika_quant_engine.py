@@ -274,8 +274,8 @@ def validate_telemetry(
             if ev_dt.tzinfo is None:
                 ev_dt = ev_dt.replace(tzinfo=UTC)
             event_delta_mins = (ev_dt - now).total_seconds() / 60.0
-            # 30 mins before, 15 mins after
-            if -15.0 <= event_delta_mins <= 30.0:
+            # SSOT Tier-1 news blackout: ±15 minutes before/after release
+            if -15.0 <= event_delta_mins <= 15.0:
                 event_blackout = True
                 reasons.append(f"High-impact event in progress (~{event_delta_mins:.0f}m away)")
         except Exception as e:
@@ -1242,10 +1242,10 @@ def audit_risk_gate(
     else:
         checks_passed.append("spatial_dealing_range_anti_chasing")
 
-    # 7. Daily Drawdown Limit (<= 3.0%)
-    if daily_drawdown_pct >= 3.0:
+    # 7. Daily Drawdown Limit (<= 4.0% SSOT)
+    if daily_drawdown_pct >= 4.0:
         checks_failed.append("daily_drawdown_limit")
-        reasons.append(f"Daily drawdown limit breached ({daily_drawdown_pct:.2f}% >= 3.00%)")
+        reasons.append(f"Daily drawdown limit breached ({daily_drawdown_pct:.2f}% >= 4.00%)")
     else:
         checks_passed.append("daily_drawdown_limit")
 
