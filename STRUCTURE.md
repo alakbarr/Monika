@@ -609,6 +609,7 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── _d1_session_helpers.py
 │       │   │   ├── _london_gold_outcome.py
+│       │   │   ├── _rust_batch_helpers.py
 │       │   │   ├── alpha_validation.py
 │       │   │   ├── batch_scenario_runner.py
 │       │   │   ├── benchmark_tracker.py
@@ -2052,6 +2053,7 @@ Monika/
 │       │   │   │   ├── orchestration.py
 │       │   │   │   ├── remote_nodes.py
 │       │   │   │   ├── runtime_stores.py
+│       │   │   │   ├── strategy_catalog.py
 │       │   │   │   ├── system.py
 │       │   │   │   ├── trading.py
 │       │   │   │   └── workspace.py
@@ -2070,6 +2072,7 @@ Monika/
 │       │   │   │   │   ├── 0011_unify_runtime_stores.py
 │       │   │   │   │   ├── 0012_autonomous_orchestration_control_plane.py
 │       │   │   │   │   ├── 0013_trade_close_outbox.py
+│       │   │   │   │   ├── 0014_strategy_catalog_and_trials_ledger.py
 │       │   │   │   │   └── __init__.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── env.py
@@ -3968,6 +3971,7 @@ Monika/
 │   │   │   ├── test_commit3_outbox_7paths.py
 │   │   │   ├── test_commit4_pit_bug13.py
 │   │   │   ├── test_data_integrity_app_remediation.py
+│   │   │   ├── test_gap_closure_end_to_end_wiring.py
 │   │   │   ├── test_hitl_mt5_pnl_integrity_regressions.py
 │   │   │   ├── test_incident_2026_12_09_regressions.py
 │   │   │   ├── test_key_mismatch_regressions.py
@@ -5020,4 +5024,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4520
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4524

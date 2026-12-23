@@ -11,18 +11,47 @@ from monika.infrastructure.providers.base_provider import _flatten_system_prompt
 from monika.infrastructure.providers.gemini_protocol import _sanitize_schema_for_gemini
 
 
+def is_gemma_model(model_name: Any) -> bool:
+    """Return True when the resolved model identifier belongs to the Gemma family."""
+    return "gemma" in str(model_name or "").strip().lower()
+
+
+def should_omit_sampling_params(model_name: Any) -> bool:
+    """Return True for Gemini 3.x/4.x and Gemma 4 families where custom temperature degrades reasoning."""
+    resolved = str(model_name or "").strip().lower()
+    if is_gemma_model(resolved):
+        return True
+    return any(tok in resolved for tok in ("3.", "3-", "4.", "4-", "argon", "carbon", "helium", "neon", "hydrogen"))
+
+
+def _is_batch_array_schema(response_schema: Optional[dict[str, Any]]) -> bool:
+    """Return True when a JSON schema represents a root array or an object wrapping an items array."""
+    if not isinstance(response_schema, dict):
+        return False
+    if str(response_schema.get("type", "")).upper() == "ARRAY":
+        return True
+    props = response_schema.get("properties")
+    if isinstance(props, dict):
+        items_prop = props.get("items")
+        if isinstance(items_prop, dict) and str(items_prop.get("type", "")).upper() == "ARRAY":
+            return True
+    return False
+
+
 def build_thinking_config(
     provider_obj: Any,
     eff_max_tokens: Optional[int] = None,
     thinking_level_override: Optional[str] = None,
     thinking_budget_override: Optional[int] = None,
 ) -> Optional[dict[str, Any]]:
-    """Build model-compatible Gemini thinkingConfig for 2.5 vs 3.x/4.x series."""
+    """Build model-compatible Gemini thinkingConfig for 2.5 vs 3.x/4.x series (excluding Gemma)."""
     resolved = str(getattr(provider_obj, "resolved_model", None) or provider_obj.model).lower()
+    if is_gemma_model(resolved):
+        return None
     eff_level = thinking_level_override if thinking_level_override is not None else provider_obj.thinking_level
     is_thinking_off = str(eff_level or "none").lower() in ("none", "off")
 
-    if not any(k in resolved for k in ("2.5", "3.", "3-", "4.", "4-", "argon")):
+    if not any(k in resolved for k in ("2.5", "3.", "3-", "4.", "4-", "argon", "carbon", "helium", "neon")):
         return None
 
     if "2.5" in resolved:
@@ -126,7 +155,18 @@ def build_generate_payload(
         else (system, "")
     )
     flat_sys = _flatten_system_prompt(static_sys)
+    resolved_model = str(getattr(provider_obj, "resolved_model", None) or provider_obj.model).lower()
+    gemma_model = is_gemma_model(resolved_model)
+    use_gemma_prompted_json = bool(response_schema and gemma_model)
+
     actual_prompt = f"{prompt}\n\n{dynamic_sys}" if dynamic_sys else prompt
+    if use_gemma_prompted_json:
+        compact_schema = json.dumps(_sanitize_schema_for_gemini(response_schema or {}), ensure_ascii=False)
+        actual_prompt = (
+            f"{actual_prompt}\n\n<json_output_format>\n"
+            f"Return ONLY valid JSON matching this schema (no markdown commentary outside JSON):\n"
+            f"{compact_schema}\n</json_output_format>"
+        )
     user_parts: list[dict[str, Any]] = _blocks_to_gemini_parts(blocks) if blocks else []
     if actual_prompt or not user_parts:
         user_parts.append({"text": actual_prompt})
@@ -159,11 +199,17 @@ def build_generate_payload(
         min_answer_headroom=2048 if response_schema else 4096,
         max_tokens_includes_thinking=bool(is_max_tokens_headroom_resolved() and has_explicit_max),
     )
+    if gemma_model:
+        min_gemma_tok = 16384 if _is_batch_array_schema(response_schema) else 8192
+        eff_max_tokens = max(eff_max_tokens, min_gemma_tok)
     eff_max_tokens = min(eff_max_tokens, 65536)
-    eff_temp = temperature if temperature is not None else provider_obj.default_temperature
+    gen_cfg: dict[str, Any] = {"maxOutputTokens": eff_max_tokens}
+    if not should_omit_sampling_params(resolved_model):
+        eff_temp = temperature if temperature is not None else provider_obj.default_temperature
+        gen_cfg["temperature"] = eff_temp
     payload: dict[str, Any] = {
         "contents": contents,
-        "generationConfig": {"maxOutputTokens": eff_max_tokens, "temperature": eff_temp},
+        "generationConfig": gen_cfg,
     }
     thinking_cfg = provider_obj._build_thinking_config(
         eff_max_tokens=eff_max_tokens,
@@ -173,7 +219,7 @@ def build_generate_payload(
         payload["generationConfig"]["thinkingConfig"] = thinking_cfg
     if flat_sys:
         payload["systemInstruction"] = {"parts": [{"text": flat_sys}]}
-    if response_schema:
+    if response_schema and not use_gemma_prompted_json:
         payload["generationConfig"]["responseMimeType"] = "application/json"
         payload["generationConfig"]["responseSchema"] = _sanitize_schema_for_gemini(response_schema)
     return payload, eff_max_tokens
@@ -323,7 +369,13 @@ def messages_to_gemini_contents(messages: list[Any], dynamic_note: str) -> list[
                     gc["parts"] = user_parts
                     break
         if not injected and gemini_contents:
-            gemini_contents[-1]["parts"] = list(gemini_contents[-1].get("parts", [])) + [{"text": dynamic_note}]
+            if gemini_contents[-1].get("role") == "model":
+                gemini_contents.append({"role": "user", "parts": [{"text": dynamic_note}]})
+            else:
+                gemini_contents[-1]["parts"] = list(gemini_contents[-1].get("parts", [])) + [{"text": dynamic_note}]
+
+    if gemini_contents and gemini_contents[-1].get("role") == "model":
+        gemini_contents.append({"role": "user", "parts": [{"text": "Continue."}]})
 
     return gemini_contents
 
@@ -398,11 +450,17 @@ def build_tool_agent_payload(
         if gem_caps is not DEFAULT_CAPABILITIES and gem_caps.max_output_tokens
         else 65536
     )
+    resolved_model = str(getattr(provider_obj, "resolved_model", None) or provider_obj.model).lower()
+    if is_gemma_model(resolved_model):
+        eff_max_tokens = max(eff_max_tokens, 8192)
     eff_max_tokens = min(eff_max_tokens, model_cap)
 
+    gen_cfg: dict[str, Any] = {"maxOutputTokens": eff_max_tokens}
+    if not should_omit_sampling_params(resolved_model):
+        gen_cfg["temperature"] = eff_temperature
     payload: dict[str, Any] = {
         "contents": gemini_contents,
-        "generationConfig": {"temperature": eff_temperature, "maxOutputTokens": eff_max_tokens},
+        "generationConfig": gen_cfg,
     }
     thinking_cfg = provider_obj._build_thinking_config(
         eff_max_tokens=eff_max_tokens,
@@ -444,6 +502,8 @@ __all__ = [
     "build_generate_payload",
     "build_thinking_config",
     "build_tool_agent_payload",
+    "is_gemma_model",
     "messages_to_gemini_contents",
     "resolve_recovery_max_tokens",
+    "should_omit_sampling_params",
 ]

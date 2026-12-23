@@ -984,10 +984,8 @@ llm:
       per_model_timeout_seconds: 1020.0
       max_wall_clock_seconds: 780.0
       thinking: medium
-      thinking_budget: 4096
       max_tokens: 8192
       max_tool_turns: 12
-      temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
       fallback_2: gemini-3.8-flash
       fallback_3: openrouter/free
@@ -1017,10 +1015,8 @@ llm:
       per_model_timeout_seconds: 720.0
       max_wall_clock_seconds: 480.0
       thinking: medium
-      thinking_budget: 4096
       max_tokens: 8192
       max_tool_turns: 15
-      temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
       fallback_2: openrouter/free
     stage2_per_asset_secondary:

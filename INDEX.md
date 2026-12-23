@@ -13188,6 +13188,12 @@
   - `evaluate_d1_atr_trail_bars(evaluator: Any) -> Optional[dict[str, Any]]`: Replay closed D1 bars with pessimistic SL-first, Chandelier ATR14 trail, and hold expiry.
   - `step_equity_sma5_d1_bar() -> tuple[float, int, Optional[str]]`: Advance one closed D1 bar for equity_sma5_d1 exit, returning (new_sl, days_held, exit_reason).
 
+#### `_rust_batch_helpers.py` - *Rust-accelerated batch trade outcome evaluation and multi-asset bar alignment helpers (D14).*
+- **Path**: [`src/monika/application/backtest/_rust_batch_helpers.py`](src/monika/application/backtest/_rust_batch_helpers.py)
+- **Top-Level Functions**:
+  - `align_multi_asset_bars_rust(ts_series: Sequence[Sequence[int] | np.ndarray]) -> tuple[np.ndarray, np.ndarray] | None`: K-way merge sorted int64 timestamps into `(union_grid, idx_map)` via Rust `align_multi_asset_i64`.
+  - `batch_evaluate_outcomes_rust() -> list[dict[str, Any]] | None`: Run batch zero-lookahead forward intra-bar outcome simulation via Rust `sim_batch_trade_outcomes_f64`.
+
 #### `alpha_validation.py` - *Alpha validation metrics for post-backtest and walk-forward validation.*
 - **Path**: [`src/monika/application/backtest/alpha_validation.py`](src/monika/application/backtest/alpha_validation.py)
 - **Classes**:
@@ -18932,6 +18938,12 @@
   - `class SubagentRun(Base)`: Execution lifecycle tracking for spawned subagents.
   - `class WebhookNonce(Base)`: Durable anti-replay webhook nonce ledger.
 
+#### `strategy_catalog.py` - *SQLAlchemy ORM models for persistent V5 Quant+AI Strategy Catalog and Welford N_trials Ledger.*
+- **Path**: [`src/monika/infrastructure/database/domain_models/strategy_catalog.py`](src/monika/infrastructure/database/domain_models/strategy_catalog.py)
+- **Classes**:
+  - `class DiscoveryTrialsLedger(Base)`: Persistent Welford cross-trial Sharpe Ratio variance ledger per strategy family.
+  - `class StrategyCatalog(Base)`: Persistent 7-state Quant+AI strategy catalog with regime fingerprints & SPRT state.
+
 #### `system.py` - *System, session lineage, telemetry, scheduler, and operational state models.*
 - **Path**: [`src/monika/infrastructure/database/domain_models/system.py`](src/monika/infrastructure/database/domain_models/system.py)
 - **Classes**:
@@ -19095,6 +19107,12 @@
 - **Top-Level Functions**:
   - `upgrade() -> None`: Create trade_close_outbox table and indexes idempotently.
   - `downgrade() -> None`: Drop trade_close_outbox indexes and table idempotently.
+
+#### `0014_strategy_catalog_and_trials_ledger.py` - *Add discovery_trials_ledger and strategy_catalog tables for persistent Quant+AI catalog.*
+- **Path**: [`src/monika/infrastructure/database/migrations/versions/0014_strategy_catalog_and_trials_ledger.py`](src/monika/infrastructure/database/migrations/versions/0014_strategy_catalog_and_trials_ledger.py)
+- **Top-Level Functions**:
+  - `upgrade() -> None`: Create discovery_trials_ledger and strategy_catalog tables idempotently.
+  - `downgrade() -> None`: Drop strategy_catalog indexes/table and discovery_trials_ledger idempotently.
 
 ### Folder: `src/monika/infrastructure/database/repositories` <a id="folder-srcmonikainfrastructuredatabaserepositories"></a>
 
@@ -21885,7 +21903,9 @@
 #### `request_builder.py` - *Gemini payload construction, thinkingConfig builders, and multi-turn wire conversion.*
 - **Path**: [`src/monika/infrastructure/providers/gemini/request_builder.py`](src/monika/infrastructure/providers/gemini/request_builder.py)
 - **Top-Level Functions**:
-  - `build_thinking_config(provider_obj: Any, eff_max_tokens: Optional[int], thinking_level_override: Optional[str], ...) -> Optional[dict[str, Any]]`: Build model-compatible Gemini thinkingConfig for 2.5 vs 3.x/4.x series.
+  - `is_gemma_model(model_name: Any) -> bool`: Return True when the resolved model identifier belongs to the Gemma family.
+  - `should_omit_sampling_params(model_name: Any) -> bool`: Return True for Gemini 3.x/4.x and Gemma 4 families where custom temperature degrades reasoning.
+  - `build_thinking_config(provider_obj: Any, eff_max_tokens: Optional[int], thinking_level_override: Optional[str], ...) -> Optional[dict[str, Any]]`: Build model-compatible Gemini thinkingConfig for 2.5 vs 3.x/4.x series (excluding Gemma).
   - `resolve_recovery_max_tokens(provider_obj: Any, requested_max: Optional[int], is_v25: bool) -> int`: Compute bounded recovery output tokens on MAX_TOKENS truncation without exceeding model caps.
   - `build_generate_payload(provider_obj: Any, prompt: str, system: Any, ...) -> tuple[dict[str, Any], int]`: Assemble Gemini generate / generateContent JSON payload and resolved token cap.
   - `messages_to_gemini_contents(messages: list[Any], dynamic_note: str) -> list[dict[str, Any]]`: Convert OpenAI/Anthropic canonical messages into Gemini contents parts preserving thought signatures.

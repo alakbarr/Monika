@@ -49,10 +49,18 @@ def _is_valid_multimodal_blocks(value: Any) -> bool:
     ):
         return False
     for item in value:
-        if item.get("type") == "image" and "resolution" in item and item["resolution"] is not None:
+        item_type = str(item.get("type") or "").strip().lower()
+        if "resolution" in item and item["resolution"] is not None:
             res = str(item["resolution"]).strip().lower()
-            if res not in ("low", "medium", "high"):
-                raise ValueError(f"Unsupported image resolution '{item['resolution']}'; expected low/medium/high.")
+            if item_type == "image":
+                if res not in ("low", "medium", "high", "ultra_high"):
+                    raise ValueError(
+                        f"Unsupported image resolution '{item['resolution']}'; expected low/medium/high/ultra_high."
+                    )
+            elif res == "ultra_high":
+                raise ValueError(
+                    f"Unsupported resolution 'ultra_high' for media type '{item_type}'; ultra_high is image-only."
+                )
     return True
 
 
