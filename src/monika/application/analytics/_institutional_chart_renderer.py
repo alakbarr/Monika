@@ -258,6 +258,10 @@ def _extract_zone_direction(item: dict[str, Any], default: str = "bullish") -> s
     return "bullish"
 
 
+def _fmt_tick(val: object, fmt: str) -> str:
+    return pd.Timestamp(str(val)).strftime(fmt)
+
+
 def generate_institutional_smc_chart(
     ohlcv_rows: list[dict] | pd.DataFrame | None,
     symbol: str,
@@ -640,7 +644,7 @@ def generate_institutional_smc_chart(
         tick_idxs = [int(round(v)) for v in np.linspace(0, n_bars - 1, 6)]
         fmt = "%Y-%m-%d" if timeframe.upper() in ("D1", "W1") else "%m-%d %H:%M"
         bottom_ax.set_xticks(tick_idxs)
-        bottom_ax.set_xticklabels([raw_naive[i].strftime(fmt) for i in tick_idxs], rotation=0, ha="center")
+        bottom_ax.set_xticklabels([_fmt_tick(raw_naive[i], fmt) for i in tick_idxs], rotation=0, ha="center")
 
     manifest: dict[str, Any] = {
         "symbol": symbol,

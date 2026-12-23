@@ -511,7 +511,8 @@ class TimesFMEngine:
         if not contexts or model is None:
             return []
         if hasattr(model, "predict_batch") and callable(model.predict_batch):
-            return list(model.predict_batch(contexts=contexts, horizon=int(horizon), return_quantiles=True))
+            batch_out: Any = model.predict_batch(contexts=contexts, horizon=int(horizon), return_quantiles=True)
+            return list(batch_out)
         return [model.predict(context=ctx, horizon=int(horizon), return_quantiles=True) for ctx in contexts]
 
     async def generate_and_store_universe_forecasts(

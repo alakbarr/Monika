@@ -244,7 +244,7 @@ class MacroPreprocessor:
                 task_role="cot_precompute",
                 client=self.client,
                 settings=getattr(self, "settings", None),
-                force_anchor_for_capable=True,
+                force_anchor_for_capable=False,
             )
             narrative = await self.client.generate_content(
                 system_prompt=padded_sys,

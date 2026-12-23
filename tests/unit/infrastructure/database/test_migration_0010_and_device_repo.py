@@ -56,8 +56,8 @@ def test_migration_0010_sqlite_roundtrip_idempotency_and_offline_sql(tmp_path: P
         expected = {"paired_devices", "pairing_challenges", "account_execution_leases", "onboarding_state"}
         assert expected.issubset(tables)
         assert "alembic_version" in tables
-        # Verify Total ORM table parity (91 + 10 runtime stores in 0011 + 5 orchestration in 0012 + 1 outbox in 0013 = 107 tables)
-        assert len(Base.metadata.tables) == 107
+        # Verify Total ORM table parity (91 + 10 in 0011 + 5 in 0012 + 1 in 0013 + 2 in 0014 = 109 tables)
+        assert len(Base.metadata.tables) == 109
         assert expected.issubset(set(Base.metadata.tables.keys()))
 
         # Verify zero role column on paired_devices (binary single-owner)

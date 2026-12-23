@@ -972,7 +972,6 @@ llm:
         openai_compatible: none
       max_tokens: 2048
       max_tool_turns: 1
-      temperature: 0.0
       fallback_1: gemini-decision-1
       fallback_2: opencode/jev-1.13-free
       fallback_3: openrouter/google/gemini-decision-2
@@ -997,7 +996,6 @@ llm:
       thinking: high
       max_tokens: 16384
       max_tool_turns: 15
-      temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
       fallback_2: gemini-3.8-flash
       fallback_3: openrouter/free
@@ -1006,7 +1004,6 @@ llm:
       provider: gemini
       thinking: low
       max_tokens: 4096
-      temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
       fallback_2: openrouter/free
     stage2_per_asset_primary:
@@ -1027,7 +1024,6 @@ llm:
       thinking: high
       max_tokens: 16384
       max_tool_turns: 12
-      temperature: 0.0
       fallback_1: gemini-3.5-flash-lite
       fallback_2: openrouter/free
     stage2_session_trigger:  # Gated by trading.schedule.session_trigger_enabled + NewsWatcher/PostReleaseAnalyzer
@@ -1038,7 +1034,6 @@ llm:
       thinking: low
       max_tokens: 8192
       max_tool_turns: 4
-      temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
       fallback_2: openrouter/free
     stage2_prescreen:
@@ -1046,7 +1041,6 @@ llm:
       max_wall_clock_seconds: 30.0
       thinking: none
       max_tokens: 2048
-      temperature: 0.0
       fallback_1: gemini-decision-1
       fallback_2: opencode/jev-1.13-free
       fallback_3: gemini-3.5-flash-lite
@@ -1058,7 +1052,6 @@ llm:
       max_wall_clock_seconds: 300.0
       thinking: high
       max_tokens: 16384
-      temperature: 0.2
       fallback_1: gemini-3.5-flash-lite
       fallback_2: gemini-3.8-flash
       fallback_3: openrouter/free
@@ -1069,7 +1062,6 @@ llm:
       max_wall_clock_seconds: 300.0
       thinking: high
       max_tokens: 16384
-      temperature: 0.2
       fallback_1: gemini-3.1-flash-lite
       fallback_2: gemini-3.8-flash
       fallback_3: openrouter/free
@@ -1081,7 +1073,6 @@ llm:
       max_wall_clock_seconds: 540.0
       thinking: high
       max_tokens: 16384
-      temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
       fallback_2: gemini-3.8-flash
       fallback_3: openrouter/free
@@ -1097,7 +1088,6 @@ llm:
         ollama: low
         openai_compatible: low
       max_tokens: 4096
-      temperature: 0.0
       fallback_1: gemini-decision-1
       fallback_2: opencode/jev-1.13-free
       fallback_3: openrouter/google/gemini-decision-2
@@ -1117,7 +1107,6 @@ llm:
         ollama: none
         openai_compatible: none
       max_tokens: 4096
-      temperature: 0.0
       fallback_1: gemini-decision-1
       fallback_2: opencode/jev-1.13-free
       fallback_3: openrouter/google/gemini-decision-2
@@ -1129,7 +1118,6 @@ llm:
       primary: gemini-decision-2
       max_wall_clock_seconds: 30.0
       max_tokens: 1024
-      temperature: 0.0
       fallback_1: gemini-decision-1
       fallback_2: opencode/jev-1.13-free
       fallback_3: openrouter/google/gemini-decision-2
@@ -1141,7 +1129,6 @@ llm:
       primary: gemini-decision-2
       max_wall_clock_seconds: 30.0
       max_tokens: 1024
-      temperature: 0.0
       fallback_1: gemini-decision-1
       fallback_2: opencode/jev-1.13-free
       fallback_3: openrouter/google/gemini-decision-2
@@ -1153,7 +1140,6 @@ llm:
       primary: gemini-decision-2
       max_wall_clock_seconds: 30.0
       max_tokens: 1024
-      temperature: 0.0
       fallback_1: gemini-decision-1
       fallback_2: opencode/jev-1.13-free
       fallback_3: openrouter/google/gemini-decision-2
@@ -1165,7 +1151,6 @@ llm:
       primary: gemini-decision-2
       max_wall_clock_seconds: 30.0
       max_tokens: 512
-      temperature: 0.0
       fallback_1: gemini-decision-1
       fallback_2: opencode/jev-1.13-free
       fallback_3: openrouter/google/gemini-decision-2
@@ -1177,7 +1162,6 @@ llm:
       primary: gemini-decision-2
       max_wall_clock_seconds: 30.0
       max_tokens: 1024
-      temperature: 0.0
       fallback_1: gemini-decision-1
       fallback_2: opencode/jev-1.13-free
       fallback_3: openrouter/google/gemini-decision-2
@@ -1217,7 +1201,6 @@ llm:
         ollama: none
         openai_compatible: none
       max_tokens: 2048
-      temperature: 0.0
       fallback_1: gemini-decision-1
       fallback_2: opencode/jev-1.13-free
       fallback_3: openrouter/google/gemini-decision-2
@@ -1238,9 +1221,7 @@ llm:
         openrouter: none
         ollama: none
         openai_compatible: none
-      thinking_budget: 0
       max_tokens: 4096
-      temperature: 0.0
       fallback_1: glm-5.3
       fallback_2: glm-5.3-flash
       fallback_3: gemini-3.5-flash-lite
@@ -1280,7 +1261,6 @@ llm:
         ollama: minimal
         openai_compatible: minimal
       max_tokens: 4096
-      temperature: 0.0
       fallback_1: liquid-d1
       fallback_2: luna-decision
       fallback_3: mercury-decide
@@ -1302,7 +1282,6 @@ llm:
         ollama: minimal
         openai_compatible: minimal
       max_tokens: 4096
-      temperature: 0.0
       fallback_1: gemini-decision-1
       fallback_2: opencode/jev-1.13-free
       fallback_3: openrouter/google/gemini-decision-2
@@ -1325,7 +1304,6 @@ llm:
         ollama: minimal
         openai_compatible: minimal
       max_tokens: 4096
-      temperature: 0.0
       fallback_1: gemini-decision-1
       fallback_2: opencode/jev-1.13-free
       fallback_3: openrouter/google/gemini-decision-2
@@ -1355,7 +1333,6 @@ llm:
       max_wall_clock_seconds: 300.0
       thinking: low
       max_tokens: 16384
-      temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
       fallback_2: openrouter/free
       fallback_3: opencode/hy4-flash-free
@@ -1364,7 +1341,6 @@ llm:
       max_wall_clock_seconds: 300.0
       thinking: low
       max_tokens: 16384
-      temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
       fallback_2: openrouter/free
       fallback_3: opencode/hy4-flash-free
@@ -1373,7 +1349,6 @@ llm:
       max_wall_clock_seconds: 300.0
       thinking: low
       max_tokens: 16384
-      temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
       fallback_2: openrouter/free
       fallback_3: opencode/hy4-flash-free
@@ -1391,7 +1366,6 @@ llm:
         ollama: medium
         openai_compatible: high
       max_tokens: 16384
-      temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
       fallback_2: gemini-3.8-flash
       fallback_3: openrouter/free
@@ -1409,7 +1383,6 @@ llm:
         ollama: medium
         openai_compatible: high
       max_tokens: 16384
-      temperature: 0.1
       fallback_1: gemini-3.1-flash-lite
       fallback_2: gemini-3.8-flash
       fallback_3: openrouter/free
@@ -1425,7 +1398,6 @@ llm:
       max_tokens: 16384
       max_tool_turns: 8
       max_cost_per_call: 0.03
-      temperature: 0.1
       fallback_1: glm-5.3-flash
       fallback_2: openrouter/free
     chat_fast:
@@ -1575,7 +1547,6 @@ llm:
         ollama: none
         openai_compatible: none
       max_tokens: 2048
-      temperature: 0.0
       fallback_1: gemini-decision-1
       fallback_2: opencode/jev-1.13-free
       fallback_3: openrouter/google/gemini-decision-2
@@ -1673,7 +1644,6 @@ llm:
         openai_compatible: medium
       max_tokens: 16384
       max_tool_turns: 30
-      temperature: 0.0
       fallback_1: glm-5.3-flash
       fallback_2: openrouter/free
     cua_desktop_operator:

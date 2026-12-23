@@ -493,36 +493,82 @@ def build_telegram_intent_questions() -> dict[str, Union[Choice, Noul]]:
                 "heavy": "Deep multi-factor analysis, root-cause post-mortem of losing trades, NFP/FOMC scenario forecasting, or multi-pair comparison",
             },
         ),
-        "is_urgent": Noul(instructions="Does this message convey urgency, panic, or time-sensitive execution?"),
+        "is_urgent": Noul(
+            instructions="Does this message convey urgency, panic, or time-sensitive execution?",
+            criteria={
+                "true": "Immediate execution, emergency stop/close, or urgent breaking event.",
+                "false": "Routine query or non-urgent analysis.",
+            },
+        ),
         "requires_confirmation": Noul(
-            instructions="Does this action require explicit confirmation before execution (e.g., trade execution, kill switch)?"
+            instructions="Does this action require explicit confirmation before execution (e.g., trade execution, kill switch)?",
+            criteria={
+                "true": "Mutating broker order, kill switch, or config/risk limit change.",
+                "false": "Read-only lookup, analysis, or explanation.",
+            },
         ),
         "cap_fundamental_brief": Noul(
-            instructions="Needs the latest Stage 1 fundamental brief, macro regime, overall market overview, or currency bias?"
+            instructions="Needs the latest Stage 1 fundamental brief, macro regime, overall market overview, or currency bias?",
+            criteria={
+                "true": "Asks for macro regime, Stage 1 brief, or currency bias overview.",
+                "false": "Does not require Stage 1 fundamental brief.",
+            },
         ),
         "cap_news_intel": Noul(
-            instructions="Needs searching/reading recent news items, news digest, checking whether specific news is recorded, or saving market intelligence?"
+            instructions="Needs searching/reading recent news items, news digest, checking whether specific news is recorded, or saving market intelligence?",
+            criteria={
+                "true": "Asks about news headlines, digest, or saving market intelligence.",
+                "false": "Does not require news database tools.",
+            },
         ),
         "cap_calendar_macro_data": Noul(
-            instructions="Needs economic calendar (NFP, CPI, FOMC), FedWatch probabilities, central bank expectations, DXY, Treasury yields, COT, or EIA oil data?"
+            instructions="Needs economic calendar (NFP, CPI, FOMC), FedWatch probabilities, central bank expectations, DXY, Treasury yields, COT, or EIA oil data?",
+            criteria={
+                "true": "Asks for scheduled macro calendar, rates, yields, DXY, COT, or EIA data.",
+                "false": "Does not require macro calendar/rates tools.",
+            },
         ),
         "cap_technical_opportunity": Noul(
-            instructions="Needs asset analysis, best trade opportunities/scans, price charts, SMC zones, technical indicators, or multi-pair comparison?"
+            instructions="Needs asset analysis, best trade opportunities/scans, price charts, SMC zones, technical indicators, or multi-pair comparison?",
+            criteria={
+                "true": "Asks for pair analysis, setups, charts, SMC zones, or indicators.",
+                "false": "Does not require technical analysis tools.",
+            },
         ),
         "cap_portfolio_trades": Noul(
-            instructions="Needs open/running positions, PnL summary (daily/weekly/monthly), trade history list, paper trading performance, or active triggers/pending orders?"
+            instructions="Needs open/running positions, PnL summary (daily/weekly/monthly), trade history list, paper trading performance, or active triggers/pending orders?",
+            criteria={
+                "true": "Asks for open positions, PnL, trade history, or pending orders.",
+                "false": "Does not require portfolio/trade ledger tools.",
+            },
         ),
         "cap_diagnostics_memory": Noul(
-            instructions="Needs root-cause autopsy of losing trades, trade details, historical memories/reflections, negative constraints, rejection history, risk verdicts, or recent activity?"
+            instructions="Needs root-cause autopsy of losing trades, trade details, historical memories/reflections, negative constraints, rejection history, risk verdicts, or recent activity?",
+            criteria={
+                "true": "Asks for trade autopsy, reflections, rejection logs, or agent memory.",
+                "false": "Does not require diagnostics/memory tools.",
+            },
         ),
         "cap_risk_sizing_action": Noul(
-            instructions="Needs risk state/drawdown limits, account info, lot/SL/TP sizing, closing/modifying trades, or setting a price alert?"
+            instructions="Needs risk state/drawdown limits, account info, lot/SL/TP sizing, closing/modifying trades, or setting a price alert?",
+            criteria={
+                "true": "Asks for drawdown/risk limits, lot sizing, alerts, or trade modification.",
+                "false": "Does not require risk/sizing action tools.",
+            },
         ),
         "cap_sentiment_volatility": Noul(
-            instructions="Needs VIX, Fear & Greed index, retail/FXSSI sentiment, funding rates, or risk-on/risk-off gauge?"
+            instructions="Needs VIX, Fear & Greed index, retail/FXSSI sentiment, funding rates, or risk-on/risk-off gauge?",
+            criteria={
+                "true": "Asks for VIX, Fear & Greed, retail sentiment, or funding rates.",
+                "false": "Does not require sentiment/volatility tools.",
+            },
         ),
         "cap_system_ops": Noul(
-            instructions="Needs system health, API token usage/costs, server telemetry, or system logs?"
+            instructions="Needs system health, API token usage/costs, server telemetry, or system logs?",
+            criteria={
+                "true": "Asks for health diagnostics, token usage, costs, or system logs.",
+                "false": "Does not require system ops telemetry.",
+            },
         ),
         "cap_raw_sql_admin": Noul(
             instructions="User EXPLICITLY requests executing raw SQL or inspecting database table schemas (NOT casually saying 'update' or 'database berita')?",
@@ -532,6 +578,10 @@ def build_telegram_intent_questions() -> dict[str, Union[Choice, Noul]]:
             },
         ),
         "cap_quant_stats": Noul(
-            instructions="Needs win rate, profit factor, analytical breakdown per pair, signal performance, edge/calibration status, or strategy backtest?"
+            instructions="Needs win rate, profit factor, analytical breakdown per pair, signal performance, edge/calibration status, or strategy backtest?",
+            criteria={
+                "true": "Asks for win rate, profit factor, calibration, or strategy backtest stats.",
+                "false": "Does not require quantitative performance stats.",
+            },
         ),
     }

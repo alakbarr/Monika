@@ -3907,6 +3907,7 @@ Monika/
 │   │   │   │   ├── test_wave16e_sched_core_100.py
 │   │   │   │   └── test_wave3_warmup_and_storm_guards.py
 │   │   │   ├── services/
+│   │   │   │   ├── test_commit7_end_to_end_wiring.py
 │   │   │   │   ├── test_dashboard_risk_approvals_wave11b_100.py
 │   │   │   │   ├── test_f6_crit23_composition_and_savepoint_isolation.py
 │   │   │   │   ├── test_fase2b_agents_memories_skills.py
@@ -5010,4 +5011,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4511
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4512

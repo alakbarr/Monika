@@ -71,10 +71,10 @@ class SpecialistPipelineComponent(_SpecialistPipelineHelpersComponent):
                     instructions=(
                         f"Is {symbol} unmistakably UNTRADEABLE right now (must output WAIT regardless of technicals) "
                         "due to dead sideways chop (ADX < 14 with zero triggers), toxic spread >= 2.5x or VPIN >= 0.80, "
-                        "imminent Tier-1 blackout (<= 30 min), weekend freeze, or exhausted priced-in extreme (>= 9 with zero triggers)?"
+                        "imminent Tier-1 blackout (<= 15 min), weekend freeze, or exhausted priced-in extreme (>= 9 with zero triggers)?"
                     ),
                     criteria={
-                        "true": "Unmistakable structural deadlock (ADX<14 chop with no triggers, spread>=2.5x, VPIN>=0.80, Tier-1 <=30m blackout, or exhausted>=9 with no triggers).",
+                        "true": "Unmistakable structural deadlock (ADX<14 chop with no triggers, spread>=2.5x, VPIN>=0.80, Tier-1 <=15m blackout, or exhausted>=9 with no triggers).",
                         "false": "Tradeable or ambiguous setup with valid volatility, acceptable spread, or active directional/pullback triggers.",
                     },
                 ),
