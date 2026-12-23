@@ -402,6 +402,7 @@ class PaperPositionBook:
                     win=(trade.pnl_pct or 0.0) > 0,
                     is_paper=True,
                     profit=(float(trade.pnl_pct) if trade.pnl_pct is not None else None),
+                    trade_key=f"paper:{trade.id}" if getattr(trade, "id", None) is not None else None,
                 )
                 await mon.save_to_db(session)
                 logger.debug(

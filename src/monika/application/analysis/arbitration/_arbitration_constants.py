@@ -47,6 +47,7 @@ def evaluate_isolated_quant_safety(
     vix_level: float,
     quarantined_ids: frozenset[str] | set[str],
     isolating_council: bool = True,
+    is_paper: bool = False,
 ) -> ArbitrationResult | None:
     """Enforce mandatory safety gates (quarantine, incubation; plus VIX>=35 & decay when isolating council)."""
     if isolating_council and vix_level >= 35.0:
@@ -82,10 +83,13 @@ def evaluate_isolated_quant_safety(
     if not isolating_council:
         return None
     try:
-        from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+        from monika.application.analysis.strategies.decay_monitor import (
+            get_strategy_decay_monitor,
+            safe_call_decay,
+        )
 
         decay_mon = get_strategy_decay_monitor()
-        if not decay_mon.is_tradeable(quant_strat_id):
+        if not safe_call_decay(decay_mon.is_tradeable, quant_strat_id, is_paper=is_paper):
             return ArbitrationResult(
                 symbol=symbol,
                 decision="avoid",

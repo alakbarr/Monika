@@ -214,7 +214,7 @@ async def test_quant_arbitration_drops_toxic_and_unvalidated_and_unblocks_valida
     # Even after 1 closed paper trade (<15 MIN_INCUBATION_TRADES), validated orthogonal core stays tradeable
     mon = get_strategy_decay_monitor()
     mon.record_trade_outcome("asia_brk_metals", win=True, is_paper=True, profit=1.5)
-    assert mon.is_monitored("asia_brk_metals") is True
+    assert mon.is_monitored("asia_brk_metals", is_paper=True) is True
     assert mon.is_live_ready("asia_brk_metals") is False
 
     async def _eval_all(session, symbol, settings, current_regime=None):

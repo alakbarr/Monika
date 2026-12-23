@@ -578,7 +578,24 @@ async def record_live_closed_position_learning(
             from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
 
             decay_mon = get_strategy_decay_monitor()
-            decay_mon.record_trade_outcome(strategy_id=str(strat_id), win=pnl_val > 0.0)
+            is_paper = bool(getattr(db_pos, "is_paper", False))
+            pos_id = getattr(db_pos, "id", None)
+            ticket = getattr(db_pos, "mt5_ticket", None)
+            trade_key = (
+                f"pos:{pos_id if pos_id is not None else ticket}"
+                if (pos_id is not None or ticket is not None)
+                else None
+            )
+            from monika.application.analysis.strategies.decay_monitor import safe_call_decay
+
+            safe_call_decay(
+                decay_mon.record_trade_outcome,
+                strategy_id=str(strat_id),
+                win=pnl_val > 0.0,
+                is_paper=is_paper,
+                profit=pnl_val,
+                trade_key=trade_key,
+            )
             await decay_mon.save_to_db(session)
         except Exception as decay_err:
             logger.debug("StrategyDecayMonitor record error: %s", decay_err)

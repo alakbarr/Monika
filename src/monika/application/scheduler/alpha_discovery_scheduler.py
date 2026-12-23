@@ -535,7 +535,7 @@ class AlphaDiscoveryScheduler:
                         from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
 
                         decay_mon = get_strategy_decay_monitor()
-                        decay_mon.register_incubating_strategy(proposal.hypothesis.strategy_type)
+                        decay_mon.register_incubating_strategy(proposal.hypothesis.strategy_type, is_paper=True)
                         await decay_mon.save_to_db(session)
                         logger.info(
                             f"[AlphaDiscovery] Registered '{proposal.hypothesis.strategy_type}' as incubating "

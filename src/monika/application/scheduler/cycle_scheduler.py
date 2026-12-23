@@ -38,13 +38,18 @@ async def _evaluate_hybrid_paper_gate(
     perf_session: Any,
     settings: dict[str, Any],
     *,
+    tracker: Any = None,
+    grad_ids: tuple[str, ...] = (),
     is_mt5_demo: bool,
     is_dry_run: bool,
     min_trades: int,
     min_wr: float,
 ) -> tuple[bool, dict[str, bool], int, float]:
     """Evaluate FR-5.3 and scope ``auto_execute_paper_blocked:{track}`` independently per track."""
+    import inspect
+
     from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
+    from monika.domain.risk.evaluators.dual_track import TRACK_QUANT
 
     order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
     auto_exec_cfg = bool(settings.get("trading", {}).get("auto_execute", False))
@@ -52,11 +57,35 @@ async def _evaluate_hybrid_paper_gate(
     total_closed = 0
     total_wins = 0
     for track in graduation_tracks(settings):
-        counts = await order_store.get_paper_trade_counts(tx=perf_session, track=track)
-        t_closed = counts.closed
-        t_wr = (float(counts.wins) / float(t_closed) * 100.0) if t_closed > 0 else 0.0
+        strat_scope = grad_ids if (track == TRACK_QUANT and grad_ids) else None
+        raw_call = (
+            order_store.get_paper_trade_counts(tx=perf_session, track=track, strategy_ids=strat_scope)
+            if strat_scope
+            else order_store.get_paper_trade_counts(tx=perf_session, track=track)
+        )
+        if inspect.isawaitable(raw_call):
+            try:
+                counts = await raw_call
+            except TypeError:
+                if not strat_scope:
+                    raise
+                counts = await order_store.get_paper_trade_counts(tx=perf_session, track=track)
+            t_closed = counts.closed
+            t_wins = counts.wins
+            t_wr = (float(t_wins) / float(t_closed) * 100.0) if t_closed > 0 else 0.0
+        elif tracker is not None:
+            stats = (
+                await tracker.get_statistics(perf_session, strategy_ids=grad_ids)
+                if grad_ids
+                else await tracker.get_statistics(perf_session)
+            )
+            t_closed = int(stats.get("total_trades", 0) or 0)
+            t_wr = float(stats.get("win_rate_pct", 0.0) or 0.0)
+            return auto_exec_cfg if is_mt5_demo else False, {track: auto_exec_cfg}, t_closed, t_wr
+        else:
+            raise TypeError("execution_order_store.get_paper_trade_counts returned non-awaitable")
         total_closed += t_closed
-        total_wins += counts.wins
+        total_wins += t_wins
         key = scoped_blocked_key(track)
         cfg: Any = await store.get_system_config_row(key=key, tx=perf_session)
         is_blocked = bool(cfg and cfg.value == "true")
@@ -325,6 +354,8 @@ class CycleScheduler:
                             store,
                             perf_session,
                             self.settings,
+                            tracker=tracker,
+                            grad_ids=get_profile_graduation_strategy_ids(self.settings),
                             is_mt5_demo=is_mt5_demo,
                             is_dry_run=bool(getattr(self, "dry_run", False)),
                             min_trades=min_paper_trades,

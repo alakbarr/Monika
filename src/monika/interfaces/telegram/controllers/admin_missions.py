@@ -158,7 +158,7 @@ async def _apply_approved_profile_action(bot: Any, approval: MissionApprovalReco
     ev_store = get_default_evidence_store()
     default_sym = spec.asset_universe[0] if spec.asset_universe else "XAUUSD"
     for sid in spec.custom_strategy_ids:
-        decay_mon.seed_certified_strategy(sid, live_certified=is_live)
+        decay_mon.seed_certified_strategy(sid, live_certified=is_live, is_paper=not is_live)
         if ev_store is not None and hasattr(ev_store, "record_evidence"):
             ev_store.record_evidence(
                 strategy_id=sid,

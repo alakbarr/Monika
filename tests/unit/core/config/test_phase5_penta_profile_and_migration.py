@@ -134,7 +134,7 @@ def test_penta_multi_asset_is_exclusive_builtin_default() -> None:
 
 
 def test_v5_to_v6_migration_and_schema_defaults() -> None:
-    assert CURRENT_CONFIG_VERSION == 8
+    assert CURRENT_CONFIG_VERSION == 9
 
     td = TradingConfig()
     assert td.strategy_profile == "penta_multi_asset"
@@ -164,7 +164,7 @@ def test_v5_to_v6_migration_and_schema_defaults() -> None:
     }
     migrated, was_mod = migrate_config(legacy_v5)
     assert was_mod
-    assert migrated["_config_version"] == 8
+    assert migrated["_config_version"] == 9
     assert migrated["trading"]["strategy_profile"] == "penta_multi_asset"
     assert migrated["trading"]["previous_strategy_profile"] is None
     assert "strategy_min_rr_overrides" not in migrated["trading"]["risk"]
@@ -181,7 +181,7 @@ def test_v5_to_v6_migration_and_schema_defaults() -> None:
         },
     }
     mig0, mod0 = migrate_config(unver)
-    assert mod0 and mig0["_config_version"] == 8
+    assert mod0 and mig0["_config_version"] == 9
     assert mig0["trading"]["strategy_profile"] == "my_custom_cert_v1"
     assert mig0["paper_trading"]["enabled"] is True
 
@@ -191,7 +191,7 @@ def test_v5_to_v6_migration_and_schema_defaults() -> None:
     mig_set, applied = migrate_settings(
         {"_config_version": 4, "llm": {}, "trading": {"strategy_profile": "profile_b_optimal"}}
     )
-    assert mig_set["_config_version"] == 8
+    assert mig_set["_config_version"] == 9
     assert any("config version to 6" in item for item in applied)
     assert any("config version to 7" in item for item in applied)
     assert any("config version to 8" in item for item in applied)
@@ -218,7 +218,7 @@ def test_v5_to_v6_migration_and_schema_defaults() -> None:
     # settings.example.yaml & strategy_evidence_seed.json contract
     ex_raw = yaml.safe_load(Path("config/settings.example.yaml").read_text(encoding="utf-8"))
     ex_val = TradingAgentConfig.model_validate(ex_raw)
-    assert ex_raw["_config_version"] == 8
+    assert ex_raw["_config_version"] == 9
     assert ex_val.trading.strategy_profile == "penta_multi_asset"
     assert ex_val.trading.risk.max_portfolio_heat_pct == 20.0
     assert ex_val.paper_trading.enabled is True

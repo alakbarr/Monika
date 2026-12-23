@@ -288,7 +288,7 @@ async def test_decay_monitor_full_branches(db_session, monkeypatch) -> None:
         assert "s_inc" in mon.strategies
 
         h_inc.warning_count = 2
-        mon.record_trade_outcome("s_inc", win=True, is_paper=False)
+        mon.record_trade_outcome("s_inc", win=True, is_paper=True)
         assert h_inc.warning_count == 1
 
         assert mon.evaluate("s_inc", []).strategy_id == "s_inc"

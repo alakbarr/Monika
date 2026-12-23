@@ -486,7 +486,7 @@ class StrategySynthesisScheduler:
                 from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
 
                 decay_mon = get_strategy_decay_monitor()
-                decay_mon.register_incubating_strategy(strategy_id)
+                decay_mon.register_incubating_strategy(strategy_id, is_paper=True)
                 await decay_mon.save_to_db(decay_sess)
         except Exception as dm_err:
             logger.warning(f"[StrategySynthesis] DecayMonitor pre-registration note for {strategy_id}: {dm_err}")

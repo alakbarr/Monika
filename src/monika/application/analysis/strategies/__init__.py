@@ -279,9 +279,9 @@ def load_all_strategies(*, force: bool = False) -> None:
         if _LOADING_STRATEGIES:
             return
         if _STRATEGIES_LOADED and not force:
-            if not StrategyRegistry._registry and _BUILTIN_STRATEGY_CLASSES:
+            if _BUILTIN_STRATEGY_CLASSES and len(StrategyRegistry._registry) < len(_BUILTIN_STRATEGY_CLASSES):
                 for strat_cls in _BUILTIN_STRATEGY_CLASSES:
-                    StrategyRegistry.register(strat_cls, overwrite=True)
+                    StrategyRegistry._registry.setdefault(strat_cls.strategy_id, strat_cls)
             return
 
         _LOADING_STRATEGIES = True

@@ -178,6 +178,10 @@ class LoopBoundAsyncQueue(Generic[T]):
         """Return the ``asyncio.Queue`` bound to the current running event loop."""
         return self._registry.get()
 
+    async def join(self) -> None:
+        """Wait until all items in the current loop's queue have been processed."""
+        await self.get().join()
+
     def prune_closed(self) -> int:
         return self._registry.prune_closed()
 

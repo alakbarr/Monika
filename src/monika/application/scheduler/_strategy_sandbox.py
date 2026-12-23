@@ -592,7 +592,7 @@ async def persist_candidate(scheduler: Any, candidate: Any) -> None:
                 from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
 
                 decay_mon = get_strategy_decay_monitor()
-                decay_mon.register_incubating_strategy(candidate.strategy_id)
+                decay_mon.register_incubating_strategy(candidate.strategy_id, is_paper=True)
                 await decay_mon.save_to_db(session)
                 logger.info(
                     f"[StrategySynthesis] Registered '{candidate.strategy_id}' as incubating "

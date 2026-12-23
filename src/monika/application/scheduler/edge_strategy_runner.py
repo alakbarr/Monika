@@ -9,7 +9,11 @@ from typing import Any, AsyncContextManager, Optional
 from zoneinfo import ZoneInfo
 
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, StrategyTier
-from monika.application.analysis.strategies.decay_monitor import DecayState, get_strategy_decay_monitor
+from monika.application.analysis.strategies.decay_monitor import (
+    DecayState,
+    get_strategy_decay_monitor,
+    safe_call_decay,
+)
 from monika.application.analysis.strategies.pretrade_gate import (
     TOXIC_PAIRS,
     evaluate_pretrade_gate,
@@ -20,6 +24,7 @@ from monika.application.scheduler._edge_strategy_evaluators import (
     materialize_and_route,
 )
 from monika.application.validation.data_validator import validate_data_freshness
+from monika.core.config.trading_mode import resolve_trading_mode
 import monika.core.primitives.clock as clock
 from monika.core.risk.quant_scorecard import (
     attach_quant_scorecard,
@@ -463,24 +468,22 @@ class EdgeStrategyRunner:
                             continue
 
                         # Check StrategyDecayMonitor
+                        is_paper = resolve_trading_mode(self.settings).is_paper
                         decay_mon = get_strategy_decay_monitor()
-                        if not decay_mon.is_tradeable(sig.strategy_id):
-                            peeked = decay_mon.peek_health(sig.strategy_id)
-                            state_label = peeked.state.value if peeked is not None else "unmonitored"
-                            logger.debug(
-                                f"[{sig.strategy_id}] Suppressed by StrategyDecayMonitor (state={state_label})"
-                            )
+                        if not safe_call_decay(decay_mon.is_tradeable, sig.strategy_id, is_paper=is_paper):
+                            peeked = safe_call_decay(decay_mon.peek_health, sig.strategy_id, is_paper=is_paper)
+                            st_lbl = peeked.state.value if peeked is not None else "unmonitored"
+                            logger.debug(f"[{sig.strategy_id}] Suppressed by StrategyDecayMonitor (state={st_lbl})")
                             continue
 
-                        # Evidence Store & Tier Admission Gate:
-                        tier = StrategyRegistry.get_tier(sig.strategy_id, symbol=symbol)
+                        tier = safe_call_decay(
+                            StrategyRegistry.get_tier, sig.strategy_id, symbol=symbol, is_paper=is_paper
+                        )
                         if tier == StrategyTier.QUARANTINED:
                             logger.debug(f"[{sig.strategy_id}] Suppressed: Strategy is QUARANTINED.")
                             continue
 
-                        from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
-
-                        is_live_mode = not resolve_paper_trading_enabled(self.settings)
+                        is_live_mode = not is_paper
                         if tier == StrategyTier.EXPERIMENTAL and is_live_mode:
                             logger.warning(
                                 f"[{sig.strategy_id}] Suppressed in live mode: StrategyTier is EXPERIMENTAL (paper-shadow only)."

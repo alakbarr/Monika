@@ -10,11 +10,14 @@ from monika.application.scheduler._decision_context_builders import (
     has_deterministic_exit_force,
     should_skip_exit_review_prescreen,
 )
+from monika.core.config.trading_mode import resolve_trading_mode
 from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
 from monika.domain.ports.notification_port import NotificationPort
 from monika.domain.ports.scheduler_risk_store_port import SchedulerRiskStorePort
 
 logger = logging.getLogger("TradingAgent.PositionExitReviewer")
+
+_MAX_PRICE_AGE_SECONDS = 900.0  # 15-minute data staleness guard (fail-closed)
 
 
 def _risk_store() -> SchedulerRiskStorePort:
@@ -71,9 +74,7 @@ class PositionExitReviewer:
             logger.debug(f"PositionExitReviewer: cleaned up {deleted} stale review markers")
 
     async def review_open_positions(self) -> list[dict]:
-        from monika.core.config.settings import get_paper_trading_config
-
-        current_is_paper = bool(get_paper_trading_config(getattr(self, "settings", None)).get("enabled", True))
+        current_is_paper = resolve_trading_mode(getattr(self, "settings", None)).is_paper
         results = []
         now = clock.now()
         async with get_session() as session:
@@ -196,6 +197,17 @@ class PositionExitReviewer:
                 if hasattr(decision_exit_client, "classify_json"):
                     exit_q = build_exit_review_prescreen(position.symbol, position.direction)
                     cur_price = getattr(position, "current_price", None)
+                    price_ts = getattr(position, "current_price_updated_at", None) or getattr(
+                        position, "price_updated_at", None
+                    )
+                    if cur_price is not None and price_ts is not None:
+                        if price_ts.tzinfo is None:
+                            price_ts = price_ts.replace(tzinfo=timezone.utc)
+                        if abs((clock.now() - price_ts).total_seconds()) > _MAX_PRICE_AGE_SECONDS:
+                            logger.warning(
+                                f"[PositionExitReviewer] Stale position price (>15m) for {position.symbol} — failing closed."
+                            )
+                            cur_price = None
                     if cur_price is None:
                         try:
                             async with get_session() as s_px:
@@ -206,8 +218,13 @@ class PositionExitReviewer:
                                         if bar_ts.tzinfo is None:
                                             bar_ts = bar_ts.replace(tzinfo=timezone.utc)
                                         age_sec = abs((clock.now() - bar_ts).total_seconds())
-                                        if age_sec <= 7200:
+                                        if age_sec <= _MAX_PRICE_AGE_SECONDS:
                                             cur_price = float(bar_close)
+                                        else:
+                                            logger.warning(
+                                                f"[PositionExitReviewer] Latest bar stale ({age_sec:.0f}s > {_MAX_PRICE_AGE_SECONDS:.0f}s) "
+                                                f"for {position.symbol} — rejecting Decision Model skip (fail-closed)."
+                                            )
                         except Exception:
                             cur_price = None
                     if cur_price is None or float(cur_price) <= 0.0:
@@ -273,12 +290,9 @@ class PositionExitReviewer:
             should_exit = True
         elif position.direction == "sell" and ai_decision in ("buy", "avoid"):
             should_exit = True
-        if should_exit and self._execution_service and position.mt5_ticket:
-            review_cfg = self.settings.get("trading", {}).get("position_review", {})
-            auto_close_enabled = review_cfg.get("auto_close_on_invalidation", False)
-            min_holding_hours = review_cfg.get("auto_close_min_holding_hours", 4.0)
-            max_loss_pct = review_cfg.get("auto_close_max_loss_pct", 0.5)
-            holding_hours = 0
+        pos_is_paper = bool(getattr(position, "is_paper", resolve_trading_mode(self.settings).is_paper))
+        if should_exit and position.mt5_ticket:
+            holding_hours = 0.0
             if position.opened_at:
                 opened = (
                     position.opened_at.replace(tzinfo=timezone.utc)
@@ -287,10 +301,12 @@ class PositionExitReviewer:
                 )
                 holding_hours = (clock.now() - opened).total_seconds() / 3600
             current_pnl_pct = 0.0
-            has_verified_pnl = False
             try:
-                cli = getattr(self._execution_service, "mt5_client", None) or getattr(
-                    self._execution_service, "mt5", None
+                cli = (
+                    getattr(self._execution_service, "mt5_client", None)
+                    or getattr(self._execution_service, "mt5", None)
+                    if self._execution_service
+                    else None
                 )
                 if cli and hasattr(cli, "get_open_positions"):
                     mt5_positions = await cli.get_open_positions()
@@ -305,47 +321,40 @@ class PositionExitReviewer:
                             if entry > 0.0 and current > 0.0 and math.isfinite(entry) and math.isfinite(current):
                                 move = (current - entry) / entry * 100.0
                                 current_pnl_pct = move if position.direction == "buy" else -move
-                                has_verified_pnl = True
                             break
             except Exception as e:
                 logger.debug(f"PnL check failed: {e}")
-            should_auto_close = (
-                auto_close_enabled
-                and has_verified_pnl
-                and holding_hours >= min_holding_hours
-                and (current_pnl_pct >= 0 or abs(current_pnl_pct) < max_loss_pct)
+            # Read-only Black-Swan advisory: NEVER place/modify/close live orders bypassing RiskGate.
+            from monika.core.container import resolve_port
+
+            rationale = result.get("rationale", "No rationale provided")[:300]
+            mode_tag = "PAPER" if pos_is_paper else "LIVE"
+            await resolve_port("notification_port", NotificationPort).send_warning(
+                f"[SYNC] <b>Black-Swan Advisory ({mode_tag}) — {position.symbol}</b>\n"
+                f"AI Recommends: EXIT (read-only advisory, RiskGate preserved)\n"
+                f"Holding: {holding_hours:.1f}h, PnL: {current_pnl_pct:.2f}%\n"
+                f"Reason: {rationale}\n\nUse /close {position.mt5_ticket} to confirm."
             )
-            if should_auto_close:
-                logger.warning(
-                    f"AUTO-CLOSE: {position.symbol} ticket={position.mt5_ticket} held {holding_hours:.1f}h, PnL={current_pnl_pct:.2f}%, AI recommends exit."
-                )
-                try:
-                    close_result = await self._execution_service.close_position_by_ticket(
-                        position.mt5_ticket,
-                        requested_by="position_exit_reviewer",
-                        reason=f"AI review: thesis invalidated after {holding_hours:.1f}h",
-                    )
-                    from monika.core.container import resolve_port
-
-                    await resolve_port("notification_port", NotificationPort).send_info(
-                        f"[AI] <b>Auto-Close: {position.symbol}</b>\nThesis invalidated after {holding_hours:.1f}h\nPnL: {current_pnl_pct:.2f}%\nResult: {('[OK] Closed' if close_result.get('success') else '[GAGAL] Failed: ' + str(close_result.get('error')))}"
-                    )
-                except Exception as e:
-                    logger.error(f"Auto-close failed for {position.mt5_ticket}: {e}")
-            else:
-                from monika.core.container import resolve_port
-
-                rationale = result.get("rationale", "No rationale provided")[:300]
-                await resolve_port("notification_port", NotificationPort).send_warning(
-                    f"[SYNC] <b>Position Exit Signal — {position.symbol}</b>\nAI Recommends: EXIT\nHolding: {holding_hours:.1f}h, PnL: {current_pnl_pct:.2f}%\nReason: {rationale}\n\nUse /close {position.mt5_ticket} to confirm."
-                )
-        return {
+            return {
+                "position_id": position.id,
+                "symbol": position.symbol,
+                "is_paper": pos_is_paper,
+                "ai_decision": ai_decision,
+                "claude_decision": ai_decision,
+                "should_exit": should_exit,
+                "action": "advisory_only",
+                "auto_closed": False,
+            }
+        res: dict[str, Any] = {
             "position_id": position.id,
             "symbol": position.symbol,
             "ai_decision": ai_decision,
             "claude_decision": ai_decision,
             "should_exit": should_exit,
         }
+        if should_exit:
+            res.update(is_paper=pos_is_paper, action="advisory_only", auto_closed=False)
+        return res
 
     async def start(self):
         self._running = True

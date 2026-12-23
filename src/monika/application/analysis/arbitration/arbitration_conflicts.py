@@ -210,11 +210,16 @@ async def _arbitration_conflicts__resolve_signal_conflict(
         )
 
     try:
-        from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+        from monika.application.analysis.strategies.decay_monitor import (
+            get_strategy_decay_monitor,
+            safe_call_decay,
+        )
+        from monika.core.config.trading_mode import resolve_trading_mode
 
+        is_paper = resolve_trading_mode(getattr(self, "settings", None)).is_paper
         decay_mon = get_strategy_decay_monitor()
-        is_explicitly_tracked = decay_mon.is_monitored(quant_strat_id)
-        if not decay_mon.is_tradeable(quant_strat_id):
+        is_explicitly_tracked = bool(safe_call_decay(decay_mon.is_monitored, quant_strat_id, is_paper=is_paper))
+        if not safe_call_decay(decay_mon.is_tradeable, quant_strat_id, is_paper=is_paper):
             return ArbitrationResult(
                 symbol=symbol,
                 decision=l_dir if l_dir in ("buy", "sell", "wait", "avoid") else "avoid",
@@ -226,9 +231,11 @@ async def _arbitration_conflicts__resolve_signal_conflict(
             )
         if is_explicitly_tracked and not is_validated_orthogonal:
             if hasattr(decay_mon, "is_live_ready"):
-                is_incubating = is_incubating or (not decay_mon.is_live_ready(quant_strat_id))
+                is_incubating = is_incubating or (
+                    not safe_call_decay(decay_mon.is_live_ready, quant_strat_id, is_paper=is_paper)
+                )
             else:
-                strat_health = decay_mon.get_health(quant_strat_id)
+                strat_health = safe_call_decay(decay_mon.get_health, quant_strat_id, is_paper=is_paper)
                 if not strat_health.is_incubation_passed:
                     is_incubating = True
     except Exception as dec_err:

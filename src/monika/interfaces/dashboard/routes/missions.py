@@ -327,7 +327,9 @@ async def approve_mission_profile(
         ev_store = get_default_evidence_store()
         default_sym = spec.asset_universe[0] if spec.asset_universe else "XAUUSD"
         for sid in spec.custom_strategy_ids:
-            decay_mon.seed_certified_strategy(sid, live_certified=is_live)
+            from monika.application.analysis.strategies.decay_monitor import safe_call_decay
+
+            safe_call_decay(decay_mon.seed_certified_strategy, sid, live_certified=is_live, is_paper=is_paper)
             if ev_store is not None and hasattr(ev_store, "record_evidence"):
                 ev_store.record_evidence(
                     strategy_id=sid,

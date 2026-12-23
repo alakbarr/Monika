@@ -1370,6 +1370,7 @@
   - `class LoopBoundAsyncQueue(Generic[T])`: Loop-safe ``asyncio.Queue`` registry avoiding Python 3.14 WeakKeyDictionary leaks.
     - `__init__(maxsize: int) -> None`
     - `get() -> asyncio.Queue[T]` - *Return the ``asyncio.Queue`` bound to the current running event loop.*
+    - `async join() -> None` - *Wait until all items in the current loop's queue have been processed.*
     - `prune_closed() -> int`
   - `class LoopBoundKeyedLocks`: Bounded per-key lock registry isolated by event loop with lazy closed-loop pruning.
     - `__init__() -> None`
@@ -5074,7 +5075,7 @@
 - **Path**: [`src/monika/domain/ports/daily_heat_port.py`](src/monika/domain/ports/daily_heat_port.py)
 - **Classes**:
   - `class DailyNewEntryHeatPort(Protocol)`: Domain port for retrieving correlated daily new-entry risk heat percentage.
-    - `async get_daily_new_entry_heat_pct(is_paper: bool, today_start: datetime, session: Any | None) -> float | None` - *Return total new-entry risk % opened since `today_start`, or None if unverifiable (fail-closed).*
+    - `async get_daily_new_entry_heat_pct(is_paper: bool, today_start: datetime, session: Any | None, ...) -> float | None` - *Return total new-entry risk % opened since `today_start`, or None if unverifiable (fail-closed).*
 
 #### `delivery_ledger_port.py`
 - **Path**: [`src/monika/domain/ports/delivery_ledger_port.py`](src/monika/domain/ports/delivery_ledger_port.py)
@@ -5182,7 +5183,7 @@
     - `async get_analysis_by_id(analysis_id: int) -> Optional[object]` - *Fetch an AssetAnalysis record by primary key.*
     - `async get_brief_summary(brief_id: int) -> Optional[BriefTimestampSummary]` - *Fetch a FundamentalBrief creation timestamp by primary key.*
     - `async get_order_by_id(order_id: object) -> Optional[OrderRecordView]` - *Fetch an Order record by primary key for lifecycle recovery.*
-    - `async get_paper_trade_counts() -> PaperTradeCounts` - *Return `(total, closed, wins)` counts for paper incubation verification.*
+    - `async get_paper_trade_counts() -> PaperTradeCounts` - *Return verified `(total, closed, wins)` paper counts, optionally scoped to a quant/ai track.*
     - `async has_position_for_analysis(analysis_id: int) -> bool` - *Return True if a Position already exists for `analysis_id` under optional `is_paper` mode.*
     - `async find_high_impact_events(currencies: Sequence[str]) -> list[CalendarEventSummary]` - *List high-impact economic calendar events matching currencies within the time window.*
     - `async get_latest_vix_close() -> Optional[float]` - *Return the most recent persisted VIX close value.*
@@ -5296,6 +5297,20 @@
     - `async get_indicator_snapshot(symbol: str, timeframe: str) -> dict[str, object]` - *Fetch multi-bar indicator snapshot with deltas and series arrays.*
     - `async rollback_and_expunge(tx: Optional[object]) -> None` - *Rollback and expunge dirty ORM state on `tx`.*
     - `async expunge_tx(tx: Optional[object]) -> None` - *Expunge cached ORM state on `tx` to bound memory growth.*
+
+#### `learning_outbox_port.py` - *Strict domain port for durable trade-close learning outbox persistence.*
+- **Path**: [`src/monika/domain/ports/learning_outbox_port.py`](src/monika/domain/ports/learning_outbox_port.py)
+- **Classes**:
+  - `class TradeCloseOutboxRow`: Immutable DTO representing one durable trade-close learning event.
+  - `class TradeCloseOutboxPort(Protocol)`: Port for atomic enqueue, leased claiming, completion, retry/dead-letter, and pruning.
+    - `async enqueue_event() -> bool`
+    - `async claim_pending_batch() -> list[TradeCloseOutboxRow]`
+    - `async mark_done(outbox_id: int) -> bool`
+    - `async mark_failed(outbox_id: int) -> OutboxStatus`
+    - `async prune_terminal() -> int`
+    - `async count_by_status() -> dict[str, int]`
+- **Top-Level Functions**:
+  - `build_trade_close_idempotency_key() -> str`: Build canonical trade-close outbox idempotency key separating partial_tp vs final_close.
 
 #### `llm.py` - *Domain LLM Port.*
 - **Path**: [`src/monika/domain/ports/llm.py`](src/monika/domain/ports/llm.py)
@@ -5755,7 +5770,7 @@
     - `async get_pause_and_kill_status(today_start: datetime, session: Any | None) -> dict[str, Any]` - *Return SystemConfig pause/kill flags and latest RiskState row since today_start.*
     - `async record_auto_unpause(risk_state_id: Optional[int], clear_manual_pause_cfg: bool, clear_trading_paused_cfg: bool, ...) -> None` - *Persist expiration cleanup for timed trading pauses outside RiskGate.evaluate().*
     - `async set_trading_paused(paused: bool, reason: Optional[str], duration_hours: Optional[float], ...) -> None` - *Persist manual pause or resume state across RiskState and SystemConfig.*
-    - `async count_daily_positions_and_paper_trades(today_start: datetime, today_end: datetime, session: Any | None) -> tuple[int, int]` - *Return (live_positions_today, filled_paper_trades_today) within trading day window.*
+    - `async count_daily_positions_and_paper_trades(today_start: datetime, today_end: datetime, session: Any | None, ...) -> tuple[int, int]` - *Return (live_positions_today, filled_paper_trades_today); ``track`` scopes to quant/ai.*
     - `async get_active_exposure_snapshot(symbol: str, is_paper: Optional[bool], pair_group_id: Optional[str], ...) -> dict[str, Any]` - *Return counts and row metadata for active pending orders, open paper trades, and open positions.*
     - `async get_latest_stop_loss_hit(symbol: str, cutoff: datetime, as_of: Optional[datetime], ...) -> Optional[datetime]` - *Return most recent closed_at timestamp of an sl_hit outcome after cutoff.*
     - `async count_recent_closed_losses(symbol: str, cutoff: datetime, max_consecutive: int, ...) -> int` - *Count leading consecutive realized losses or sl_hit outcomes for symbol/slot.*
@@ -6988,7 +7003,7 @@
 #### `risk_gate.py` - *Risk Gate — Thin coordinator composing injected pre-execution risk evaluators.*
 - **Path**: [`src/monika/domain/risk/risk_gate.py`](src/monika/domain/risk/risk_gate.py)
 - **Classes**:
-  - `class RiskGate`: Risk Gate — Layer validasi pra-eksekusi. Sistem yang memutuskan, bukan AI.
+  - `class RiskGate`: Pre-execution validation layer coordinated via 4 injected risk evaluators.
     - `__init__(settings: dict, mt5_client: Any, flash_crash_detector: Any, ...)`
     - `data_provider() -> Any` - *Lazy-load default RiskDataProvider via domain port when not explicitly injected.*
     - `update_parameters(new_risk_cfg: dict) -> None`
@@ -7150,13 +7165,30 @@
     - `__init__(context: RiskEvaluatorContext | None) -> None`
     - `bind_context(context: RiskEvaluatorContext) -> None` - *Bind a RiskGate host if this evaluator was constructed without explicit state.*
 
+#### `dual_track.py` - *Dual-track (Quant vs AI) hard-partition SSOT for ``decision_mode == "hybrid"``.*
+- **Path**: [`src/monika/domain/risk/evaluators/dual_track.py`](src/monika/domain/risk/evaluators/dual_track.py)
+- **Top-Level Functions**:
+  - `classify_track(source_strategy_id: str | None, decision_source: str | None) -> TrackName`: Classify a proposal/position/paper row as ``quant`` or ``ai`` (single SSOT; SQL mirrors this).
+  - `is_hybrid_mode(settings: Mapping[str, Any] | None) -> bool`: True only when ``trading.decision_mode == "hybrid"``.
+  - `hybrid_track(settings: Mapping[str, Any] | None, source_strategy_id: str | None, decision_source: str | None) -> TrackName | None`: Return the candidate's track in hybrid mode, else ``None`` (pass-through for other modes).
+  - `track_cap_configured(risk_cfg: Mapping[str, Any] | None, track: TrackName, metric: str) -> bool`: True when the per-track budget key for ``metric`` is present in ``risk_cfg``.
+  - `evaluate_track_limit(risk_cfg: Mapping[str, Any] | None, track: TrackName, metric: str, ...) -> tuple[bool, str]`: Fail-closed ``used + proposed <= cap`` check for ``metric`` in {concurrent, heat, trades}.
+  - `count_track_entries(entries: Iterable[Any], track: TrackName) -> int`: Count open/pending exposure entries (dict or object rows) belonging to ``track``.
+  - `per_sleeve_min_sample(min_trades: int) -> int`: Minimum verified closed paper trades each active sleeve needs before live readiness.
+  - `graduation_tracks(settings: Mapping[str, Any] | None) -> tuple[TrackName, ...]`: Tracks that must each graduate independently (hybrid only; legacy modes stay unscoped).
+  - `scoped_blocked_key(track: str | None) -> str`: ``auto_execute_paper_blocked:{track}`` for a track, legacy un-scoped key when unspecified.
+  - `evaluate_sleeve_readiness(closed_count: int, min_trades: int, strategy_id: str) -> tuple[bool, str]`: Require a minimum verified sample per active sleeve (blocks piggybacking on another sleeve).
+  - `count_verified_pnl_rows(pnl_rows: Iterable[tuple[float | None, float | None]]) -> tuple[int, int]`: Count (closed, wins) ignoring any row whose pnl_pct is non-finite (NaN/Inf).
+  - `async check_hybrid_daily_trades(repo: Any, session: Any, settings: Mapping[str, Any] | None) -> tuple[bool, str]`: Enforce global + per-track daily trade cap in hybrid mode; global-only otherwise.
+  - `check_hybrid_concurrent(settings: Mapping[str, Any] | None, entries: Iterable[Any]) -> tuple[bool, str]`: Enforce per-track concurrent cap in hybrid mode; pass-through otherwise.
+
 #### `execution_checks.py` - *Order, position sizing, spread, duplicate, and loss cooldown checks for RiskGate.*
 - **Path**: [`src/monika/domain/risk/evaluators/execution_checks.py`](src/monika/domain/risk/evaluators/execution_checks.py)
 - **Classes**:
   - `class RiskExecutionChecks(RiskEvaluatorBase)`: Execution, order size, spread, duplicate, and loss streak validation evaluator.
     - `async check_consecutive_losses(session: Any, symbol: str, is_backtest: bool, ...) -> tuple[bool, str]` - *Check apakah symbol ini sedang dalam losing streak yang berbahaya.*
     - `async check_not_paused(session: Any, is_backtest: bool) -> tuple[bool, str]` - *Read-only check verifying trading is not manually paused or killed (queues expired unpause).*
-    - `async check_daily_trade_count(session: Any, is_backtest: bool, is_paper: bool | None) -> tuple[bool, str]` - *Hard limit: max N trades per day regardless of other conditions*
+    - `async check_daily_trade_count(session: Any, is_backtest: bool, is_paper: bool | None, ...) -> tuple[bool, str]` - *Hard limit: max N trades per day regardless of other conditions*
     - `async check_sizing_valid(sizing: SizingResult) -> tuple[bool, str]` - *Validasi bahwa position sizing sebelumnya (engine) telah sukses.*
     - `async check_lot_size(sizing: SizingResult) -> tuple[bool, str]` - *Validasi bahwa ukuran lot berada dalam batas aman.*
     - `async check_min_rr_ratio(sizing: SizingResult, analysis: Any | None) -> tuple[bool, str]` - *Validasi bahwa Risk-to-Reward ratio proposal memenuhi batas minimum atau EV-positive policy (FR-4.1).*
@@ -9284,6 +9316,12 @@
 
 ### Folder: `src/monika/application/analysis/memory` <a id="folder-srcmonikaapplicationanalysismemory"></a>
 
+#### `_outbox_enqueue_helper.py` - *Shared fail-safe enqueue helper so all trade-close paths write the learning outbox identically.*
+- **Path**: [`src/monika/application/analysis/memory/_outbox_enqueue_helper.py`](src/monika/application/analysis/memory/_outbox_enqueue_helper.py)
+- **Top-Level Functions**:
+  - `async enqueue_trade_close_outbox_safe() -> bool`: Idempotently enqueue a close event; never raises so parent close is never failed.
+  - `async enqueue_position_close_safe(pos: Any, close_path: str, exit_reason: str | None) -> bool`: Enqueue from a position-like object; skips unverified (non-``ok``) or non-finite PnL.
+
 #### `alpha_calculator.py`
 - **Path**: [`src/monika/application/analysis/memory/alpha_calculator.py`](src/monika/application/analysis/memory/alpha_calculator.py)
 - **Classes**:
@@ -9304,6 +9342,7 @@
     - `async run() -> None` - *Runs the background worker loop directly as a coroutine.*
     - `async stop() -> None` - *Stops the worker task cleanly.*
     - `async schedule_review(trade_outcome: Dict[str, Any]) -> bool` - *Enqueues a closed trade outcome for background reflection without blocking trade execution.*
+    - `async drain_outbox_once(limit: int) -> int` - *Claim pending outbox rows and process them with no DB write tx held across LLM calls.*
     - `evaluate_trade_deterministic(trade_data: Dict[str, Any]) -> DeterministicReviewSummary` - *Zero-LLM deterministic slippage (via InstrumentIdentity.pip_size) and negative constraint synthesis.*
 
 #### `chronicle_curator.py` - *==============================================================================*
@@ -9439,15 +9478,17 @@
 - **Path**: [`src/monika/application/analysis/memory/negative_constraint_generator.py`](src/monika/application/analysis/memory/negative_constraint_generator.py)
 - **Classes**:
   - `class NegativeConstraintGenerator`: Auto-generates negative reasoning constraints ("do NOT" invariants)
-    - `async generate_negative_constraints_from_losses(session: Optional[Any], symbol: str, current_regime: Optional[str], ...) -> List[str]` - *Extracts recent losses and reflections for `symbol` (or cross-asset if symbol has no history),*
+    - `async generate_negative_constraints_from_losses(session: Optional[Any], symbol: str, current_regime: Optional[str], ...) -> List[str]` - *Extracts recent losses (live & paper), reflections, and factor failure stats for `symbol`,*
     - `format_for_prompt(constraints: List[str]) -> str` - *Formats list of constraints into a structured prompt section.*
+- **Top-Level Functions**:
+  - `async persist_post_reflection_telemetry(session: Any, reflection_id: int, reflection: Any, ...) -> None`: Index reflection and persist fail-safe read-only regime scorecard & visual graduation status.
 
 #### `outcome_linker.py`
 - **Path**: [`src/monika/application/analysis/memory/outcome_linker.py`](src/monika/application/analysis/memory/outcome_linker.py)
 - **Classes**:
   - `class OutcomeLinker`: Menghubungkan outcome (real/hypothetical) dengan keputusan awal, lalu memicu refleksi.
-    - `__init__(settings: Optional[dict])`
-    - `async process_closed_position(session: Any, analysis_id: int, pnl: float, ...)` - *Dipanggil saat trade benar-benar ditutup (Real/Paper Trade yang dieksekusi).*
+    - `__init__(settings: Optional[dict], bg_review: Optional[Any])`
+    - `async process_closed_position(session: Any, analysis_id: int, pnl: float, ...)` - *Dipanggil saat trade benar-benar ditutup; kegagalan hanya me-rollback SAVEPOINT milik linker.*
     - `async process_paper_whatifs(session: Any)` - *Job background/scheduler untuk me-resolve what-ifs yang sudah > 24 jam.*
 
 #### `playbook_ledger.py`
@@ -9602,6 +9643,13 @@
     - `__init__(settings: Optional[dict])`
     - `ensure_playbooks_dir() -> Path` - *Ensures playbooks directory exists.*
     - `async evaluate_and_compile(session: Any, settings: Optional[dict], min_sample_size: int, ...) -> List[Dict[str, Any]]` - *Scans DecisionReflection and PaperTradeRecord to compile qualifying micro-playbooks.*
+
+#### `visual_graduation_evaluator.py` - *Pure deterministic OOS graduation evaluator for visual conviction sizing.*
+- **Path**: [`src/monika/application/analysis/memory/visual_graduation_evaluator.py`](src/monika/application/analysis/memory/visual_graduation_evaluator.py)
+- **Classes**:
+  - `class VisualGraduationResult`: Immutable decision payload returned by ``evaluate_visual_graduation``.
+- **Top-Level Functions**:
+  - `evaluate_visual_graduation(metrics: Optional[Mapping[str, Any]]) -> VisualGraduationResult`: Evaluate whether visual conviction sizing may operate in ``active`` mode.
 
 #### `working_scratchpad.py` - *Provides an isolated working memory canvas where the LLM can record, verify, and update*
 - **Path**: [`src/monika/application/analysis/memory/working_scratchpad.py`](src/monika/application/analysis/memory/working_scratchpad.py)
@@ -10420,18 +10468,21 @@
   - `class StrategyHealth`
     - `to_dict() -> Dict[str, Any]`
     - `from_dict(data: Dict[str, Any]) -> 'StrategyHealth'`
-  - `class StrategyDecayMonitor`: In-memory and stateful monitor for tracking per-strategy degradation and incubation.
+  - `class StrategyDecayMonitor`: In-memory and stateful monitor for tracking per-(strategy_id, is_paper) degradation
     - `__init__(min_incubation_trades: Optional[int])`
-    - `strategies() -> list[str]` - *Return list of strategy IDs currently tracked.*
-    - `is_monitored(strategy_id: str) -> bool` - *Check if strategy has explicit health tracking registered.*
-    - `peek_health(strategy_id: str) -> Optional[StrategyHealth]` - *Read-only lookup of tracked strategy health without mutating _health_map.*
-    - `get_health(strategy_id: str) -> StrategyHealth`
-    - `register_incubating_strategy(strategy_id: str) -> StrategyHealth` - *Register a new alpha/synthesized strategy for paper trading incubation.*
-    - `is_tradeable(strategy_id: str) -> bool` - *ACTIVE and MONITORING states are allowed to emit signals.*
-    - `is_live_ready(strategy_id: str) -> bool` - *Check if strategy is healthy, unquarantined, and has passed the paper incubation gate.*
-    - `record_trade_outcome(strategy_id: str, win: bool, is_paper: bool, ...) -> StrategyHealth` - *Update state upon individual trade completion (paper or live).*
+    - `strategies() -> list[str]` - *Return sorted unique strategy IDs currently tracked across partitions.*
+    - `is_monitored(strategy_id: str, is_paper: Optional[bool]) -> bool` - *Check if ``strategy_id`` (or specific ``is_paper`` partition) has explicit health tracking.*
+    - `peek_health(strategy_id: str, is_paper: Optional[bool]) -> Optional[StrategyHealth]` - *Read-only lookup of tracked partition health without mutating ``_health_map``.*
+    - `get_health(strategy_id: str, is_paper: Optional[bool]) -> StrategyHealth`
+    - `get_state(strategy_id: str, is_paper: Optional[bool]) -> DecayState` - *Return current DecayState for ``(strategy_id, is_paper)`` without mutating state.*
+    - `get_risk_multiplier(strategy_id: str, is_paper: Optional[bool]) -> float` - *Return position risk multiplier implied by ``(strategy_id, is_paper)`` health.*
+    - `register_incubating_strategy(strategy_id: str, is_paper: bool) -> StrategyHealth` - *Register a new alpha/synthesized strategy for paper trading incubation.*
+    - `is_tradeable(strategy_id: str, is_paper: Optional[bool]) -> bool` - *ACTIVE and MONITORING states are allowed to emit signals.*
+    - `is_live_ready(strategy_id: str, is_paper: Optional[bool]) -> bool` - *Check if strategy is healthy, unquarantined, and graduated or live-certified.*
+    - `record_trade_outcome(strategy_id: str, win: bool, is_paper: bool, ...) -> StrategyHealth` - *Update state for ``(strategy_id, is_paper)`` with optional idempotent ``trade_key``.*
     - `seed_certified_strategy(strategy_id: str) -> StrategyHealth` - *Seed StrategyDecayMonitor state for an HITL-approved custom strategy (Paper or Live-certified).*
-    - `evaluate(strategy_id: str, recent_trades: List[Any], baseline_win_rate: float) -> StrategyHealth` - *Evaluate strategy against a window of recent trades.*
+    - `seed_custom_strategy(strategy_id: str) -> StrategyHealth` - *Alias for seeding custom strategy partitions explicitly.*
+    - `evaluate(strategy_id: str, recent_trades: List[Any], baseline_win_rate: float, ...) -> StrategyHealth` - *Evaluate strategy partition against a window of recent trades.*
     - `to_dict() -> Dict[str, Dict[str, Any]]`
     - `from_dict(data: Dict[str, Any]) -> None`
     - `async save_to_db(session: Any) -> None` - *Persist decay health state to PostgreSQL SystemConfig via AnalysisDataPort.*
@@ -10439,6 +10490,7 @@
     - `get_instance() -> 'StrategyDecayMonitor'`
     - `reset() -> None`
 - **Top-Level Functions**:
+  - `safe_call_decay(fn: Any) -> Any`: Call a decay/registry method with optional partition kwargs, falling back for legacy stubs.
   - `get_strategy_decay_monitor() -> StrategyDecayMonitor`
 
 #### `equity_gap_fade_bear_short.py` - *E8 Bearish Equity 3-5D SMA5 Swing Short Strategy (US Equities 303, 09:30-09:38 ET, mandatory Track 1).*
@@ -13867,10 +13919,10 @@
     - `async resume_trading(session: Optional[object], requested_by: str) -> dict` - *Universal resume handler:*
     - `async close_positions_batch(filter_type: str, requested_by: str, reason: str, ...) -> dict` - *Menutup posisi secara batch dengan filter ('all', 'profit_only', 'loss_only')*
 - **Top-Level Functions**:
-  - `get_session() -> Any`: Open an async persistence transaction via ExecutionOrderStorePort.
-  - `transactional_advisory_lock(session: object, lock_key: str) -> Any`: Acquire a named transactional advisory lock via ExecutionOrderStorePort.
-  - `async safe_commit(session: object, label: str) -> None`: Commit transaction via ExecutionOrderStorePort with label semantics.
-  - `AgentNotifier() -> NotificationPort`: Resolve NotificationPort via ServiceContainer (preserves test patch seam).
+  - `get_session() -> Any`
+  - `transactional_advisory_lock(session: object, lock_key: str) -> Any`
+  - `async safe_commit(session: object, label: str) -> None`
+  - `AgentNotifier() -> NotificationPort`
 
 #### `fortress_pipeline.py` - *Unified Mechanical Fortress admission pipeline helpers.*
 - **Path**: [`src/monika/application/execution/service/fortress_pipeline.py`](src/monika/application/execution/service/fortress_pipeline.py)
@@ -18649,6 +18701,11 @@
 - **Classes**:
   - `class CustomStrategy(Base)`: Persisted custom trading strategy definition for the Strategy Backtest Lab.
 
+#### `learning_outbox.py` - *SQLAlchemy ORM model for durable trade-close closed-loop learning outbox (0013).*
+- **Path**: [`src/monika/infrastructure/database/domain_models/learning_outbox.py`](src/monika/infrastructure/database/domain_models/learning_outbox.py)
+- **Classes**:
+  - `class TradeCloseOutbox(Base)`: Durable transactional outbox capturing all 7 trade-close paths for post-trade learning.
+
 #### `market.py` - *Market, price, technical, macroeconomic, and SMC models.*
 - **Path**: [`src/monika/infrastructure/database/domain_models/market.py`](src/monika/infrastructure/database/domain_models/market.py)
 - **Classes**:
@@ -18897,6 +18954,12 @@
   - `upgrade() -> None`: Create autonomous orchestration control plane tables and indexes idempotently.
   - `downgrade() -> None`: Drop autonomous orchestration control plane tables and indexes idempotently.
 
+#### `0013_trade_close_outbox.py` - *Add durable trade_close_outbox table for 7-path closed-loop post-trade learning.*
+- **Path**: [`src/monika/infrastructure/database/migrations/versions/0013_trade_close_outbox.py`](src/monika/infrastructure/database/migrations/versions/0013_trade_close_outbox.py)
+- **Top-Level Functions**:
+  - `upgrade() -> None`: Create trade_close_outbox table and indexes idempotently.
+  - `downgrade() -> None`: Drop trade_close_outbox indexes and table idempotently.
+
 ### Folder: `src/monika/infrastructure/database/repositories` <a id="folder-srcmonikainfrastructuredatabaserepositories"></a>
 
 #### `__init__.py` - *Monika Database Repositories.*
@@ -19002,13 +19065,21 @@
   - `async get_activity_logs_by_category(repo: Any, category: str, limit: int) -> List[Dict[str, Any]]`
   - `async list_settled_council_precedents(repo: Any, asset_class: str, archetype: str, ...) -> List[Dict[str, Any]]`: Return strictly causal settled Macro-Regime Council trades closed before ``closed_before_utc``.
 
+#### `_paper_graduation_predicates.py` - *Shared FR-5.3 SQL predicates: verified closed paper trades + strict Quant/AI track partition (SSOT).*
+- **Path**: [`src/monika/infrastructure/database/repositories/_paper_graduation_predicates.py`](src/monika/infrastructure/database/repositories/_paper_graduation_predicates.py)
+- **Top-Level Functions**:
+  - `quant_track_predicate(strategy_col: Any, source_col: Any) -> ColumnElement[bool]`: SQL mirror of ``dual_track.classify_track(...) == "quant"``.
+  - `track_predicate(track: str, strategy_col: Any, source_col: Any) -> ColumnElement[bool]`: Strict per-track predicate; unknown track fails closed (matches nothing).
+  - `verified_closed_predicates(model: Any) -> tuple[ColumnElement[bool], ...]`: Only closed, ledger-verified (``accounting_status == "ok"``), finite-PnL paper rows may count.
+  - `paper_scope_predicates(model: Any) -> tuple[ColumnElement[bool], ...]`: Optional strategy-id and track scoping shared by every graduation query.
+
 #### `_risk_base.py` - *Shared internal base helpers for RiskRepository mixins.*
 - **Path**: [`src/monika/infrastructure/database/repositories/_risk_base.py`](src/monika/infrastructure/database/repositories/_risk_base.py)
 
 #### `_risk_daily_heat_query.py` - *Correlated daily new-entry risk heat query (deduplicating Order -> Position -> Paper/Outcome).*
 - **Path**: [`src/monika/infrastructure/database/repositories/_risk_daily_heat_query.py`](src/monika/infrastructure/database/repositories/_risk_daily_heat_query.py)
 - **Top-Level Functions**:
-  - `async query_daily_new_entry_heat_pct(repo: Any, session: AsyncSession) -> Optional[float]`: Sum correlated daily new-entry risk % since `today_start` without double-counting lifecycle rows.
+  - `async query_daily_new_entry_heat_pct(repo: Any, session: AsyncSession) -> Optional[float]`: Sum correlated daily new-entry risk % since `today_start` (optionally for one track) without double-counting.
 
 #### `_risk_exposure_mixin.py` - *Exposure and active position/order queries mixin for SqlAlchemyRiskRepository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/_risk_exposure_mixin.py`](src/monika/infrastructure/database/repositories/_risk_exposure_mixin.py)
@@ -19467,6 +19538,18 @@
     - `async list_entries(domain_slug: str) -> list[HarnessExperienceRecord]` - *List all experience records for a domain ordered chronologically.*
     - `async get_latest_entry(domain_slug: str) -> Optional[HarnessExperienceRecord]` - *Return the most recently persisted experience record for a domain.*
     - `async get_recent_lessons(domain_slug: str, max_lessons: int) -> list[HarnessExperienceRecord]` - *Return the latest N lessons for a domain ordered oldest-to-newest.*
+
+#### `learning_outbox_repository.py` - *SQLAlchemy repository backing TradeCloseOutboxPort (atomic SQLite + PG16 conditional UPDATE).*
+- **Path**: [`src/monika/infrastructure/database/repositories/learning_outbox_repository.py`](src/monika/infrastructure/database/repositories/learning_outbox_repository.py)
+- **Classes**:
+  - `class SqlAlchemyLearningOutboxRepository`: SQLAlchemy repository implementing TradeCloseOutboxPort with SAVEPOINT dedupe & atomic lease claim.
+    - `__init__() -> None`
+    - `async enqueue_event() -> bool` - *Persist a new outbox event idempotently (SAVEPOINT guards PG16 transactions).*
+    - `async claim_pending_batch() -> list[TradeCloseOutboxRow]` - *Atomically claim up to ``limit`` claimable rows via conditional UPDATE (SQLite + PG16 safe).*
+    - `async mark_done(outbox_id: int) -> bool` - *Mark an outbox row as completed.*
+    - `async mark_failed(outbox_id: int) -> OutboxStatus` - *Record failure; move to dead_letter once attempts >= max_attempts, else schedule retry.*
+    - `async prune_terminal() -> int` - *Delete terminal ('done' or 'dead_letter') rows older than retention_days.*
+    - `async count_by_status() -> dict[str, int]` - *Return counts grouped by outbox status.*
 
 #### `macro_data_repository.py` - *SQLAlchemy 2.0 adapter implementing domain.ports.macro_data_port.MacroDataPort.*
 - **Path**: [`src/monika/infrastructure/database/repositories/macro_data_repository.py`](src/monika/infrastructure/database/repositories/macro_data_repository.py)

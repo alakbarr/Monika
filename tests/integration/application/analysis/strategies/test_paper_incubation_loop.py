@@ -71,7 +71,7 @@ async def test_closed_paper_trade_feeds_the_incubation_counter(db_session):
     async with db_session as session:
         await _close_paper_trade(session, db_session, pnl_pct=1.2)
 
-    health = monitor.get_health(STRATEGY_ID)
+    health = monitor.get_health(STRATEGY_ID, is_paper=True)
     assert health.paper_trades_count == 1
     assert health.paper_wins_count == 1
     assert health.is_incubation_passed is False
@@ -87,7 +87,7 @@ async def test_strategy_graduates_after_enough_good_paper_trades(db_session):
         for _ in range(StrategyDecayMonitor.MIN_INCUBATION_TRADES):
             await _close_paper_trade(session, db_session, pnl_pct=1.2)
 
-    health = monitor.get_health(STRATEGY_ID)
+    health = monitor.get_health(STRATEGY_ID, is_paper=True)
     assert health.paper_trades_count == StrategyDecayMonitor.MIN_INCUBATION_TRADES
     assert health.is_incubation_passed is True
     assert monitor.is_live_ready(STRATEGY_ID) is True
@@ -102,7 +102,7 @@ async def test_losing_paper_trades_do_not_graduate_the_strategy(db_session):
         for _ in range(StrategyDecayMonitor.MIN_INCUBATION_TRADES + 5):
             await _close_paper_trade(session, db_session, pnl_pct=-1.0)
 
-    health = monitor.get_health(STRATEGY_ID)
+    health = monitor.get_health(STRATEGY_ID, is_paper=True)
     assert health.paper_trades_count == StrategyDecayMonitor.MIN_INCUBATION_TRADES + 5
     assert health.is_incubation_passed is False
     assert monitor.is_live_ready(STRATEGY_ID) is False
@@ -121,7 +121,7 @@ async def test_realised_profit_is_used_for_the_profit_factor(db_session):
         for _ in range(7):
             await _close_paper_trade(session, db_session, pnl_pct=3.0)
 
-    health = monitor.get_health(STRATEGY_ID)
+    health = monitor.get_health(STRATEGY_ID, is_paper=True)
     assert health.paper_gross_profit == pytest.approx(21.0)
     assert health.paper_gross_loss == pytest.approx(8.0)
     assert health.paper_gross_profit / max(1e-6, health.paper_gross_loss) == pytest.approx(2.625, abs=0.01)

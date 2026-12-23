@@ -358,7 +358,7 @@ class AutonomousSelfHealingEngine:
         # Lock 6: Seed StrategyDecayMonitor (live_certified=False) for continuous decay auto-rollback
         decay_mon = StrategyDecayMonitor.get_instance()
         for sid in custom_spec.custom_strategy_ids:
-            decay_mon.seed_certified_strategy(sid, live_certified=False)
+            decay_mon.seed_certified_strategy(sid, live_certified=False, is_paper=True)
         self._active_paper_profile = custom_spec.profile_id
         self._active_paper_strategy_ids = list(custom_spec.custom_strategy_ids)
         await self._reporting.dispatch_alert(
@@ -386,7 +386,8 @@ class AutonomousSelfHealingEngine:
         degraded = [
             sid
             for sid in self._active_paper_strategy_ids
-            if (h := decay_mon.peek_health(sid)) is not None and h.state in (DecayState.DECAYED, DecayState.DISABLED)
+            if (h := decay_mon.peek_health(sid, is_paper=True)) is not None
+            and h.state in (DecayState.DECAYED, DecayState.DISABLED)
         ]
         if not degraded:
             return None

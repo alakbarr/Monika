@@ -5,6 +5,9 @@ from types import SimpleNamespace
 from typing import Any, Mapping, Optional
 
 import monika.core.primitives.clock as clock
+from monika.application.analysis.memory.negative_constraint_generator import (
+    persist_post_reflection_telemetry,
+)
 from monika.core.llm.cache_breakpoint_manager import CacheBreakpointManager
 from monika.core.paths import resolve_config_path
 from monika.core.primitives.decision_primitives import (
@@ -602,13 +605,7 @@ class TradeReflector:
         if hasattr(reflection, "embedding"):
             updates["embedding"] = reflection.embedding
         await mem_port.update_reflection(reflection_id, updates, label="trade_reflector")
-        try:
-            from monika.application.analysis.memory.session_search import SessionSearchEngine
-
-            search_engine = SessionSearchEngine()
-            await search_engine.index_reflection(session, reflection_id)
-        except Exception as idx_err:
-            logger.debug(f"[TradeReflector] FTS indexing error for reflection #{reflection_id}: {idx_err}")
+        await self._persist_post_reflection_telemetry(session, reflection_id, reflection)
         try:
             TradingEventStore = get_trading_event_store()
             if TradingEventStore is not None:
@@ -697,6 +694,10 @@ class TradeReflector:
                         )
                 except Exception as neg_err:
                     logger.debug(f"Negative constraint generation non-fatal error: {neg_err}")
+
+    async def _persist_post_reflection_telemetry(self, session: Any, reflection_id: int, reflection: Any) -> None:
+        """Delegate post-reflection indexing, regime scorecard, and visual graduation persistence."""
+        await persist_post_reflection_telemetry(session, reflection_id, reflection, self.settings)
 
     async def _audit_reflection_with_decision_model(
         self,

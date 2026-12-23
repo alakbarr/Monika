@@ -23,6 +23,7 @@ from typing import Any, Callable, Mapping, Optional
 
 from monika.application.analysis.strategies.decay_monitor import DecayState, StrategyDecayMonitor
 from monika.application.services.agent_interrupt_registry import get_agent_interrupt_registry
+from monika.core.config.trading_mode import resolve_trading_mode
 from monika.core.container import get_container, resolve_port
 from monika.core.streaming.live_event_hub import broadcast_live_event
 from monika.domain.agents.hierarchy import MONIKA_AGENT_ID, ORCHESTRATION_GROUP_ID
@@ -210,11 +211,13 @@ class ExecutiveReportingService:
             active_directives = [d for d in dirs if str(d.get("status") or "") in ("pending", "running")]
             leader_lease = await orch.get_active_lease(lease_key="monika_executive_leader", tx_opener=tx)
 
+        is_paper = resolve_trading_mode(self._settings).is_paper
         decay_mon = StrategyDecayMonitor.get_instance()
         decayed_strategies = [
             sid
             for sid in decay_mon.strategies
-            if (h := decay_mon.peek_health(sid)) is not None and h.state in (DecayState.DECAYED, DecayState.DISABLED)
+            if (h := decay_mon.peek_health(sid, is_paper=is_paper)) is not None
+            and h.state in (DecayState.DECAYED, DecayState.DISABLED)
         ]
 
         with self._lock:

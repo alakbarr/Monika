@@ -133,6 +133,7 @@ async def _select_quant_signal_for_symbol(
     toxic_strategies: Any,
     toxic_pairs: Any,
     ev_store: Any,
+    is_paper: bool = False,
 ) -> Tuple[Any, Any, bool]:
     """Evaluate and filter StrategyRegistry quant signals for a single symbol."""
     active_quant_signal = None
@@ -172,9 +173,11 @@ async def _select_quant_signal_for_symbol(
                 or (sid, sym.upper()) in toxic_pairs
             ):
                 continue
-            if not decay_mon.is_tradeable(sid):
+            from monika.application.analysis.strategies.decay_monitor import safe_call_decay
+
+            if not safe_call_decay(decay_mon.is_tradeable, sid, is_paper=is_paper):
                 continue
-            tier = strategy_registry.get_tier(sid, symbol=sym)
+            tier = safe_call_decay(strategy_registry.get_tier, sid, symbol=sym, is_paper=is_paper)
             if tier == strategy_tier.QUARANTINED:
                 continue
             ev_ok = tier == strategy_tier.VALIDATED
@@ -183,16 +186,17 @@ async def _select_quant_signal_for_symbol(
                     ev_ok, _ = ev_store.is_strategy_eligible_to_trade(sid, symbol=sym)
                 except TypeError:
                     ev_ok, _ = ev_store.is_strategy_eligible_to_trade(sid)
-            if not ev_ok and not bool(decay_mon.is_live_ready(sid)):
+            if not ev_ok and not bool(safe_call_decay(decay_mon.is_live_ready, sid, is_paper=is_paper)):
                 continue
             valid_sigs.append(s)
 
         if valid_sigs:
+            from monika.application.analysis.strategies.decay_monitor import safe_call_decay
 
             def _sig_prio(s: Any) -> Tuple[int, float, float]:
                 sid = str(getattr(s, "strategy_id", "") or "")
-                tier = strategy_registry.get_tier(sid, symbol=sym)
-                is_ready = bool(decay_mon.is_live_ready(sid))
+                tier = safe_call_decay(strategy_registry.get_tier, sid, symbol=sym, is_paper=is_paper)
+                is_ready = bool(safe_call_decay(decay_mon.is_live_ready, sid, is_paper=is_paper))
                 conf = float(getattr(s, "confidence", 0.0) or 0.0)
                 s_meta = getattr(s, "meta", None)
                 rank_score = float(s_meta.get("ranking_score", 0.0) or 0.0) if isinstance(s_meta, dict) else 0.0
@@ -204,14 +208,18 @@ async def _select_quant_signal_for_symbol(
             sig_meta = getattr(active_quant_signal, "meta", None)
             sig_meta_dict = sig_meta if isinstance(sig_meta, dict) else {}
             is_orthogonal = _is_orthogonal_quant_strategy(strat_id, sig_meta_dict)
-            tier = strategy_registry.get_tier(strat_id, symbol=sym)
-            is_validated_ready = (tier == strategy_tier.VALIDATED) or bool(decay_mon.is_live_ready(strat_id))
+            tier = safe_call_decay(strategy_registry.get_tier, strat_id, symbol=sym, is_paper=is_paper)
+            is_validated_ready = (tier == strategy_tier.VALIDATED) or bool(
+                safe_call_decay(decay_mon.is_live_ready, strat_id, is_paper=is_paper)
+            )
             if not is_validated_ready and is_orthogonal and ev_store is not None:
                 try:
                     ev_ok_sel, _ = ev_store.is_strategy_eligible_to_trade(strat_id, symbol=sym)
                 except TypeError:
                     ev_ok_sel, _ = ev_store.is_strategy_eligible_to_trade(strat_id)
-                is_validated_ready = bool(ev_ok_sel) and bool(decay_mon.is_tradeable(strat_id))
+                is_validated_ready = bool(ev_ok_sel) and bool(
+                    safe_call_decay(decay_mon.is_tradeable, strat_id, is_paper=is_paper)
+                )
             if not is_validated_ready:
                 active_quant_signal.meta = dict(sig_meta_dict)
                 active_quant_signal.meta["is_incubating"] = True
@@ -242,6 +250,7 @@ async def run_quant_arbitration(
     from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
     from monika.application.analysis.strategies.pretrade_gate import TOXIC_PAIRS, TOXIC_STRATEGIES
     from monika.application.analysis.strategies.registry import StrategyRegistry
+    from monika.core.config.trading_mode import resolve_trading_mode
     from monika.domain.ports import get_default_evidence_store
 
     decision_mode = str(
@@ -251,6 +260,7 @@ async def run_quant_arbitration(
         logger.debug("[QuantArbitration] Skipping quant arbitration (decision_mode=ai_only).")
         return list(actionable), []
 
+    is_paper = resolve_trading_mode(getattr(scheduler, "settings", None)).is_paper
     arbitrator = SignalArbitrator(scheduler.settings)
     decay_mon = get_strategy_decay_monitor()
 
@@ -339,6 +349,7 @@ async def run_quant_arbitration(
                 strategy_registry=StrategyRegistry,
                 strategy_tier=StrategyTier,
                 quarantined_ids=QUARANTINED_STRATEGY_IDS,
+                is_paper=is_paper,
                 toxic_strategies=TOXIC_STRATEGIES,
                 toxic_pairs=TOXIC_PAIRS,
                 ev_store=get_default_evidence_store(),

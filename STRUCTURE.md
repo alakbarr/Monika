@@ -204,6 +204,7 @@ Monika/
 │       │   │   │   └── shadow_extractor.py
 │       │   │   ├── memory/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _outbox_enqueue_helper.py
 │       │   │   │   ├── alpha_calculator.py
 │       │   │   │   ├── background_review.py
 │       │   │   │   ├── chronicle_curator.py
@@ -229,6 +230,7 @@ Monika/
 │       │   │   │   ├── skill_crystallizer.py
 │       │   │   │   ├── skill_curator.py
 │       │   │   │   ├── skill_evolution.py
+│       │   │   │   ├── visual_graduation_evaluator.py
 │       │   │   │   └── working_scratchpad.py
 │       │   │   ├── prefetch/
 │       │   │   │   ├── news_digest/
@@ -1737,6 +1739,7 @@ Monika/
 │       │   │   ├── graph_runtime_port.py
 │       │   │   ├── graph_store_port.py
 │       │   │   ├── indicator_store_port.py
+│       │   │   ├── learning_outbox_port.py
 │       │   │   ├── llm.py
 │       │   │   ├── llm_hooks.py
 │       │   │   ├── llm_runtime_port.py
@@ -1796,6 +1799,7 @@ Monika/
 │       │   │   │   ├── _portfolio_corr_dual_track.py
 │       │   │   │   ├── _xau_exclusivity.py
 │       │   │   │   ├── base.py
+│       │   │   │   ├── dual_track.py
 │       │   │   │   ├── execution_checks.py
 │       │   │   │   ├── intelligence_checks.py
 │       │   │   │   ├── market_checks.py
@@ -2028,6 +2032,7 @@ Monika/
 │       │   │   │   ├── benchmark.py
 │       │   │   │   ├── custom_indicators.py
 │       │   │   │   ├── custom_strategies.py
+│       │   │   │   ├── learning_outbox.py
 │       │   │   │   ├── market.py
 │       │   │   │   ├── memory.py
 │       │   │   │   ├── news.py
@@ -2052,6 +2057,7 @@ Monika/
 │       │   │   │   │   ├── 0010_paired_devices_and_node_leases.py
 │       │   │   │   │   ├── 0011_unify_runtime_stores.py
 │       │   │   │   │   ├── 0012_autonomous_orchestration_control_plane.py
+│       │   │   │   │   ├── 0013_trade_close_outbox.py
 │       │   │   │   │   └── __init__.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── env.py
@@ -2066,6 +2072,7 @@ Monika/
 │       │   │   │   ├── _graph_repository_helpers.py
 │       │   │   │   ├── _macro_equity_calendar_helpers.py
 │       │   │   │   ├── _memory_reflection_queries.py
+│       │   │   │   ├── _paper_graduation_predicates.py
 │       │   │   │   ├── _risk_base.py
 │       │   │   │   ├── _risk_daily_heat_query.py
 │       │   │   │   ├── _risk_exposure_mixin.py
@@ -2096,6 +2103,7 @@ Monika/
 │       │   │   │   ├── execution_sync_store_repository.py
 │       │   │   │   ├── graph_repository.py
 │       │   │   │   ├── harness_experience_repository.py
+│       │   │   │   ├── learning_outbox_repository.py
 │       │   │   │   ├── macro_data_repository.py
 │       │   │   │   ├── market_data_repository.py
 │       │   │   │   ├── market_structure_repository.py
@@ -3943,6 +3951,8 @@ Monika/
 │   │   │   ├── test_commit2_ai_debate_tracka.py
 │   │   │   ├── test_commit2_percep_timesfm.py
 │   │   │   ├── test_commit2_quant_wiring_t3.py
+│   │   │   ├── test_commit3_decay_memory.py
+│   │   │   ├── test_commit3_outbox_7paths.py
 │   │   │   ├── test_data_integrity_app_remediation.py
 │   │   │   ├── test_hitl_mt5_pnl_integrity_regressions.py
 │   │   │   ├── test_incident_2026_12_09_regressions.py
@@ -4200,6 +4210,7 @@ Monika/
 │   │   │   │   ├── test_calendar_freshness.py
 │   │   │   │   ├── test_commit2_risk_fortress.py
 │   │   │   │   ├── test_commit3_cppi_heat_and_timesfm.py
+│   │   │   │   ├── test_commit3_dual_track_fr53.py
 │   │   │   │   ├── test_commit7_hyper_fortress_9.py
 │   │   │   │   ├── test_core_invariants.py
 │   │   │   │   ├── test_daily_rollover_ny_close.py
@@ -4373,6 +4384,7 @@ Monika/
 │   │   │   │   ├── test_candidate_lessons_shadow_validation.py
 │   │   │   │   ├── test_central_config_and_security.py
 │   │   │   │   ├── test_cleanup.py
+│   │   │   │   ├── test_commit3_wave3a_outbox_and_v9.py
 │   │   │   │   ├── test_confluence_verifier.py
 │   │   │   │   ├── test_consecutive_sl_query_fix.py
 │   │   │   │   ├── test_core_engine_safety.py
@@ -4987,4 +4999,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4488
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4500

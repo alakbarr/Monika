@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from monika.core.paths import get_skills_dir
+from monika.core.paths import get_runtime_skills_dir, get_skills_dir
 from monika.core.primitives.decision_primitives import (
     Noul,
     extract_binary_prob,
@@ -21,11 +21,22 @@ class ProgressivePlaybookLoader:
     def __init__(self, base_dir: Optional[str] = None):
         if base_dir:
             self.base_dir = Path(base_dir)
+            self.runtime_crystallized_dir: Optional[Path] = None
         else:
             self.base_dir = get_skills_dir() / "trading"
+            self.runtime_crystallized_dir = get_runtime_skills_dir() / "crystallized"
 
         self.playbooks_dir = self.base_dir / "playbooks"
         self.crystallized_dir = self.base_dir.parent / "crystallized"
+
+    def _get_crystallized_dirs(self) -> List[Path]:
+        """Return crystallized skill directories in runtime-first overlay order."""
+        dirs: List[Path] = []
+        if self.runtime_crystallized_dir is not None:
+            dirs.append(self.runtime_crystallized_dir)
+        if self.crystallized_dir not in dirs:
+            dirs.append(self.crystallized_dir)
+        return dirs
 
     def get_level0_index(self) -> str:
         """
@@ -60,15 +71,24 @@ class ProgressivePlaybookLoader:
             except Exception:
                 return False
 
-        # Collect crystallized skills first, then group playbooks by symbol prefix for round-robin diversity
+        # Collect crystallized skills first (runtime overlay shadows static), then group playbooks by symbol prefix
         crystallized_entries: List[str] = []
-        if self.crystallized_dir.exists():
-            for c in sorted(self.crystallized_dir.glob("*/SKILL.md")):
-                if not _is_deprecated(c):
-                    crystallized_entries.append(_format_entry(c, "Crystallized"))
-            for c in sorted(self.crystallized_dir.glob("*.md")):
-                if c.name != "SKILL.md" and not _is_deprecated(c):
-                    crystallized_entries.append(_format_entry(c, "Crystallized"))
+        seen_crystallized: set[str] = set()
+        for c_dir in self._get_crystallized_dirs():
+            if not c_dir.exists():
+                continue
+            for c in sorted(c_dir.glob("*/SKILL.md")):
+                cname = c.parent.name.lower()
+                if cname in seen_crystallized or _is_deprecated(c):
+                    continue
+                seen_crystallized.add(cname)
+                crystallized_entries.append(_format_entry(c, "Crystallized"))
+            for c in sorted(c_dir.glob("*.md")):
+                cname = c.stem.lower()
+                if c.name == "SKILL.md" or cname in seen_crystallized or _is_deprecated(c):
+                    continue
+                seen_crystallized.add(cname)
+                crystallized_entries.append(_format_entry(c, "Crystallized"))
 
         playbook_buckets: Dict[str, List[str]] = {}
         if self.playbooks_dir.exists():
@@ -161,22 +181,29 @@ class ProgressivePlaybookLoader:
                     score += 3
             return score
 
-        exact_candidates = [
-            self.crystallized_dir / sym_lower / "SKILL.md",
-            self.crystallized_dir / f"{sym_lower}.md",
-            self.playbooks_dir / sym_lower / "SKILL.md",
-            self.playbooks_dir / f"{sym_lower}-playbook" / "SKILL.md",
-            self.playbooks_dir / f"{sym_lower}_playbook" / "SKILL.md",
-            self.playbooks_dir / f"{sym_lower}.md",
-            self.playbooks_dir / f"{sym_lower}_playbook.md",
-        ]
+        cryst_dirs = self._get_crystallized_dirs()
+        exact_candidates: list[Path] = []
+        for c_dir in cryst_dirs:
+            exact_candidates.append(c_dir / sym_lower / "SKILL.md")
+            exact_candidates.append(c_dir / f"{sym_lower}.md")
+        exact_candidates.extend(
+            [
+                self.playbooks_dir / sym_lower / "SKILL.md",
+                self.playbooks_dir / f"{sym_lower}-playbook" / "SKILL.md",
+                self.playbooks_dir / f"{sym_lower}_playbook" / "SKILL.md",
+                self.playbooks_dir / f"{sym_lower}.md",
+                self.playbooks_dir / f"{sym_lower}_playbook.md",
+            ]
+        )
         for c in exact_candidates:
             res = _read_active_with_meta(c)
             if res is not None:
                 return res[0], []
 
         scored_matches: list[tuple[int, int, str, str]] = []
-        for dir_prio, sdir in enumerate((self.crystallized_dir, self.playbooks_dir)):
+        seen_cryst_names: set[str] = set()
+        num_cryst = len(cryst_dirs)
+        for dir_prio, sdir in enumerate((*cryst_dirs, self.playbooks_dir)):
             if not sdir.exists():
                 continue
             candidates_in_dir: list[tuple[str, Path]] = [
@@ -185,9 +212,13 @@ class ProgressivePlaybookLoader:
             for sub_skill in sorted(sdir.glob("*/SKILL.md")):
                 candidates_in_dir.append((sub_skill.parent.name.lower(), sub_skill))
             for cand_name, cand_path in candidates_in_dir:
+                if dir_prio < num_cryst and cand_name in seen_cryst_names:
+                    continue
                 if sym_pattern.match(cand_name):
                     res = _read_active_with_meta(cand_path)
                     if res is not None:
+                        if dir_prio < num_cryst:
+                            seen_cryst_names.add(cand_name)
                         content, meta = res
                         sc = _score_candidate(cand_path, meta, content)
                         scored_matches.append((-sc, dir_prio, str(cand_path), content))

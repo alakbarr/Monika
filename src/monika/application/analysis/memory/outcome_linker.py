@@ -205,11 +205,16 @@ class OutcomeLinker:
                                 from monika.application.analysis.strategies.decay_monitor import (
                                     get_strategy_decay_monitor,
                                 )
+                                from monika.core.config.trading_mode import resolve_trading_mode
 
+                                is_paper = resolve_trading_mode(self.settings).is_paper
                                 decay_mon = get_strategy_decay_monitor()
                                 decay_mon.record_trade_outcome(
                                     strategy_id=str(source_strat_id),
                                     win=won,
+                                    is_paper=is_paper,
+                                    profit=float(total_pnl) if total_pnl is not None else None,
+                                    trade_key=f"outcome:{analysis_id}",
                                 )
                                 await decay_mon.save_to_db(session)
                             except Exception as d_err:

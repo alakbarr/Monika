@@ -64,11 +64,20 @@ async def arbitrate_and_route_candidates(
         buy_candidates = [c for c in candidates if (c.direction or "").lower() == "buy"]
         sell_candidates = [c for c in candidates if (c.direction or "").lower() == "sell"]
 
+        from types import SimpleNamespace
+
+        from monika.application.analysis.strategies.decay_monitor import safe_call_decay
+        from monika.core.config.trading_mode import resolve_trading_mode
+
+        is_paper = resolve_trading_mode(getattr(runner, "settings", None)).is_paper
         decay_mon = _esr.get_strategy_decay_monitor()
+        decay_view = SimpleNamespace(
+            get_health=lambda sid: safe_call_decay(decay_mon.get_health, sid, is_paper=is_paper)
+        )
         w_buy, w_sell, buy_ratio, sell_ratio = compute_candidate_direction_weights(
             buy_candidates,
             sell_candidates,
-            decay_mon,
+            decay_view,
             monitoring_states=(_esr.DecayState.MONITORING.value.lower(), "incubating"),
             decayed_states=(_esr.DecayState.DECAYED.value.lower(), "degraded"),
             default_state=_esr.DecayState.ACTIVE.value,

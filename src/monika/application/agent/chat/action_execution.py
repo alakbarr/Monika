@@ -101,7 +101,7 @@ class ActionExecutionComponent(_ChatAgentBase):
         decay_mon, ev_store = StrategyDecayMonitor.get_instance(), get_default_evidence_store()
         default_sym = spec.asset_universe[0] if spec.asset_universe else "XAUUSD"
         for sid in spec.custom_strategy_ids:
-            decay_mon.seed_certified_strategy(sid, live_certified=live_certified)
+            decay_mon.seed_certified_strategy(sid, live_certified=live_certified, is_paper=not live_certified)
             if ev_store is not None and hasattr(ev_store, "record_evidence"):
                 ev_store.record_evidence(
                     strategy_id=sid,

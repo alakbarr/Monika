@@ -54,19 +54,28 @@ class StrategyRegistry:
             cls._tier_cache.clear()
 
     @classmethod
-    def get_tier(cls, strategy_id: str, symbol: Optional[str] = None) -> StrategyTier:
-        return cls._resolve_tier(strategy_id, symbol=symbol)
+    def get_tier(
+        cls, strategy_id: str, symbol: Optional[str] = None, *, is_paper: Optional[bool] = None
+    ) -> StrategyTier:
+        return cls._resolve_tier(strategy_id, symbol=symbol, is_paper=is_paper)
 
     @classmethod
-    def _resolve_tier(cls, strategy_id: str, symbol: Optional[str] = None) -> StrategyTier:
+    def _resolve_tier(
+        cls, strategy_id: str, symbol: Optional[str] = None, *, is_paper: Optional[bool] = None
+    ) -> StrategyTier:
         if strategy_id in cls.QUARANTINED_STRATEGY_IDS:
             return StrategyTier.QUARANTINED
         try:
             from monika.domain.ports import get_default_evidence_store
-            from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+            from monika.application.analysis.strategies.decay_monitor import (
+                get_strategy_decay_monitor,
+                safe_call_decay,
+            )
 
             decay_mon = get_strategy_decay_monitor()
-            if decay_mon.is_monitored(strategy_id) and not decay_mon.is_tradeable(strategy_id):
+            if safe_call_decay(decay_mon.is_monitored, strategy_id, is_paper=is_paper) and not safe_call_decay(
+                decay_mon.is_tradeable, strategy_id, is_paper=is_paper
+            ):
                 return StrategyTier.QUARANTINED
 
             evidence_store = get_default_evidence_store()
@@ -77,7 +86,9 @@ class StrategyRegistry:
             except TypeError:
                 eligible, reason = evidence_store.is_strategy_eligible_to_trade(strategy_id)
             if eligible:
-                if decay_mon.is_monitored(strategy_id) and not decay_mon.is_live_ready(strategy_id):
+                if safe_call_decay(decay_mon.is_monitored, strategy_id, is_paper=is_paper) and not safe_call_decay(
+                    decay_mon.is_live_ready, strategy_id, is_paper=is_paper
+                ):
                     logger.debug(f"[StrategyRegistry] {strategy_id} has evidence but pending paper incubation")
                     return StrategyTier.EXPERIMENTAL
                 return StrategyTier.VALIDATED
@@ -95,8 +106,8 @@ class StrategyRegistry:
         return strategy_cls
 
     @classmethod
-    def _ensure_loaded(cls) -> None:
-        if not cls._registry:
+    def _ensure_loaded(cls, *, force: bool = False) -> None:
+        if force or not cls._registry:
             from monika.core.container import get_runtime_hook
 
             hook = get_runtime_hook("ensure_strategies_loaded")
@@ -139,11 +150,15 @@ class StrategyRegistry:
     @classmethod
     def get_strategy(cls, strategy_id: str) -> Optional[Type[EdgeStrategy]]:
         cls._ensure_loaded()
+        if strategy_id not in cls._registry:
+            cls._ensure_loaded(force=True)
         return cls._registry.get(strategy_id)
 
     @classmethod
     def get(cls, strategy_id: str) -> Optional[Type[EdgeStrategy]]:
         cls._ensure_loaded()
+        if strategy_id not in cls._registry:
+            cls._ensure_loaded(force=True)
         return cls._registry.get(strategy_id)
 
     @classmethod
@@ -554,11 +569,16 @@ class StrategyRegistry:
                         logger.debug(f"[{strat_name}] Suppressed: incompatible with current regime '{current_regime}'")
                         continue
 
-                from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+                from monika.application.analysis.strategies.decay_monitor import (
+                    get_strategy_decay_monitor,
+                    safe_call_decay,
+                )
+                from monika.core.config.trading_mode import resolve_trading_mode
 
+                is_paper = resolve_trading_mode(strat.settings).is_paper
                 decay_mon = get_strategy_decay_monitor()
-                if not decay_mon.is_tradeable(strat_id):
-                    peeked = decay_mon.peek_health(strat_id)
+                if not safe_call_decay(decay_mon.is_tradeable, strat_id, is_paper=is_paper):
+                    peeked = safe_call_decay(decay_mon.peek_health, strat_id, is_paper=is_paper)
                     state_label = peeked.state.value if peeked is not None else "unmonitored"
                     logger.debug(f"[{strat_name}] Suppressed by StrategyDecayMonitor (state={state_label})")
                     continue
@@ -655,10 +675,15 @@ class StrategyRegistry:
             )
             return None
 
-        from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+        from monika.application.analysis.strategies.decay_monitor import (
+            get_strategy_decay_monitor,
+            safe_call_decay,
+        )
+        from monika.core.config.trading_mode import resolve_trading_mode
 
+        is_paper = resolve_trading_mode(settings).is_paper
         decay_mon = get_strategy_decay_monitor()
-        if not decay_mon.is_tradeable(strategy_id):
+        if not safe_call_decay(decay_mon.is_tradeable, strategy_id, is_paper=is_paper):
             logger.debug(
                 f"[StrategyRegistry] Suppressed by StrategyDecayMonitor: Strategy '{strategy_id}' is not tradeable."
             )

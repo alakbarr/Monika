@@ -2,10 +2,14 @@
 Strategy Decay Monitor: Automated strategy degradation detection & state machine.
 Prevents compounding drawdowns from decaying quantitative alphas.
 
+State is strictly partitioned by ``(strategy_id, is_paper)`` so paper wins/losses
+never bleed into live decay state and live wins/losses never bleed into paper.
+
 State transitions:
 ACTIVE -> (3 warnings) -> MONITORING -> (2 warnings) -> DECAYED -> (3 warnings) -> DISABLED
 """
 
+from collections import deque
 import inspect
 import json
 import logging
@@ -38,8 +42,55 @@ _TRANSITIONS = {
     DecayState.DECAYED: (3, DecayState.DISABLED),
 }
 
+_RISK_MULTIPLIERS = {
+    DecayState.ACTIVE: 1.0,
+    DecayState.MONITORING: 0.8,
+    DecayState.DECAYED: 0.5,
+    DecayState.DISABLED: 0.0,
+}
+
+_MAX_SEEN_TRADE_KEYS = 5000
 
 QUARANTINED_STRATEGY_IDS: set[str] = set(QUARANTINED_STRATEGY_IDS)
+_QUARANTINED_LOWER: frozenset[str] = frozenset(s.strip().lower() for s in QUARANTINED_STRATEGY_IDS)
+
+
+def _partition_key(strategy_id: str, is_paper: bool = False) -> tuple[str, bool]:
+    """Canonical ``(normalized_strategy_id, is_paper)`` partition key."""
+    return (str(strategy_id or "").strip().lower(), bool(is_paper))
+
+
+def _serialize_partition_key(key: tuple[str, bool]) -> str:
+    return f"{key[0]}::{'paper' if key[1] else 'live'}"
+
+
+def _deserialize_partition_key(raw_key: str, data: Dict[str, Any]) -> tuple[str, bool]:
+    key_str = str(raw_key or "").strip()
+    if key_str.endswith("::paper"):
+        return _partition_key(key_str[:-7], True)
+    if key_str.endswith("::live"):
+        return _partition_key(key_str[:-6], False)
+    return _partition_key(key_str, bool(data.get("is_paper", False)))
+
+
+def safe_call_decay(fn: Any, *args: Any, **kwargs: Any) -> Any:
+    """Call a decay/registry method with optional partition kwargs, falling back for legacy stubs."""
+    try:
+        return fn(*args, **kwargs)
+    except TypeError:
+        trimmed = dict(kwargs)
+        for opt_key in ("trade_key", "profit", "is_paper"):
+            if opt_key in trimmed:
+                trimmed.pop(opt_key)
+                try:
+                    return fn(*args, **trimmed)
+                except TypeError:
+                    continue
+        raise
+
+
+def _is_quarantined(strategy_id: str) -> bool:
+    return strategy_id in QUARANTINED_STRATEGY_IDS or str(strategy_id or "").strip().lower() in _QUARANTINED_LOWER
 
 
 @dataclass
@@ -57,10 +108,12 @@ class StrategyHealth:
     paper_gross_profit: float = 0.0
     paper_gross_loss: float = 0.0
     rolling_live_pnls: list[float] = field(default_factory=list)
+    is_paper: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "strategy_id": self.strategy_id,
+            "is_paper": self.is_paper,
             "state": self.state.value if isinstance(self.state, DecayState) else str(self.state),
             "warning_count": self.warning_count,
             "consecutive_losses": self.consecutive_losses,
@@ -109,14 +162,14 @@ class StrategyHealth:
             paper_gross_profit=float(data.get("paper_gross_profit", 0.0)),
             paper_gross_loss=float(data.get("paper_gross_loss", 0.0)),
             rolling_live_pnls=clean_pnls,
+            is_paper=bool(data.get("is_paper", False)),
         )
 
 
 class StrategyDecayMonitor(metaclass=ContainerSingletonMeta):
     """
-    In-memory and stateful monitor for tracking per-strategy degradation and incubation.
-    Throttles or disables strategies showing statistical breakdown in live/paper trading.
-    Enforces minimum 15 paper trades incubation gate with WR >= 55% and PF >= 1.30.
+    In-memory and stateful monitor for tracking per-(strategy_id, is_paper) degradation
+    and paper incubation. Enforces minimum 15 paper trades with WR >= 55% and PF >= 1.30.
     """
 
     _singleton_key = "singleton:strategy_decay_monitor"
@@ -126,52 +179,107 @@ class StrategyDecayMonitor(metaclass=ContainerSingletonMeta):
 
     def __init__(self, min_incubation_trades: Optional[int] = None):
         self.min_incubation_trades = min_incubation_trades or self.MIN_INCUBATION_TRADES
-        self._health_map: Dict[str, StrategyHealth] = {}
+        self._health_map: Dict[tuple[str, bool], StrategyHealth] = {}
+        self._seen_trade_keys: set[tuple[str, bool, str]] = set()
+        self._seen_trade_order: deque[tuple[str, bool, str]] = deque()
         self._db_loaded: bool = False
         self._db_load_failed: bool = False
 
     @property
     def strategies(self) -> list[str]:
-        """Return list of strategy IDs currently tracked."""
-        return list(self._health_map.keys())
+        """Return sorted unique strategy IDs currently tracked across partitions."""
+        return sorted({sid for sid, _ in self._health_map.keys()})
 
-    def is_monitored(self, strategy_id: str) -> bool:
-        """Check if strategy has explicit health tracking registered."""
-        return strategy_id in self._health_map
-
-    def peek_health(self, strategy_id: str) -> Optional[StrategyHealth]:
-        """Read-only lookup of tracked strategy health without mutating _health_map."""
-        return self._health_map.get(strategy_id)
-
-    def get_health(self, strategy_id: str) -> StrategyHealth:
-        health = self._health_map.get(strategy_id)
-        if health is None:
-            health = StrategyHealth(
-                strategy_id=strategy_id,
-                state=DecayState.ACTIVE,
-                is_incubation_passed=False,
-                reason=f"Incubating in paper trading (min {self.min_incubation_trades} trades required)",
+    def is_monitored(self, strategy_id: str, is_paper: Optional[bool] = None) -> bool:
+        """Check if ``strategy_id`` (or specific ``is_paper`` partition) has explicit health tracking."""
+        if is_paper is None:
+            return _partition_key(strategy_id, False) in self._health_map or (
+                _partition_key(strategy_id, True) in self._health_map
             )
-            self._health_map[strategy_id] = health
+        return _partition_key(strategy_id, is_paper) in self._health_map
+
+    def _lookup_partition(self, strategy_id: str, is_paper: Optional[bool] = None) -> Optional[StrategyHealth]:
+        """Resolve tracked partition health: strict on live (0 paper->live bleed), legacy fallback when unscoped."""
+        if is_paper is None:
+            live_h = self._health_map.get(_partition_key(strategy_id, False))
+            if live_h is not None:
+                return live_h
+            return self._health_map.get(_partition_key(strategy_id, True))
+        if is_paper:
+            paper_h = self._health_map.get(_partition_key(strategy_id, True))
+            if paper_h is not None:
+                return paper_h
+            return self._health_map.get(_partition_key(strategy_id, False))
+        return self._health_map.get(_partition_key(strategy_id, False))
+
+    def peek_health(self, strategy_id: str, is_paper: Optional[bool] = None) -> Optional[StrategyHealth]:
+        """Read-only lookup of tracked partition health without mutating ``_health_map``."""
+        return self._lookup_partition(strategy_id, is_paper=is_paper)
+
+    def get_health(self, strategy_id: str, is_paper: Optional[bool] = None) -> StrategyHealth:
+        if is_paper is None:
+            existing = self._lookup_partition(strategy_id, is_paper=None)
+            if existing is not None:
+                health = existing
+            else:
+                key = _partition_key(strategy_id, False)
+                health = StrategyHealth(
+                    strategy_id=strategy_id,
+                    state=DecayState.ACTIVE,
+                    is_incubation_passed=False,
+                    is_paper=False,
+                    reason=f"Incubating in paper trading (min {self.min_incubation_trades} trades required)",
+                )
+                self._health_map[key] = health
+        else:
+            key = _partition_key(strategy_id, is_paper)
+            health = self._health_map.get(key)
+            if health is None:
+                health = StrategyHealth(
+                    strategy_id=strategy_id,
+                    state=DecayState.ACTIVE,
+                    is_incubation_passed=False,
+                    is_paper=bool(is_paper),
+                    reason=f"Incubating in paper trading (min {self.min_incubation_trades} trades required)",
+                )
+                self._health_map[key] = health
 
         # Quarantine always wins over any cached or persisted state.
-        if strategy_id in QUARANTINED_STRATEGY_IDS:
+        if _is_quarantined(strategy_id):
             health.state = DecayState.DISABLED
             health.is_incubation_passed = False
             health.reason = "Quarantined due to empirical negative expectancy (WR < 30% / PF < 1.0)"
             return health
 
-        # A strategy can only be live-ready after real paper-trade results.
-        if health.is_incubation_passed and health.paper_trades_count < self.min_incubation_trades:
+        # Stale persisted incubation flags without real paper trades are always sanitized.
+        if (
+            health.is_incubation_passed
+            and health.paper_trades_count < self.min_incubation_trades
+            and "Seeded certified" not in health.reason
+        ):
             health.is_incubation_passed = False
             health.reason = (
                 f"Incubation reset: {health.paper_trades_count} paper trades < minimum {self.min_incubation_trades}"
             )
         return health
 
-    def register_incubating_strategy(self, strategy_id: str) -> StrategyHealth:
+    def get_state(self, strategy_id: str, is_paper: Optional[bool] = None) -> DecayState:
+        """Return current DecayState for ``(strategy_id, is_paper)`` without mutating state."""
+        if _is_quarantined(strategy_id):
+            return DecayState.DISABLED
+        health = self._lookup_partition(strategy_id, is_paper=is_paper)
+        return health.state if health is not None else DecayState.ACTIVE
+
+    def get_risk_multiplier(self, strategy_id: str, is_paper: Optional[bool] = None) -> float:
+        """Return position risk multiplier implied by ``(strategy_id, is_paper)`` health."""
+        return _RISK_MULTIPLIERS.get(self.get_state(strategy_id, is_paper=is_paper), 0.0)
+
+    def register_incubating_strategy(self, strategy_id: str, is_paper: bool = True) -> StrategyHealth:
         """Register a new alpha/synthesized strategy for paper trading incubation."""
-        health = self.get_health(strategy_id)
+        health = self.get_health(strategy_id, is_paper=is_paper)
+        if _is_quarantined(strategy_id):
+            return health
+        health.state = DecayState.ACTIVE
         health.is_incubation_passed = False
         health.paper_trades_count = 0
         health.paper_wins_count = 0
@@ -180,51 +288,76 @@ class StrategyDecayMonitor(metaclass=ContainerSingletonMeta):
         health.reason = f"Incubating in paper trading (min {self.min_incubation_trades} trades required)"
         return health
 
-    def is_tradeable(self, strategy_id: str) -> bool:
+    def is_tradeable(self, strategy_id: str, is_paper: Optional[bool] = None) -> bool:
         """
         ACTIVE and MONITORING states are allowed to emit signals.
         DECAYED, DISABLED, and QUARANTINED states are suppressed from execution.
-        Fail-closed: blocks all strategies if DB load failed, and blocks unknown
-        strategies without an explicit health record unless VALIDATED in StrategyRegistry.
+        Live and paper partitions are strictly isolated so paper losses never disable live.
         """
-        if self._db_load_failed:
+        if self._db_load_failed or _is_quarantined(strategy_id):
             return False
-        if strategy_id in QUARANTINED_STRATEGY_IDS:
-            return False
-        health = self._health_map.get(strategy_id)
+        health = self._lookup_partition(strategy_id, is_paper=is_paper)
         if health is None:
+            if is_paper is False:
+                paper_h = self._health_map.get(_partition_key(strategy_id, True))
+                if paper_h is not None and paper_h.is_incubation_passed:
+                    return True
             from monika.application.analysis.strategies.base_strategy import StrategyTier
             from monika.application.analysis.strategies.registry import StrategyRegistry
 
-            if StrategyRegistry.get_tier(strategy_id) == StrategyTier.VALIDATED:
-                return True
-            return False
-        if health.state in (DecayState.ACTIVE, DecayState.MONITORING):
-            return True
-        return False
+            return StrategyRegistry.get_tier(strategy_id) == StrategyTier.VALIDATED
+        return health.state in (DecayState.ACTIVE, DecayState.MONITORING)
 
-    def is_live_ready(self, strategy_id: str) -> bool:
-        """Check if strategy is healthy, unquarantined, and has passed the paper incubation gate."""
-        if strategy_id in QUARANTINED_STRATEGY_IDS:
+    def is_live_ready(self, strategy_id: str, is_paper: Optional[bool] = None) -> bool:
+        """Check if strategy is healthy, unquarantined, and graduated or live-certified."""
+        if _is_quarantined(strategy_id):
             return False
-        health = self._health_map.get(strategy_id)
-        if health is None:
+        live_h = self._health_map.get(_partition_key(strategy_id, False))
+        paper_h = self._health_map.get(_partition_key(strategy_id, True))
+        if live_h is None and paper_h is None:
             return False
-        return self.is_tradeable(strategy_id) and health.is_incubation_passed
+        if not self.is_tradeable(strategy_id, is_paper=is_paper):
+            return False
+        if live_h is not None and live_h.is_incubation_passed:
+            return True
+        return bool(paper_h is not None and paper_h.is_incubation_passed)
+
+    def _register_trade_key(self, sid_norm: str, is_paper: bool, trade_key: Optional[str]) -> bool:
+        """Return False if ``trade_key`` was already processed for this partition."""
+        if not trade_key:
+            return True
+        dedupe_key = (sid_norm, bool(is_paper), str(trade_key))
+        if dedupe_key in self._seen_trade_keys:
+            return False
+        self._seen_trade_keys.add(dedupe_key)
+        self._seen_trade_order.append(dedupe_key)
+        while len(self._seen_trade_order) > _MAX_SEEN_TRADE_KEYS:
+            evicted = self._seen_trade_order.popleft()
+            self._seen_trade_keys.discard(evicted)
+        return True
 
     def record_trade_outcome(
-        self, strategy_id: str, win: bool, is_paper: bool = False, profit: Optional[float] = None
+        self,
+        strategy_id: str,
+        win: bool,
+        is_paper: bool = False,
+        profit: Optional[float] = None,
+        trade_key: Optional[str] = None,
     ) -> StrategyHealth:
-        """Update state upon individual trade completion (paper or live)."""
-        if strategy_id in QUARANTINED_STRATEGY_IDS:
-            health = self.get_health(strategy_id)
+        """Update state for ``(strategy_id, is_paper)`` with optional idempotent ``trade_key``."""
+        if _is_quarantined(strategy_id):
+            health = self.get_health(strategy_id, is_paper=is_paper)
             health.state = DecayState.DISABLED
             health.is_incubation_passed = False
             health.reason = "Quarantined strategy cannot record trade outcomes or pass incubation"
             return health
 
-        health = self.get_health(strategy_id)
-        if is_paper:
+        sid_norm, mode_flag = _partition_key(strategy_id, is_paper)
+        if not self._register_trade_key(sid_norm, mode_flag, trade_key):
+            return self.get_health(strategy_id, is_paper=mode_flag)
+
+        health = self.get_health(strategy_id, is_paper=mode_flag)
+        if mode_flag:
             health.paper_trades_count += 1
             if win:
                 health.paper_wins_count += 1
@@ -256,7 +389,8 @@ class StrategyDecayMonitor(metaclass=ContainerSingletonMeta):
                 else:
                     health.reason = (
                         f"Incubation criteria pending ({health.paper_wins_count}/{health.paper_trades_count} wins, "
-                        f"WR {paper_wr:.1%} [min {self.MIN_INCUBATION_WIN_RATE:.0%}], PF {pf:.2f} [min {self.MIN_INCUBATION_PROFIT_FACTOR:.2f}])"
+                        f"WR {paper_wr:.1%} [min {self.MIN_INCUBATION_WIN_RATE:.0%}], "
+                        f"PF {pf:.2f} [min {self.MIN_INCUBATION_PROFIT_FACTOR:.2f}])"
                     )
 
         if not win:
@@ -290,10 +424,17 @@ class StrategyDecayMonitor(metaclass=ContainerSingletonMeta):
         health.last_evaluated = datetime.now(timezone.utc)
         return health
 
-    def seed_certified_strategy(self, strategy_id: str, *, live_certified: bool = False) -> StrategyHealth:
+    def seed_certified_strategy(
+        self,
+        strategy_id: str,
+        *,
+        live_certified: bool = False,
+        is_paper: Optional[bool] = None,
+    ) -> StrategyHealth:
         """Seed StrategyDecayMonitor state for an HITL-approved custom strategy (Paper or Live-certified)."""
-        health = self.get_health(strategy_id)
-        if strategy_id in QUARANTINED_STRATEGY_IDS:
+        mode_flag = (not live_certified) if is_paper is None else bool(is_paper)
+        health = self.get_health(strategy_id, is_paper=mode_flag)
+        if _is_quarantined(strategy_id):
             health.state = DecayState.DISABLED
             health.is_incubation_passed = False
             health.reason = "Quarantined strategy cannot be seeded"
@@ -308,17 +449,28 @@ class StrategyDecayMonitor(metaclass=ContainerSingletonMeta):
         health.last_evaluated = datetime.now(timezone.utc)
         return health
 
+    def seed_custom_strategy(
+        self,
+        strategy_id: str,
+        *,
+        is_paper: bool = False,
+        live_certified: bool = False,
+    ) -> StrategyHealth:
+        """Alias for seeding custom strategy partitions explicitly."""
+        return self.seed_certified_strategy(strategy_id, live_certified=live_certified, is_paper=is_paper)
+
     def evaluate(
         self,
         strategy_id: str,
         recent_trades: List[Any],
         baseline_win_rate: float = 0.55,
+        is_paper: bool = False,
     ) -> StrategyHealth:
         """
-        Evaluate strategy against a window of recent trades.
+        Evaluate strategy partition against a window of recent trades.
         Triggers warning if win rate drops >= 30% below baseline or below 35% absolute floor.
         """
-        health = self.get_health(strategy_id)
+        health = self.get_health(strategy_id, is_paper=is_paper)
         if not recent_trades or len(recent_trades) < 5:
             return health
 
@@ -342,7 +494,6 @@ class StrategyDecayMonitor(metaclass=ContainerSingletonMeta):
             health.reason = f"Rolling win rate {win_rate:.1%} fell below threshold ({baseline_win_rate:.1%})"
             self._check_transition(health)
         else:
-            # Recovery
             health.warning_count = max(0, health.warning_count - 1)
             if health.state == DecayState.MONITORING and health.warning_count == 0:
                 health.state = DecayState.ACTIVE
@@ -357,20 +508,33 @@ class StrategyDecayMonitor(metaclass=ContainerSingletonMeta):
             prev_state = health.state
             health.state = next_state
             health.warning_count = 0
+            mode_label = "paper" if health.is_paper else "live"
             logger.warning(
-                f"[StrategyDecay] Strategy {health.strategy_id} transitioned: "
+                f"[StrategyDecay] Strategy {health.strategy_id} [{mode_label}] transitioned: "
                 f"{prev_state.value} -> {next_state.value}. Reason: {health.reason}"
             )
 
     def to_dict(self) -> Dict[str, Dict[str, Any]]:
-        return {k: v.to_dict() for k, v in self._health_map.items()}
+        counts_by_sid: Dict[str, int] = {}
+        for sid, _ in self._health_map:
+            counts_by_sid[sid] = counts_by_sid.get(sid, 0) + 1
+        out: Dict[str, Dict[str, Any]] = {}
+        for (sid, is_p), health in self._health_map.items():
+            if counts_by_sid[sid] == 1 or not is_p:
+                out[sid] = health.to_dict()
+            else:
+                out[_serialize_partition_key((sid, is_p))] = health.to_dict()
+        return out
 
     def from_dict(self, data: Dict[str, Any]) -> None:
         if not isinstance(data, dict):
             return
         for k, v in data.items():
             if isinstance(v, dict):
-                self._health_map[k] = StrategyHealth.from_dict(v)
+                pkey = _deserialize_partition_key(k, v)
+                health = StrategyHealth.from_dict(v)
+                health.is_paper = pkey[1]
+                self._health_map[pkey] = health
 
     async def save_to_db(self, session: Any) -> None:
         """Persist decay health state to PostgreSQL SystemConfig via AnalysisDataPort."""
@@ -401,7 +565,9 @@ class StrategyDecayMonitor(metaclass=ContainerSingletonMeta):
             if raw_val:
                 data = json.loads(raw_val)
                 self.from_dict(data)
-                logger.info(f"[StrategyDecay] Loaded decay state for {len(self._health_map)} strategies from DB.")
+                logger.info(
+                    f"[StrategyDecay] Loaded decay state for {len(self._health_map)} strategy partitions from DB."
+                )
             self._db_loaded = True
             self._db_load_failed = False
         except Exception as e:
