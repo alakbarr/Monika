@@ -599,6 +599,7 @@ STRATEGY_PROFILES: dict[str, StrategyProfileSpec] = {
                 "atr_sl_mult": 2.0,
                 "atr_tp_mult": 3.5,
                 "trail_mult": 2.2,
+                "trail_trigger_r": 1.5,
                 "max_hold_trading_days": 30,
             },
             "crypto_asymmetric_trend": {
@@ -609,6 +610,7 @@ STRATEGY_PROFILES: dict[str, StrategyProfileSpec] = {
                 "atr_sl_mult": 2.2,
                 "atr_tp_mult": 5.5,
                 "trail_mult": 2.5,
+                "trail_trigger_r": 1.5,
                 "max_hold_calendar_days": 45,
             },
         },

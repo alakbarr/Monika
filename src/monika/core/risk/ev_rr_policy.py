@@ -45,6 +45,11 @@ SERVER_CALIBRATED_WIN_PROB: dict[tuple[str, str], Decimal] = {
     ("Crypto", "A6_MOM_CONT_BUY"): Decimal("0.890"),
     ("FX_Crosses", "A4_24H_SWEEP_BUY"): Decimal("0.825"),
     ("FX_Crosses", "A4_24H_SWEEP_SELL"): Decimal("0.825"),
+    # Champion Track A orthogonal 4-archetype calibrated priors (5-year causal OOS)
+    ("Metals", "A1_METALS_PB"): Decimal("0.810"),
+    ("Metals", "A2_METALS_BRK"): Decimal("0.810"),
+    ("FX_Majors", "A4_FX_MAJORS_MACRO_TREND"): Decimal("0.810"),
+    ("Crypto", "A5_CRYPTO_PANIC_DIP"): Decimal("0.850"),
 }
 
 

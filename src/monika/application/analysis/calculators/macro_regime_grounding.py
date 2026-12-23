@@ -427,42 +427,96 @@ async def build_grounding_packet(
     london_gold_active: bool = False,
     active_quant_strategies: tuple[str, ...] | set[str] | frozenset[str] = (),
     holding_days: float = 0.0,
+    entry_price_override: Optional[float] = None,
 ) -> Optional[dict[str, Any]]:
     """Assemble a strictly causal, fail-closed Macro-Regime Council grounding packet."""
     norm_sym = canonical_symbol(symbol)
+    trading_cfg = settings.get("trading") if isinstance(settings, Mapping) else None
+    is_hybrid = (
+        str((trading_cfg.get("decision_mode") if isinstance(trading_cfg, Mapping) else None) or "").strip().lower()
+        == "hybrid"
+    )
+    edge_strats = (
+        (trading_cfg.get("edge_strategy") or {}).get("strategies")
+        if isinstance(trading_cfg, Mapping) and isinstance(trading_cfg.get("edge_strategy"), Mapping)
+        else None
+    )
+    lg_enabled = bool(
+        isinstance(edge_strats, Mapping)
+        and isinstance(edge_strats.get("london_gold_breakout"), Mapping)
+        and edge_strats["london_gold_breakout"].get("enabled", False)
+    )
+    london_gold_reserved = bool(
+        london_gold_active
+        or "london_gold_breakout" in {str(s).strip().lower() for s in active_quant_strategies if s}
+        or (is_hybrid and lg_enabled)
+    )
     if track_a_archetype is not None:
         ta_ok, _ = evaluate_track_a_archetype_gate(
             symbol=norm_sym,
             archetype_id=track_a_archetype,
-            london_gold_active=london_gold_active,
+            london_gold_active=london_gold_reserved,
             active_quant_strategies=active_quant_strategies,
             holding_days=holding_days,
         )
         if not ta_ok:
             return None
-    elif norm_sym == "XAUUSD" and (
-        london_gold_active or "london_gold_breakout" in {str(s).strip().lower() for s in active_quant_strategies if s}
-    ):
-        return None
-    asset_class = classify_council_asset_class(norm_sym)
-    if asset_class is None:
-        return None
-    if norm_sym in US3_INDEX_SYMBOLS and is_us3_quiet_window_et(decision_time_utc):
+    elif norm_sym == "XAUUSD" and london_gold_reserved:
         return None
 
-    h1_bars = await analysis_data.get_ohlcv_bars(norm_sym, "H1", limit=60, closed_before=decision_time_utc)
-    h4_bars = await analysis_data.get_ohlcv_bars(norm_sym, "H4", limit=80, closed_before=decision_time_utc)
-    d1_bars = await analysis_data.get_ohlcv_bars(norm_sym, "D1", limit=40, closed_before=decision_time_utc)
-    setup = detect_council_archetype(
-        norm_sym,
-        asset_class,
-        h1_bars=h1_bars,
-        h4_bars=h4_bars,
-        d1_bars=d1_bars,
-        decision_time_utc=decision_time_utc,
-    )
-    if setup is None:
-        return None
+    vix_rows: list[Any] = []
+    dxy_rows: list[Any] = []
+    if is_hybrid:
+        from monika.application.analysis.calculators._track_a_champion_detector import (
+            TRACK_A_UNIVERSE,
+            detect_track_a_champion_setup,
+        )
+
+        if norm_sym not in TRACK_A_UNIVERSE:
+            return None
+        d1_bars = await analysis_data.get_ohlcv_bars(norm_sym, "D1", limit=230, closed_before=decision_time_utc)
+        dxy_rows = await macro_data.get_latest_dxy(limit=55, as_of=decision_time_utc)
+        vix_rows = await macro_data.get_vix_series(limit=20, as_of=decision_time_utc)
+        setup = detect_track_a_champion_setup(
+            norm_sym,
+            d1_bars=d1_bars,
+            dxy_vals=_extract_finite_series(dxy_rows),
+            vix_vals=_extract_finite_series(vix_rows),
+            entry_price_override=entry_price_override,
+            london_gold_reserved=london_gold_reserved,
+        )
+        if setup is None:
+            return None
+        ta_ok, _ = evaluate_track_a_archetype_gate(
+            symbol=norm_sym,
+            archetype_id=str(setup["archetype_id"]),
+            london_gold_active=london_gold_reserved,
+            active_quant_strategies=active_quant_strategies,
+            holding_days=holding_days,
+        )
+        if not ta_ok:
+            return None
+        asset_class = str(setup["asset_class"])
+    else:
+        asset_class = classify_council_asset_class(norm_sym)
+        if asset_class is None:
+            return None
+        if norm_sym in US3_INDEX_SYMBOLS and is_us3_quiet_window_et(decision_time_utc):
+            return None
+
+        h1_bars = await analysis_data.get_ohlcv_bars(norm_sym, "H1", limit=60, closed_before=decision_time_utc)
+        h4_bars = await analysis_data.get_ohlcv_bars(norm_sym, "H4", limit=80, closed_before=decision_time_utc)
+        d1_bars = await analysis_data.get_ohlcv_bars(norm_sym, "D1", limit=40, closed_before=decision_time_utc)
+        setup = detect_council_archetype(
+            norm_sym,
+            asset_class,
+            h1_bars=h1_bars,
+            h4_bars=h4_bars,
+            d1_bars=d1_bars,
+            decision_time_utc=decision_time_utc,
+        )
+        if setup is None:
+            return None
 
     p_cal = lookup_server_win_prob(asset_class, setup["archetype_id"])
     if p_cal is None:
@@ -524,8 +578,8 @@ async def build_grounding_packet(
         per_type_limit=25,
         as_of=decision_time_utc,
     )
-    vix_rows = await macro_data.get_vix_series(limit=20, as_of=decision_time_utc)
-    dxy_rows = await macro_data.get_latest_dxy(limit=20, as_of=decision_time_utc)
+    vix_rows = vix_rows or await macro_data.get_vix_series(limit=20, as_of=decision_time_utc)
+    dxy_rows = dxy_rows or await macro_data.get_latest_dxy(limit=20, as_of=decision_time_utc)
     fg_rows = (
         await macro_data.get_fear_greed_series(limit=10, as_of=decision_time_utc) if asset_class == "Crypto" else []
     )
@@ -545,6 +599,16 @@ async def build_grounding_packet(
         horizon_hours=4.0,
     )
     hard_veto = bool(news_4h and pillars["macro_regime"] == "RISK_OFF")
+    trail_ov = (
+        {
+            "mode": str(setup["exit_mode"]),
+            "trail_mult": 2.2,
+            "trail_trigger_r": 1.5,
+            "max_hold_days": int(setup.get("max_hold_days", 15)),
+        }
+        if setup.get("exit_mode")
+        else build_macro_council_exit_override(asset_class)
+    )
     return {
         **setup,
         **pillars,
@@ -557,7 +621,7 @@ async def build_grounding_packet(
         "precedents_win_rate": round(prec_wins / len(precedents), 4) if precedents else None,
         "live_wins": prec_wins,
         "live_losses": prec_losses,
-        "trailing_override": build_macro_council_exit_override(asset_class),
+        "trailing_override": trail_ov,
         "decision_time_utc": decision_time_utc.isoformat(),
     }
 

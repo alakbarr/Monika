@@ -212,6 +212,10 @@ class PointInTimeBacktestEngine:
 
     @staticmethod
     def _evaluation_kwargs_for_trade(trade: BacktestTrade, *, decision_mode: str = "") -> Dict[str, Any]:
+        pit_exit = getattr(trade, "__dict__", {}).get("_pit_exit_mode")
+        if isinstance(pit_exit, str) and pit_exit in ("equity_sma5_d1", "d1_atr_trail"):
+            pit_hold = int(getattr(trade, "__dict__", {}).get("_pit_max_hold_hours") or 24 * 15)
+            return {"timeframe": "D1", "exit_mode": pit_exit, "max_holding_hours": pit_hold}
         sid = str(getattr(trade, "source_strategy_id", "") or "").lower()
         dec_src = str(getattr(trade, "decision_source", "") or "").lower()
         pol = get_sleeve_policy(sid)

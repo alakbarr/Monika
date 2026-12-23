@@ -555,3 +555,218 @@ def test_clamp_single_trade_risk_cap_all_branches_and_sizer_parity() -> None:
     )
     assert res.is_valid is True
     assert res.risk_percent == pytest.approx(1.85)
+
+
+def _make_d1_trend_bars(
+    closes: list[float], *, spread_hl: float = 1.0, last_high: float | None = None, last_low: float | None = None
+) -> list[dict[str, Any]]:
+    from datetime import timedelta
+
+    base = datetime(2025, 1, 1, 0, 0, tzinfo=timezone.utc)
+    bars: list[dict[str, Any]] = []
+    for idx, c in enumerate(closes):
+        h = c + spread_hl
+        lo = c - spread_hl
+        if idx == len(closes) - 1:
+            if last_high is not None:
+                h = last_high
+            if last_low is not None:
+                lo = last_low
+        bars.append(
+            {
+                "timestamp": base + timedelta(days=idx),
+                "open": c,
+                "high": h,
+                "low": lo,
+                "close": c,
+                "volume": 100.0,
+            }
+        )
+    return bars
+
+
+def test_track_a_champion_detector_all_archetypes_and_fail_closed_branches() -> None:
+    import pandas as pd
+
+    from monika.application.analysis.calculators._track_a_champion_detector import (
+        _build_packet,
+        _compute_dxy_ratio,
+        _last_val,
+        detect_track_a_champion_setup,
+    )
+
+    assert _last_val(pd.Series(dtype=float)) is None
+    assert _compute_dxy_ratio([100.0] * 5) == 1.0
+    assert _compute_dxy_ratio([0.0] * 25) == 1.0
+    assert (
+        _build_packet(
+            symbol="XAGUSD",
+            asset_class="Metals",
+            archetype_id="A1_METALS_PB",
+            direction="BUY",
+            entry_price=1.0,
+            atr14=1.0,
+            sl_mult=2.5,
+            tp_mult=4.5,
+            exit_mode="equity_sma5_d1",
+            max_hold_days=7,
+            rsi2=10.0,
+            ibs=0.2,
+            dxy_ratio=1.0,
+            vix_spot=18.0,
+        )
+        is None
+    )
+
+    # Reject unknown symbols, reserved XAUUSD, insufficient bars, missing cols, non-finite ATR
+    assert detect_track_a_champion_setup("US500", d1_bars=[], dxy_vals=[], vix_vals=[]) is None
+    assert (
+        detect_track_a_champion_setup("XAUUSD", d1_bars=[], dxy_vals=[], vix_vals=[], london_gold_reserved=True) is None
+    )
+    assert detect_track_a_champion_setup("XAGUSD", d1_bars=[{"close": 1.0}] * 10, dxy_vals=[], vix_vals=[]) is None
+    assert detect_track_a_champion_setup("XAGUSD", d1_bars=[{"close": 1.0}] * 210, dxy_vals=[], vix_vals=[]) is None
+    nan_bars = [{"open": "bad", "high": "bad", "low": "bad", "close": "bad"}] * 210
+    assert detect_track_a_champion_setup("XAGUSD", d1_bars=nan_bars, dxy_vals=[], vix_vals=[]) is None
+    flat_bars = _make_d1_trend_bars([100.0] * 210, spread_hl=0.0)
+    assert detect_track_a_champion_setup("XAGUSD", d1_bars=flat_bars, dxy_vals=[], vix_vals=[]) is None
+
+    # A1 Metals Pullback (uptrend + sharp 2-day pullback + low IBS)
+    up_pb = [100.0 + i * 0.5 for i in range(210)] + [202.0, 200.0]
+    a1_bars = _make_d1_trend_bars(up_pb, spread_hl=1.5, last_high=205.0, last_low=199.5)
+    a1 = detect_track_a_champion_setup("XAGUSD", d1_bars=a1_bars, dxy_vals=[100.0] * 50, vix_vals=[18.0])
+    assert a1 is not None and a1["archetype_id"] == "A1_METALS_PB" and a1["exit_mode"] == "equity_sma5_d1"
+
+    # A2 Metals Breakout (uptrend + new 20D high)
+    up_brk = [100.0 + i * 0.5 for i in range(215)] + [225.0]
+    a2_bars = _make_d1_trend_bars(up_brk, spread_hl=1.0)
+    a2 = detect_track_a_champion_setup("XAGUSD", d1_bars=a2_bars, dxy_vals=[99.0] + [100.0] * 49, vix_vals=[18.0])
+    assert a2 is not None and a2["archetype_id"] == "A2_METALS_BRK" and a2["exit_mode"] == "d1_atr_trail"
+    assert (
+        detect_track_a_champion_setup("XAGUSD", d1_bars=a2_bars, dxy_vals=[105.0] + [100.0] * 49, vix_vals=[]) is None
+    )
+
+    # A4 FX Majors BUY & SELL + no-match
+    a4_buy = detect_track_a_champion_setup("EURUSD", d1_bars=a2_bars, dxy_vals=[98.0] + [100.0] * 49, vix_vals=[18.0])
+    assert a4_buy is not None and a4_buy["archetype_id"] == "A4_FX_MAJORS_MACRO_TREND" and a4_buy["direction"] == "BUY"
+    dn_brk = [300.0 - i * 0.5 for i in range(215)] + [170.0]
+    dn_bars = _make_d1_trend_bars(dn_brk, spread_hl=1.0)
+    a4_sell = detect_track_a_champion_setup("EURUSD", d1_bars=dn_bars, dxy_vals=[102.0] + [100.0] * 49, vix_vals=[18.0])
+    assert (
+        a4_sell is not None and a4_sell["archetype_id"] == "A4_FX_MAJORS_MACRO_TREND" and a4_sell["direction"] == "SELL"
+    )
+    assert detect_track_a_champion_setup("EURUSD", d1_bars=dn_bars, dxy_vals=[98.0] + [100.0] * 49, vix_vals=[]) is None
+
+    # A5 Crypto Panic Dip & VIX gate
+    a5 = detect_track_a_champion_setup("BTCUSD", d1_bars=a1_bars, dxy_vals=[], vix_vals=[20.0])
+    assert a5 is not None and a5["archetype_id"] == "A5_CRYPTO_PANIC_DIP" and a5["exit_mode"] == "equity_sma5_d1"
+    assert detect_track_a_champion_setup("BTCUSD", d1_bars=a1_bars, dxy_vals=[], vix_vals=[30.0]) is None
+
+    # PointInTimeBacktestEngine._evaluation_kwargs_for_trade respects _pit_exit_mode
+    tr = SimpleNamespace(source_strategy_id="macro_regime_council", decision_source="macro_regime_council")
+    tr.__dict__["_pit_exit_mode"] = "d1_atr_trail"
+    tr.__dict__["_pit_max_hold_hours"] = 480
+    assert PointInTimeBacktestEngine._evaluation_kwargs_for_trade(tr, decision_mode="hybrid") == {
+        "timeframe": "D1",
+        "exit_mode": "d1_atr_trail",
+        "max_holding_hours": 480,
+    }
+
+
+@pytest.mark.asyncio
+async def test_build_grounding_packet_hybrid_track_a_paths() -> None:
+    from monika.application.analysis.calculators.macro_regime_grounding import build_grounding_packet
+
+    now = datetime(2026, 9, 15, 0, 0, tzinfo=timezone.utc)
+    up_pb = [100.0 + i * 0.5 for i in range(210)] + [202.0, 200.0]
+    a1_bars = _make_d1_trend_bars(up_pb, spread_hl=1.5, last_high=205.0, last_low=199.5)
+
+    class _FakeAnalysis:
+        def __init__(self, bars: list[dict[str, Any]]) -> None:
+            self._bars = bars
+
+        async def get_ohlcv_bars(self, *_a: Any, **_k: Any) -> list[dict[str, Any]]:
+            return list(self._bars)
+
+    class _FakeMacro:
+        async def get_latest_dxy(self, **_k: Any) -> list[dict[str, Any]]:
+            return [{"close": 100.0}] * 50
+
+        async def get_vix_series(self, **_k: Any) -> list[dict[str, Any]]:
+            return [{"close": 18.0}] * 10
+
+        async def get_macro_metrics_by_type(self, *_a: Any, **_k: Any) -> dict[str, list[Any]]:
+            return {}
+
+        async def get_fear_greed_series(self, **_k: Any) -> list[dict[str, Any]]:
+            return []
+
+        async def get_cot_reports(self, *_a: Any, **_k: Any) -> list[dict[str, Any]]:
+            return []
+
+        async def has_upcoming_high_impact_event(self, *_a: Any, **_k: Any) -> bool:
+            return False
+
+    hybrid_cfg = {
+        "trading": {
+            "decision_mode": "hybrid",
+            "edge_strategy": {"strategies": {"london_gold_breakout": {"enabled": True}}},
+            "risk": {"max_spread_to_tp_ratio": 0.50},
+        }
+    }
+    # 1. XAUUSD reserved when london_gold_breakout enabled in hybrid mode
+    assert (
+        await build_grounding_packet(
+            symbol="XAUUSD",
+            decision_time_utc=now,
+            analysis_data=_FakeAnalysis(a1_bars),
+            macro_data=_FakeMacro(),
+            settings=hybrid_cfg,
+        )
+        is None
+    )
+    # 2. Non-Track-A symbol rejected fail-closed in hybrid mode
+    assert (
+        await build_grounding_packet(
+            symbol="US500",
+            decision_time_utc=now,
+            analysis_data=_FakeAnalysis(a1_bars),
+            macro_data=_FakeMacro(),
+            settings=hybrid_cfg,
+        )
+        is None
+    )
+    # 3. Empty bars -> setup None
+    assert (
+        await build_grounding_packet(
+            symbol="XAGUSD",
+            decision_time_utc=now,
+            analysis_data=_FakeAnalysis([]),
+            macro_data=_FakeMacro(),
+            settings=hybrid_cfg,
+        )
+        is None
+    )
+    # 4. XAUUSD with london_gold disabled + holding_days=3.0 -> evaluate_track_a_archetype_gate rejects multiday overlap
+    hybrid_no_lg = {"trading": {"decision_mode": "hybrid", "risk": {"max_spread_to_tp_ratio": 0.50}}}
+    assert (
+        await build_grounding_packet(
+            symbol="XAUUSD",
+            decision_time_utc=now,
+            analysis_data=_FakeAnalysis(a1_bars),
+            macro_data=_FakeMacro(),
+            settings=hybrid_no_lg,
+            holding_days=3.0,
+        )
+        is None
+    )
+    # 5. Valid XAGUSD A1_METALS_PB returns grounded packet with equity_sma5_d1 trailing_override
+    pkt = await build_grounding_packet(
+        symbol="XAGUSD",
+        decision_time_utc=now,
+        analysis_data=_FakeAnalysis(a1_bars),
+        macro_data=_FakeMacro(),
+        settings=hybrid_cfg,
+    )
+    assert pkt is not None
+    assert pkt["archetype_id"] == "A1_METALS_PB"
+    assert pkt["trailing_override"]["mode"] == "equity_sma5_d1"

@@ -471,8 +471,9 @@ async def _run_macro_council_pit_step(
     import json as _json
 
     from monika.application.analysis.calculators.macro_regime_grounding import (
-        TRACK_A_CHAMPION_ARCHETYPES,
-        TRACK_A_EXCLUDED_ARCHETYPES,
+        TRACK_A_CRYPTO_SYMBOLS,
+        TRACK_A_FX_MAJORS_SYMBOLS,
+        TRACK_A_METALS_SYMBOLS,
         build_grounding_packet,
         evaluate_track_a_archetype_gate,
         normalize_track_a_archetype,
@@ -494,6 +495,8 @@ async def _run_macro_council_pit_step(
 
     risk_cfg = _effective_ai_risk_cfg(cfg_settings)
     hybrid = is_hybrid_mode(cfg_settings)
+    if hybrid and (current_time.weekday() >= 5 or current_time.hour != 0 or current_time.minute != 0):
+        return
     raw_cap8 = risk_cfg.get("ai_council_max_concurrent")
     cap8 = int((4 if hybrid else 8) if raw_cap8 is None else raw_cap8)
     raw_base_risk = risk_cfg.get("ai_council_risk_percent_per_trade")
@@ -519,8 +522,13 @@ async def _run_macro_council_pit_step(
     if avail <= 0:
         return
 
+    scan_symbols = (
+        list(dict.fromkeys([*TRACK_A_FX_MAJORS_SYMBOLS, *TRACK_A_METALS_SYMBOLS, *TRACK_A_CRYPTO_SYMBOLS]))
+        if hybrid
+        else list(symbols)
+    )
     candidates: list[dict[str, Any]] = []
-    for sym in symbols:
+    for sym in scan_symbols:
         if f"{sym}:{MACRO_COUNCIL_SLOT}" in active_positions:
             continue
         ov_ok, _ = check_index_overlap_policy(
@@ -545,15 +553,14 @@ async def _run_macro_council_pit_step(
             continue
         if hybrid:
             norm_arch = normalize_track_a_archetype(str(pkt.get("archetype_id") or ""))
-            if norm_arch in TRACK_A_EXCLUDED_ARCHETYPES or norm_arch in TRACK_A_CHAMPION_ARCHETYPES:
-                ta_ok, _ = evaluate_track_a_archetype_gate(
-                    symbol=sym,
-                    archetype_id=norm_arch,
-                    london_gold_active=london_gold_active,
-                    active_quant_strategies=active_quant_sids,
-                )
-                if not ta_ok:
-                    continue
+            ta_ok, _ = evaluate_track_a_archetype_gate(
+                symbol=sym,
+                archetype_id=norm_arch,
+                london_gold_active=london_gold_active,
+                active_quant_strategies=active_quant_sids,
+            )
+            if not ta_ok:
+                continue
         candidates.append(pkt)
 
     candidates.sort(
@@ -651,6 +658,10 @@ async def _run_macro_council_pit_step(
             decision_source=MACRO_COUNCIL_SLOT,
         )
         trade.executed_lots = sizing.recommended_lots
+        if pkt.get("exit_mode"):
+            trade.__dict__["_pit_exit_mode"] = str(pkt["exit_mode"])
+            trade.__dict__["_pit_max_hold_hours"] = int(pkt.get("max_hold_hours") or 168)
+            trade.__dict__["_pit_max_hold_days"] = int(pkt.get("max_hold_days") or 7)
         expiry_dt = current_time + timedelta(hours=int(pkt["max_hold_hours"]))
         if self._evaluator is not None:
             outcome = await self._record_and_evaluate_trade(trade)

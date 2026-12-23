@@ -155,11 +155,19 @@ def evaluate_d1_atr_trail_bars(
     sc = strats_cfg.get(strat_id) or {}
     is_crypto = strat_id == "crypto_asymmetric_trend"
     trail_mult = float(sc.get("trail_mult", 2.5 if is_crypto else 2.2) or (2.5 if is_crypto else 2.2))
+    trail_trigger_r = float(sc.get("trail_trigger_r", 1.5 if strat_id == "macro_regime_council" else 0.0) or 0.0)
+    pit_hold_ov = getattr(trade, "__dict__", {}).get("_pit_max_hold_days")
     max_cal = int(sc.get("max_hold_calendar_days", 45)) if is_crypto else None
-    max_td = int(sc.get("max_hold_trading_days", 30)) if not is_crypto else None
+    max_td = (
+        int(pit_hold_ov)
+        if pit_hold_ov is not None
+        else (int(sc.get("max_hold_trading_days", 30)) if not is_crypto else None)
+    )
 
     is_buy = str(trade.direction).lower() == "buy"
     cur_sl = float(trade.stop_loss)
+    entry_px = float(getattr(trade, "entry_price", 0.0) or 0.0)
+    init_sl_dist = abs(entry_px - cur_sl)
     tp = float(trade.take_profit) if trade.take_profit is not None else None
     trs: list[float] = []
     prev_c: Optional[float] = None
@@ -182,11 +190,16 @@ def evaluate_d1_atr_trail_bars(
             sl_hit = float(bar.high) + spread_pip >= cur_sl
             tp_hit = tp is not None and float(bar.low) + spread_pip <= tp
         if sl_hit or tp_hit:
+            is_be = (
+                (cur_sl >= entry_px if is_buy else cur_sl <= entry_px)
+                if entry_px > 0
+                else (cur_sl != float(trade.stop_loss))
+            )
             return evaluator._calculate_outcome(
                 trade,
                 bar.timestamp,
                 cur_sl if sl_hit else tp,
-                ("be_sl_hit" if cur_sl != float(trade.stop_loss) else "sl_hit") if sl_hit else "tp_hit",
+                ("be_sl_hit" if is_be else "sl_hit") if sl_hit else "tp_hit",
                 bar=bar,
                 apply_costs=apply_costs,
                 atr_pips=atr_pips,
@@ -233,12 +246,22 @@ def evaluate_d1_atr_trail_bars(
         if len(trs) >= 14:
             d1_atr = sum(trs[-14:]) / 14.0
             if is_buy:
+                fav_r = (
+                    ((max(held_highs) - entry_px) / init_sl_dist)
+                    if (trail_trigger_r > 0 and init_sl_dist > 0)
+                    else trail_trigger_r
+                )
                 cand = max(held_highs) - trail_mult * d1_atr
-                if cand > cur_sl and cand < b_close:
+                if fav_r >= trail_trigger_r and cand > cur_sl and cand < b_close:
                     cur_sl = cand
             else:
+                fav_r = (
+                    ((entry_px - min(held_lows)) / init_sl_dist)
+                    if (trail_trigger_r > 0 and init_sl_dist > 0)
+                    else trail_trigger_r
+                )
                 cand = min(held_lows) + trail_mult * d1_atr
-                if cand < cur_sl and cand > b_close:
+                if fav_r >= trail_trigger_r and cand < cur_sl and cand > b_close:
                     cur_sl = cand
     return None
 
