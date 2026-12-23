@@ -238,6 +238,13 @@ from monika.domain.ports.risk_ports import (
     register_unified_threshold_calculator,
 )
 from monika.domain.ports.custom_indicator_store_port import CustomIndicatorStorePort
+from monika.domain.ports.learning_outbox_port import (
+    OutboxEventType,
+    OutboxStatus,
+    TradeCloseOutboxPort,
+    TradeCloseOutboxRow,
+    build_trade_close_idempotency_key,
+)
 from monika.domain.ports.terminal_store_port import TerminalStorePort
 from monika.domain.ports.ui_bridge_port import UiBridgeCommandResult, UiBridgePort
 from monika.domain.ports.unit_of_work import UnitOfWorkPort
@@ -247,6 +254,11 @@ __all__ = [
     "AnalysisRepositoryPort",
     "ApprovalTransportProtocol",
     "AuditLedgerPort",
+    "OutboxEventType",
+    "OutboxStatus",
+    "TradeCloseOutboxPort",
+    "TradeCloseOutboxRow",
+    "build_trade_close_idempotency_key",
     "BrokerPort",
     "DefaultTimesFMAlphaCalculator",
     "ExecutionPort",

@@ -17,7 +17,7 @@ from monika.core.config.catalog_materializer import materialize_models_catalog
 
 logger = logging.getLogger("TradingAgent.Config.Migrations")
 
-CURRENT_CONFIG_VERSION = 8
+CURRENT_CONFIG_VERSION = 9
 SUPPORT_FLOOR_VERSION = 1
 
 _LEGACY_RETIRED_BUILTINS: frozenset[str] = frozenset(
@@ -580,6 +580,31 @@ def _apply_v7_to_v8(cfg: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _apply_v8_to_v9(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Non-destructive v8 -> v9 migration: backfill hybrid dual-track defaults without overwriting explicit decision_mode."""
+    out = copy.deepcopy(cfg)
+    trading = out.get("trading")
+    if isinstance(trading, dict):
+        profile_id = str(trading.get("strategy_profile") or "").strip().lower()
+        raw_risk = trading.get("risk")
+        if profile_id == "hyper_fortress_9" and isinstance(raw_risk, dict):
+            raw_risk.setdefault("quant_max_concurrent", 24)
+            raw_risk.setdefault("ai_council_max_concurrent", 4)
+            raw_risk.setdefault("quant_daily_new_entry_heat_pct", 6.5)
+            raw_risk.setdefault("ai_daily_new_entry_heat_pct", 2.0)
+            raw_risk.setdefault("quant_max_daily_trades", 30)
+            raw_risk.setdefault("ai_max_daily_trades", 5)
+            raw_risk.setdefault("max_single_trade_risk_pct", 1.85)
+            raw_risk.setdefault("ai_council_risk_percent_per_trade", 0.90)
+    pt_sec = out.get("paper_trading")
+    if pt_sec is None:
+        out["paper_trading"] = {"enabled": True}
+    elif isinstance(pt_sec, dict) and "enabled" not in pt_sec:
+        pt_sec["enabled"] = True
+    out["_config_version"] = 9
+    return out
+
+
 MIGRATION_REGISTRY[2] = _apply_v1_to_v2
 MIGRATION_REGISTRY[3] = _apply_v2_to_v3
 MIGRATION_REGISTRY[4] = _apply_v3_to_v4
@@ -587,6 +612,7 @@ MIGRATION_REGISTRY[5] = _apply_v4_to_v5
 MIGRATION_REGISTRY[6] = _apply_v5_to_v6
 MIGRATION_REGISTRY[7] = _apply_v6_to_v7
 MIGRATION_REGISTRY[8] = _apply_v7_to_v8
+MIGRATION_REGISTRY[9] = _apply_v8_to_v9
 
 
 def migrate_settings(raw_settings: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
@@ -670,6 +696,13 @@ def migrate_settings(raw_settings: dict[str, Any]) -> tuple[dict[str, Any], list
         settings.update(migrated_v8)
         applied.append("Upgraded config version to 8 (Hyper-Fortress 9 + official Gemini Helium wire IDs)")
         version = 8
+
+    if version < 9:
+        migrated_v9 = _apply_v8_to_v9(settings)
+        settings.clear()
+        settings.update(migrated_v9)
+        applied.append("Upgraded config version to 9 (Hybrid v5 dual-track defaults, non-destructive)")
+        version = 9
 
     applied.extend(_cleanup_legacy_keys(settings))
     return settings, applied

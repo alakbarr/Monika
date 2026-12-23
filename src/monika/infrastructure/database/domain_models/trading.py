@@ -737,7 +737,10 @@ class BacktestTrade(Base):
     decision_source: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
 
 
+from monika.infrastructure.database.domain_models.learning_outbox import TradeCloseOutbox
+
 __all__ = [
+    "TradeCloseOutbox",
     "Trade",
     "TradeTrigger",
     "MT5Signal",

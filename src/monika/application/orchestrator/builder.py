@@ -97,6 +97,17 @@ class AgentBuilderComponent:
     guardian_supervisor: Optional[Any]
     request_fallback_consent: Callable[[str], Any]
 
+    def _init_learning_and_curator(self, container: Any, warmup_evt: Any) -> None:
+        """Instantiate BackgroundReviewEngine (registered in DI) and PlaybookCurator."""
+        from monika.application.analysis.memory.background_review import BackgroundReviewEngine
+        from monika.application.scheduler.playbook_curator import PlaybookCurator
+
+        self.background_review_engine = BackgroundReviewEngine(self.settings)
+        if not container.has("background_review_engine"):
+            container.register_instance("background_review_engine", self.background_review_engine)
+        self.playbook_curator = PlaybookCurator(self.settings)
+        self.playbook_curator._warmup_complete = warmup_evt
+
     def _init_components(self) -> None:
         """Instantiate all components with their dependencies."""
         if not hasattr(self, "container") or self.container is None:
@@ -673,14 +684,7 @@ class AgentBuilderComponent:
             edge_strategy_runner=self.edge_strategy_runner,
         )
 
-        from monika.application.analysis.memory.background_review import BackgroundReviewEngine
-
-        self.background_review_engine = BackgroundReviewEngine(self.settings)
-
-        from monika.application.scheduler.playbook_curator import PlaybookCurator
-
-        self.playbook_curator = PlaybookCurator(self.settings)
-        self.playbook_curator._warmup_complete = warmup_evt
+        self._init_learning_and_curator(container, warmup_evt)
 
         # Initialize Universal PluginEngine Harness
         try:

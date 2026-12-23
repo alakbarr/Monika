@@ -113,6 +113,7 @@ from monika.infrastructure.database.domain_models import (
     TimesFMForecast,
     TokenUsageLog,
     Trade,
+    TradeCloseOutbox,
     TradeOutcome,
     TradePlan,
     TradePlanLeg,
@@ -262,5 +263,6 @@ __all__ = [
     "SubagentRun",
     "TaskHistory",
     "TurnJournalEntry",
+    "TradeCloseOutbox",
     "WebhookNonce",
 ]

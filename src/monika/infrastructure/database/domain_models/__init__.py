@@ -118,6 +118,7 @@ from monika.infrastructure.database.domain_models.trading import (
     PaperTradeRecord,
     Position,
     Trade,
+    TradeCloseOutbox,
     TradeOutcome,
     TradePlan,
     TradePlanLeg,
@@ -285,5 +286,6 @@ __all__ = [
     "SubagentRun",
     "TaskHistory",
     "TurnJournalEntry",
+    "TradeCloseOutbox",
     "WebhookNonce",
 ]

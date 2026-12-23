@@ -97,6 +97,10 @@ _PORT_FACTORY_SPECS: dict[str, tuple[str, str]] = {
         "monika.infrastructure.database.repositories.execution_sync_store_repository",
         "SqlAlchemyExecutionSyncStoreRepository",
     ),
+    "learning_outbox_store": (
+        "monika.infrastructure.database.repositories.learning_outbox_repository",
+        "SqlAlchemyLearningOutboxRepository",
+    ),
     "service_market_store": (
         "monika.infrastructure.database.repositories.service_market_store_repository",
         "SqlAlchemyServiceMarketStoreRepository",
