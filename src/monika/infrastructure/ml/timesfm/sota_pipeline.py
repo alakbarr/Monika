@@ -615,7 +615,10 @@ async def apply_equity_3frame_gate_and_rerank(
     if not (engine.enabled and mr_cfg.get("enabled", False) and pending_routes):
         return pending_routes
 
-    applicable = set(mr_cfg.get("applicable_strategies") or ("connors_rsi2_equity", "equity_intraday_gap_fade"))
+    applicable = set(
+        mr_cfg.get("applicable_strategies")
+        or ("connors_rsi2_equity", "equity_intraday_gap_fade", "equity_gap_fade_bear_short")
+    )
     defensive = set(sizing_cfg.get("defensive_only_strategies") or ("index_ibs_pullback",))
     eval_set = applicable | defensive
     blend_w = float(mr_cfg.get("slot_rerank_blend_weight", 0.50))

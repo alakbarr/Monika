@@ -327,8 +327,8 @@ class GeminiRateLimiter:
                         payload_fingerprint=payload_fingerprint,
                         payload_pacing_seconds=payload_pacing_seconds,
                         now_mono=now_mono,
+                        pool_size=len(pool),
                     )
-
                     base_interval = float(getattr(base_quota, "min_dispatch_interval_seconds", 0.0) or 0.0)
                     min_interval = effective_adaptive_min_interval_locked(self, canon, base_interval, now_mono)
                     last_dispatch = self._model_last_dispatch.get(canon, -1e9)

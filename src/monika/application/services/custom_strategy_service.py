@@ -351,8 +351,10 @@ class CustomStrategyService:
                         )
             elif client is not None and eff_mode == "visual":
                 sys_prompt = (
-                    "Generate valid Monika Visual Strategy JSON with keys entry_logic ('ALL'|'ANY'), long_rules, short_rules, risk. "
-                    "Output ONLY valid JSON."
+                    "Generate valid Monika Visual Strategy JSON with keys: "
+                    "entry_logic ('ALL'|'ANY'), long_rules ([{indicator, op, value}]), "
+                    "short_rules ([{indicator, op, value}]), and risk ({sl_atr_mult >= 1.0, tp_atr_mult >= 1.5*sl_atr_mult}). "
+                    "Enforce R:R >= 1.50 and strictly causal indicators (no lookahead). Output ONLY valid JSON."
                 )
                 async with asyncio.timeout(20.0):
                     raw_json = await client.generate_json(

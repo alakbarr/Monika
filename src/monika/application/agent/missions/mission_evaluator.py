@@ -17,6 +17,7 @@ from monika.application.agent.missions.mission_acceptance_verifier import (
     verify_coding_or_contract_mission,
     verify_coding_or_contract_mission_async,
     verify_deliverable_mission,
+    verify_strategy_8_point_proof,
 )
 from monika.application.agent.missions.mission_initializer import format_head_tail
 from monika.core.config.settings import load_all_config
@@ -215,6 +216,19 @@ def _run_deterministic_gate(
     verified_sources_count: int,
 ) -> VerificationResult | None:
     kind = _resolve_deterministic_gate_kind(mission, deliverable_paths)
+    if mission.archetype == MissionArchetype.STRATEGY_DISCOVERY and "strategy_8pt_payload" in completed_checks:
+        try:
+            payload = json.loads(str(completed_checks["strategy_8pt_payload"]))
+            if isinstance(payload, Mapping):
+                return verify_strategy_8_point_proof(**dict(payload), criteria=mission.criteria)
+        except Exception as exc:
+            return VerificationResult(
+                passed=False,
+                failed_gates=["P1_INVALID_8PT_PAYLOAD"],
+                scorecard_lines_id=[f"Invalid strategy_8pt_payload: {exc}"],
+                certification=None,
+                metrics_summary={},
+            )
     if kind == "deliverable":
         return verify_deliverable_mission(
             deliverable_paths,
@@ -242,6 +256,19 @@ async def _run_deterministic_gate_async(
     verified_evidence: Sequence[Mapping[str, Any]] | None = None,
 ) -> VerificationResult | None:
     kind = _resolve_deterministic_gate_kind(mission, deliverable_paths)
+    if mission.archetype == MissionArchetype.STRATEGY_DISCOVERY and "strategy_8pt_payload" in completed_checks:
+        try:
+            payload = json.loads(str(completed_checks["strategy_8pt_payload"]))
+            if isinstance(payload, Mapping):
+                return verify_strategy_8_point_proof(**dict(payload), criteria=mission.criteria)
+        except Exception as exc:
+            return VerificationResult(
+                passed=False,
+                failed_gates=["P1_INVALID_8PT_PAYLOAD"],
+                scorecard_lines_id=[f"Invalid strategy_8pt_payload: {exc}"],
+                certification=None,
+                metrics_summary={},
+            )
     if kind == "deliverable":
         return verify_deliverable_mission(
             deliverable_paths,

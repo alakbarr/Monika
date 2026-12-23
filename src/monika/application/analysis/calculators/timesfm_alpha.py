@@ -31,7 +31,10 @@ class TimesFMAlphaCalculator:
 
     @classmethod
     def calculate_skew_from_quantiles(
-        cls, quantiles: Dict[str, Union[List[float], float]], current_price: Optional[float] = None
+        cls,
+        quantiles: Dict[str, Union[List[float], float]],
+        current_price: Optional[float] = None,
+        sota_meta: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Hitung skew ratio dari kamus kuantil TimesFM.
@@ -86,10 +89,23 @@ class TimesFMAlphaCalculator:
                 bias = "SYMMETRIC_NEUTRAL"
                 confidence = 0.50
 
-            # Median drift terhadap current price
+            # Median drift terhadap current price (preserve raw_drift_atr from zero-mean SOTA pool if present)
             drift_pct = 0.0
             if current_price and current_price > 0:
                 drift_pct = float((q50 - current_price) / current_price) * 100.0
+                if abs(drift_pct) < 1e-9 and isinstance(sota_meta, dict):
+                    raw_drift_pct = sota_meta.get("raw_drift_pct")
+                    raw_drift_atr = sota_meta.get("raw_drift_atr")
+                    base_atr = sota_meta.get("baseline_atr")
+                    if raw_drift_pct is not None and np.isfinite(float(raw_drift_pct)):
+                        drift_pct = float(raw_drift_pct)
+                    elif (
+                        raw_drift_atr is not None
+                        and base_atr is not None
+                        and np.isfinite(float(raw_drift_atr))
+                        and float(base_atr) > 0.0
+                    ):
+                        drift_pct = float(raw_drift_atr) * float(base_atr) / float(current_price) * 100.0
 
             return {
                 "valid": True,

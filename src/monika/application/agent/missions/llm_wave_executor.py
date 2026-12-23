@@ -405,6 +405,10 @@ class LlmMissionWaveExecutor:
             user_prompt = f"{prompt_ctx}\n\n[LIVE OPERATOR STEERING]\n{bullet_steer}"
 
         sys_prompt = _MISSION_WAVE_SYSTEM_PROMPT
+        if mission.archetype == MissionArchetype.STRATEGY_DISCOVERY:
+            from monika.application.analysis.strategies.discovery_prompts import QUANT_DISCOVERY_SYSTEM_PROMPT_V51
+
+            sys_prompt = f"{QUANT_DISCOVERY_SYSTEM_PROMPT_V51}\n\n{_MISSION_WAVE_SYSTEM_PROMPT}"
         ws_root = str(mission.criteria.workspace_root or "").strip()
         if ws_root or mission.archetype in {MissionArchetype.CODING_ENGINEERING, MissionArchetype.GENERAL_AUTONOMOUS}:
             try:

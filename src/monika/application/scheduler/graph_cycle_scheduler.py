@@ -160,6 +160,8 @@ class GraphCycleScheduler(CycleScheduler):
         decision_mode = str((self.settings or {}).get("trading", {}).get("decision_mode") or "ai_only").lower()
         if decision_mode == "quant_profile" and not forced:
             return await _graph_cycle_helpers.refresh_timesfm_for_quant_profile(self)
+        if decision_mode == "hybrid" and not forced:
+            await _graph_cycle_helpers.refresh_timesfm_for_quant_profile(self)
 
         await self._ensure_checkpointer_setup()
 

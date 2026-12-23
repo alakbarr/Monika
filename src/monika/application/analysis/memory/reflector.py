@@ -470,9 +470,13 @@ class TradeReflector:
         )
 
         from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+        from monika.application.analysis.strategies.sprt_remediation import resolve_quant_reflection_prompt
 
         padded_sys = PromptCompiler.compile_role_system_prompt(
-            TRADE_REFLECTION_BASE_SYSTEM_PROMPT,
+            resolve_quant_reflection_prompt(
+                TRADE_REFLECTION_BASE_SYSTEM_PROMPT,
+                enrichment.get("source_strategy_id") or getattr(reflection, "source_strategy_id", None),
+            ),
             task_role="trade_reflection",
             client=client,
             settings=getattr(self, "settings", None),

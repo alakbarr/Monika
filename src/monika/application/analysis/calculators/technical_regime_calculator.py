@@ -259,8 +259,27 @@ async def classify_market_regime(
         "volatile_chop": round(p_chop / total_p, 3),
     }
 
+    from monika.domain.risk.umre_regime import build_umre_snapshot
+
+    reg_upper = str(final_regime).upper()
+    _slope_val = (
+        float(adx_val) * (1.0 if "UP" in reg_upper else -1.0)
+        if (adx_val is not None and ("UP" in reg_upper or "DOWN" in reg_upper))
+        else 0.0
+    )
+    umre_snap = build_umre_snapshot(
+        adx=adx_val,
+        trend_slope=_slope_val,
+        vol_ratio=vol_ratio,
+        vix=vix_close,
+        stale_feed=(adx_val is None and vol_ratio is None),
+    )
+
     return {
         "regime": final_regime,
+        "umre_regime": umre_snap.asset_regime,
+        "umre_macro_stress": umre_snap.macro_stress,
+        "umre_degraded": umre_snap.degraded,
         "composite_quality": composite_quality,
         "adx": adx_val,
         "vol_ratio": vol_ratio,

@@ -397,12 +397,17 @@ class PaperPositionBook:
                 get_strategy_decay_monitor = invoke_runtime_hook("analytics_get_strategy_decay_monitor_fn")
 
                 mon = get_strategy_decay_monitor()
+                _canon_tk = (
+                    f"analysis:{int(trade.analysis_id)}"
+                    if getattr(trade, "analysis_id", None) is not None
+                    else (f"paper:{trade.id}" if getattr(trade, "id", None) is not None else None)
+                )
                 mon.record_trade_outcome(
                     strategy_id=str(strat_id),
                     win=(trade.pnl_pct or 0.0) > 0,
                     is_paper=True,
                     profit=(float(trade.pnl_pct) if trade.pnl_pct is not None else None),
-                    trade_key=f"paper:{trade.id}" if getattr(trade, "id", None) is not None else None,
+                    trade_key=_canon_tk,
                 )
                 await mon.save_to_db(session)
                 logger.debug(

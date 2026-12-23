@@ -100,9 +100,11 @@ class AgentBuilderComponent:
     def _init_learning_and_curator(self, container: Any, warmup_evt: Any) -> None:
         """Instantiate BackgroundReviewEngine (registered in DI) and PlaybookCurator."""
         from monika.application.analysis.memory.background_review import BackgroundReviewEngine
+        from monika.application.analysis.memory.skill_crystallizer import SkillCrystallizer
         from monika.application.scheduler.playbook_curator import PlaybookCurator
 
-        self.background_review_engine = BackgroundReviewEngine(self.settings)
+        crystallizer = SkillCrystallizer(self.settings)
+        self.background_review_engine = BackgroundReviewEngine(self.settings, crystallizer=crystallizer)
         if not container.has("background_review_engine"):
             container.register_instance("background_review_engine", self.background_review_engine)
         self.playbook_curator = PlaybookCurator(self.settings)

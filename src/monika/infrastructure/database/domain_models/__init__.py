@@ -128,6 +128,10 @@ from monika.infrastructure.database.domain_models.trading import (
 )
 from monika.infrastructure.database.domain_models.custom_indicators import CustomIndicator
 from monika.infrastructure.database.domain_models.custom_strategies import CustomStrategy
+from monika.infrastructure.database.domain_models.strategy_catalog import (
+    DiscoveryTrialsLedger,
+    StrategyCatalog,
+)
 from monika.infrastructure.database.domain_models.orchestration import (
     AgentDirective,
     AgentFeedbackRecord,
@@ -287,5 +291,7 @@ __all__ = [
     "TaskHistory",
     "TurnJournalEntry",
     "TradeCloseOutbox",
+    "DiscoveryTrialsLedger",
+    "StrategyCatalog",
     "WebhookNonce",
 ]

@@ -214,7 +214,7 @@ class OutcomeLinker:
                                     win=won,
                                     is_paper=is_paper,
                                     profit=float(total_pnl) if total_pnl is not None else None,
-                                    trade_key=f"outcome:{analysis_id}",
+                                    trade_key=f"analysis:{int(analysis_id)}",
                                 )
                                 await decay_mon.save_to_db(session)
                             except Exception as d_err:

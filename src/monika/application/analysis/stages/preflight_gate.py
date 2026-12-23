@@ -26,24 +26,58 @@ logger = logging.getLogger("TradingAgent.PreFlightGate")
 # Verified empirical baseline active medians (in points) from live MT5 terminal
 EMPIRICAL_ACTIVE_MEDIANS = {
     "XAUUSD": 35.0,  # $0.35 (live active: 38.0)
+    "XAGUSD": 3.0,
+    "XAUEUR": 45.0,
+    "XAUGBP": 45.0,
+    "XAGEUR": 4.0,
     "EURUSD": 10.0,  # 1.0 pip (live active: 10.0)
     "GBPUSD": 11.0,  # 1.1 pip (live active: 11.0)
     "USDJPY": 10.0,  # 1.0 pip (live active: 10.0)
     "AUDUSD": 11.0,  # 1.1 pip (live active: 11.0)
+    "USDCAD": 14.0,
+    "USDCHF": 14.0,
+    "EURJPY": 15.0,
+    "GBPJPY": 18.0,
+    "AUDJPY": 16.0,
+    "CADJPY": 17.0,
+    "CHFJPY": 18.0,
+    "NZDJPY": 18.0,
+    "US100": 150.0,
+    "US500": 50.0,
+    "US30": 200.0,
     "XTIUSD": 4.0,  # $0.04 (live active: 4.0)
     "BTCUSD": 2000.0,  # $20.00 (live active: 1965.0)
+    "ETHUSD": 250.0,
+    "SOLUSD": 35.0,
     "XBRUSD": 3.5,  # $0.035 (live active: 3.0)
 }
 
 # Absolute hard ceiling limits during active hours (in points)
 ACTIVE_SPREAD_HARD_CEILINGS = {
     "XAUUSD": 70.0,  # $0.70 (up to 2.0x active median)
+    "XAGUSD": 8.0,
+    "XAUEUR": 100.0,
+    "XAUGBP": 100.0,
+    "XAGEUR": 10.0,
     "EURUSD": 20.0,  # 2.0 pips
     "GBPUSD": 22.0,  # 2.2 pips
     "USDJPY": 20.0,  # 2.0 pips
     "AUDUSD": 22.0,  # 2.2 pips
+    "USDCAD": 30.0,
+    "USDCHF": 30.0,
+    "EURJPY": 32.0,
+    "GBPJPY": 38.0,
+    "AUDJPY": 35.0,
+    "CADJPY": 36.0,
+    "CHFJPY": 38.0,
+    "NZDJPY": 38.0,
+    "US100": 350.0,
+    "US500": 120.0,
+    "US30": 450.0,
     "XTIUSD": 10.0,  # $0.10 (up to 2.5x active median)
     "BTCUSD": 4500.0,  # $45.00 (tolerates crypto volatility & weekend widenings)
+    "ETHUSD": 600.0,
+    "SOLUSD": 90.0,
     "XBRUSD": 10.0,  # $0.10 (up to 2.8x active median)
 }
 
@@ -52,9 +86,26 @@ SYMBOL_CURRENCIES = {
     "GBPUSD": ["GBP", "USD"],
     "USDJPY": ["USD", "JPY"],
     "AUDUSD": ["AUD", "USD"],
+    "USDCAD": ["USD", "CAD"],
+    "USDCHF": ["USD", "CHF"],
+    "EURJPY": ["EUR", "JPY"],
+    "GBPJPY": ["GBP", "JPY"],
+    "AUDJPY": ["AUD", "JPY"],
+    "CADJPY": ["CAD", "JPY"],
+    "CHFJPY": ["CHF", "JPY"],
+    "NZDJPY": ["NZD", "JPY"],
     "XAUUSD": ["USD"],
+    "XAGUSD": ["USD"],
+    "XAUEUR": ["EUR"],
+    "XAUGBP": ["GBP"],
+    "XAGEUR": ["EUR"],
+    "US100": ["USD"],
+    "US500": ["USD"],
+    "US30": ["USD"],
     "XTIUSD": ["USD"],
     "BTCUSD": ["USD"],
+    "ETHUSD": ["USD"],
+    "SOLUSD": ["USD"],
     "XBRUSD": ["USD"],
 }
 

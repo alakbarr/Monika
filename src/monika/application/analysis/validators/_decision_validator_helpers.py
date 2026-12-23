@@ -208,6 +208,15 @@ async def invoke_validator_with_optional_ensemble(
     }
     chosen["_ensemble"] = ens_meta
     chosen["_ensemble_verdict"] = ens_meta
+    if calibrator is not None and hasattr(calibrator, "record_observation"):
+        eff_raw_p = verdict.p_primary if verdict.p_primary is not None else verdict.p_fused
+        calibrator.record_observation(
+            model_name=primary_model,
+            task_role=task_role,
+            question_key=prob_key,
+            raw_prob=float(eff_raw_p),
+            outcome=bool(verdict.flagged),
+        )
     return chosen, verdict
 
 

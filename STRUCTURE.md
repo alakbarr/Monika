@@ -175,7 +175,8 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── _cognitive_track_prompts.py
 │       │   │   │   ├── _track1_decision_cascade.py
-│       │   │   │   └── cognitive_strategy_auditor.py
+│       │   │   │   ├── cognitive_strategy_auditor.py
+│       │   │   │   └── macro_council_runner.py
 │       │   │   ├── debate/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── adjustment_validator.py
@@ -332,6 +333,7 @@ Monika/
 │       │   │   │   ├── catalog/
 │       │   │   │   │   └── synthesized_strategies.json
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── adaptive_selector.py
 │       │   │   │   ├── asia_brk_metals.py
 │       │   │   │   ├── asian_range_fade.py
 │       │   │   │   ├── base_strategy.py
@@ -340,6 +342,7 @@ Monika/
 │       │   │   │   ├── btc_donchian_breakout.py
 │       │   │   │   ├── btc_us_momentum.py
 │       │   │   │   ├── btcusd_dynamic_donchian.py
+│       │   │   │   ├── catalog_store.py
 │       │   │   │   ├── connors_rsi2_equity.py
 │       │   │   │   ├── crude_london_breakout.py
 │       │   │   │   ├── crypto_asymmetric_trend.py
@@ -347,6 +350,7 @@ Monika/
 │       │   │   │   ├── cta_d1_trend.py
 │       │   │   │   ├── custom_adapter.py
 │       │   │   │   ├── decay_monitor.py
+│       │   │   │   ├── discovery_prompts.py
 │       │   │   │   ├── equity_gap_fade_bear_short.py
 │       │   │   │   ├── equity_intraday_gap_fade.py
 │       │   │   │   ├── evidence_store.py
@@ -363,6 +367,7 @@ Monika/
 │       │   │   │   ├── registry.py
 │       │   │   │   ├── smc_fvg.py
 │       │   │   │   ├── smt_divergence.py
+│       │   │   │   ├── sprt_remediation.py
 │       │   │   │   ├── tokyo_range_fade.py
 │       │   │   │   ├── tokyo_sweep.py
 │       │   │   │   ├── tri_convergent_alpha.py
@@ -1844,8 +1849,12 @@ Monika/
 │       │   │   ├── risk_state_manager.py
 │       │   │   ├── selective_vix_shield.py
 │       │   │   ├── spread_limits.py
+│       │   │   ├── three_track_isolation.py
 │       │   │   ├── timesfm_math.py
-│       │   │   └── trade_proposal.py
+│       │   │   ├── trade_proposal.py
+│       │   │   └── umre_regime.py
+│       │   ├── strategies/
+│       │   │   └── parametric_blueprint.py
 │       │   └── __init__.py
 │       ├── infrastructure/
 │       │   ├── adapters/
@@ -3965,7 +3974,11 @@ Monika/
 │   │   │   ├── test_log_warning_remediations_2026_12_18.py
 │   │   │   ├── test_macro_brief_incident_regressions.py
 │   │   │   ├── test_macro_council_brief_hardening.py
+│   │   │   ├── test_phase0_hardening_invariants.py
+│   │   │   ├── test_phase3_dsl_prompts_catalog_selector.py
+│   │   │   ├── test_phase4_macro_council_and_lie_detector.py
 │   │   │   ├── test_phase4_security_turnstop_compaction_missions_scorer.py
+│   │   │   ├── test_phase5_sprt_forensic_remediation.py
 │   │   │   ├── test_root_wiring_full_coverage.py
 │   │   │   ├── test_wave0_cold_start_and_caching.py
 │   │   │   ├── test_wave17b_tot4_100.py
@@ -4254,10 +4267,12 @@ Monika/
 │   │   │   │   ├── test_single_risk_gate_di.py
 │   │   │   │   ├── test_six_pillars_verification.py
 │   │   │   │   ├── test_subsystem5_risk_and_dom.py
+│   │   │   │   ├── test_three_track_isolation.py
 │   │   │   │   ├── test_timesfm_decoupled_risk_gate.py
 │   │   │   │   ├── test_timesfm_math_and_sizing.py
 │   │   │   │   ├── test_timesfm_sizing_edge_100.py
 │   │   │   │   ├── test_trade_proposal.py
+│   │   │   │   ├── test_umre_regime.py
 │   │   │   │   ├── test_w3d_fortress_security.py
 │   │   │   │   ├── test_wave16c_risk_100.py
 │   │   │   │   └── test_wave16f_math_and_tools_100.py
@@ -5005,4 +5020,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4506
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4520

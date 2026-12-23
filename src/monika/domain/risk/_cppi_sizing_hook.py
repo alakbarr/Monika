@@ -56,6 +56,8 @@ async def apply_readonly_cppi_sizing(
     is_backtest_run: bool,
     as_of: datetime | None = None,
     cppi_multiplier_override: float | None = None,
+    source_strategy_id: str | None = None,
+    crisis_hedge: bool = False,
 ) -> tuple[float, float | None, dict[str, Any] | None]:
     """Apply read-only linear Decimal CPPI multiplier outside `min_risk_multiplier_floor`.
 
@@ -123,19 +125,33 @@ async def apply_readonly_cppi_sizing(
 
     from monika.domain.market.instrument_identity import resolve_instrument_identity
 
-    decision = evaluate_linear_cppi_multiplier(
-        current_equity=account_equity,
-        hwm_equity=hwm_nav,
-        utc_now=now_utc,
-        dd_floor_pct=cppi_cfg.get("dd_floor_pct", 14.0),
-        min_multiplier=cppi_cfg.get("min_multiplier", 0.30),
-        max_boost_multiplier=cppi_cfg.get("max_boost_multiplier", 1.40),
-        friday_cap_all_day=bool(cppi_cfg.get("friday_cap_all_day", True)),
-        friday_max_multiplier=cppi_cfg.get("friday_max_multiplier", 1.00),
-        stale_mtm_fallback_multiplier=cppi_cfg.get("stale_mtm_fallback_multiplier", 0.50),
-        nav_units=nav_units,
-        exempt_friday_cap=resolve_instrument_identity(symbol).is_24_7,
-    )
+    exempt_fri = resolve_instrument_identity(symbol).is_24_7
+    if bool(risk_cfg.get("three_track_isolation_enabled", False)):
+        from monika.domain.risk.three_track_isolation import classify_three_track, evaluate_track_local_cppi
+
+        track_id = classify_three_track(source_strategy_id)
+        decision = evaluate_track_local_cppi(
+            track=track_id,
+            track_equity=account_equity,
+            track_hwm_equity=hwm_nav,
+            utc_now=now_utc,
+            crisis_hedge=crisis_hedge,
+            exempt_friday_cap=exempt_fri,
+        )
+    else:
+        decision = evaluate_linear_cppi_multiplier(
+            current_equity=account_equity,
+            hwm_equity=hwm_nav,
+            utc_now=now_utc,
+            dd_floor_pct=cppi_cfg.get("dd_floor_pct", 14.0),
+            min_multiplier=cppi_cfg.get("min_multiplier", 0.30),
+            max_boost_multiplier=cppi_cfg.get("max_boost_multiplier", 1.40),
+            friday_cap_all_day=bool(cppi_cfg.get("friday_cap_all_day", True)),
+            friday_max_multiplier=cppi_cfg.get("friday_max_multiplier", 1.00),
+            stale_mtm_fallback_multiplier=cppi_cfg.get("stale_mtm_fallback_multiplier", 0.50),
+            nav_units=nav_units,
+            exempt_friday_cap=exempt_fri,
+        )
     eff_mult = float(decision.multiplier)
     risk_pct *= eff_mult
     if risk_ceiling is not None and eff_mult > 1.0:
@@ -288,6 +304,7 @@ async def resolve_session_risk_and_cppi(
         is_backtest_run=is_backtest_run,
         as_of=as_of,
         cppi_multiplier_override=cppi_multiplier_override,
+        source_strategy_id=source_strategy_id,
     )
     return risk_pct, risk_ceiling, streak_applied, streak_scale_mult, cppi_meta
 

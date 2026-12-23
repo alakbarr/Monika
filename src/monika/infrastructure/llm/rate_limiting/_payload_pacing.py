@@ -43,8 +43,9 @@ def compute_payload_qps_and_pace_wait(
     payload_fingerprint: Optional[str],
     payload_pacing_seconds: Optional[float],
     now_mono: float,
+    pool_size: int = 1,
 ) -> tuple[float, float]:
-    """Return `(fp_qps_wait, fp_pace_wait)` for the given model and payload fingerprint."""
+    """Return `(fp_qps_wait, fp_pace_wait)` scaled cleanly by active multi-key pool size."""
     fp_key = (canon, payload_fingerprint) if payload_fingerprint else None
     if fp_key is None:
         return 0.0, 0.0
@@ -52,7 +53,8 @@ def compute_payload_qps_and_pace_wait(
     fp_qps_wait = fp_until - now_mono
     if fp_qps_wait <= 0.0 and fp_key in payload_qps_until:
         payload_qps_until.pop(fp_key, None)
-    eff_fp_pace = max(0.0, float(payload_pacing_seconds or 0.0))
+    eff_pool = max(1, int(pool_size))
+    eff_fp_pace = max(0.0, float(payload_pacing_seconds or 0.0)) / float(eff_pool)
     fp_pace_wait = 0.0
     if eff_fp_pace > 0.0:
         last_fp = payload_last_dispatch.get(fp_key, -1e9)

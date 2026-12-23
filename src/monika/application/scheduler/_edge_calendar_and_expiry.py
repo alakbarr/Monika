@@ -114,7 +114,7 @@ async def check_deterministic_calendar_blackout(
     """Fail-closed DB EconomicCalendar blackout (EQ_EARN ±24h equities; Tier-1 USD macro ±2h metals/indices)."""
     strat_key = str(strategy_id or "").strip().lower()
     is_equity = strat_key in _EQUITY_SLEEVES
-    is_macro_sensitive = strat_key in _MACRO_SENSITIVE_SLEEVES
+    is_macro_sensitive = strat_key in _MACRO_SENSITIVE_SLEEVES or strat_key.startswith(("custom_", "sat_", "alpha_"))
     if not is_equity and not is_macro_sensitive:
         return False, ""
 

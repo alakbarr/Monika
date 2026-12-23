@@ -282,26 +282,22 @@ class PositionGuardian:
 
             actions_taken = []
 
-            # Fast-path Decision Model Threat Assessment for active positions (batched when >= 2 positions)
+            # Fast-path Decision Model Threat Assessment for active positions (SSOT QUANT_SLEEVE_IDS + custom/sat)
+            from monika.core.risk.sleeve_policy import QUANT_SLEEVE_IDS
+
             _strategy_managed_ids = frozenset(
-                {
-                    "connors_rsi2_equity",
-                    "equity_intraday_gap_fade",
-                    "equity_gap_fade_bear_short",
-                    "fx_yield_carry_jpy",
-                    "crypto_asymmetric_trend",
-                    "index_ibs_pullback",
+                set(QUANT_SLEEVE_IDS)
+                | {
                     "cta_d1_trend",
                     "asia_brk_metals",
-                    "metals_donchian_trend",
                     "crypto_donchian_h4",
-                    "london_gold_breakout",
                     "macro_regime_council",
                 }
             )
             eligible_pairs: list[tuple[Any, Optional[float]]] = []
             for pos in open_positions:
-                if getattr(pos, "source_strategy_id", None) in _strategy_managed_ids:
+                pos_sid = str(getattr(pos, "source_strategy_id", "") or "").strip().lower()
+                if pos_sid in _strategy_managed_ids or pos_sid.startswith(("sat_", "custom_")):
                     continue
                 raw_ov = getattr(pos, "trailing_override_json", None)
                 if isinstance(raw_ov, str) and raw_ov:

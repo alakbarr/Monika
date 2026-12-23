@@ -7,7 +7,9 @@ thresholds (Sharpe > 1.5, Max Drawdown < 10%).
 """
 
 import asyncio
+from collections.abc import Mapping, Sequence
 import inspect
+import json
 import logging
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -145,6 +147,9 @@ class StrategySynthesisScheduler:
         self._stop_event = asyncio.Event()
         self.candidates: List[SynthesizedStrategyCandidate] = []
         self.hypothesis_registry = HypothesisRegistry()
+        from monika.application.analysis.strategies.catalog_store import StrategyCatalogStore
+
+        self.catalog_store = StrategyCatalogStore()
         from monika.core.paths import get_runtime_strategies_dir
 
         self._synthesized_dir = get_runtime_strategies_dir()
@@ -259,6 +264,93 @@ class StrategySynthesisScheduler:
             returns=returns,
             split_ratio=split_ratio,
         )
+
+    async def synthesize_parametric_blueprint(
+        self,
+        *,
+        objective: str,
+        basket_hint: str,
+        portfolio_gap_brief: str,
+        failure_memory: Sequence[str] = (),
+        grounded_factors: Sequence[Mapping[str, Any]] = (),
+    ) -> Optional[Any]:
+        """V5.1 Hypothesis-First Factor-DSL synthesis with native response_schema + Atomic-Noul D2 Skeptic + 1-shot pivot."""
+        from monika.application.analysis.strategies.discovery_prompts import (
+            QUANT_DISCOVERY_SYSTEM_PROMPT_V51,
+            build_discovery_pre_backtest_questions,
+            build_discovery_user_prompt,
+            evaluate_atomic_discovery_verdict,
+            format_grounded_manifest_lines,
+        )
+        from monika.core.container import resolve_port
+        from monika.core.primitives.decision_primitives import extract_binary_prob
+        from monika.domain.ports.runtime_ports import resolve_native_decision_client
+        from monika.domain.strategies.parametric_blueprint import (
+            BLUEPRINT_RESPONSE_SCHEMA,
+            ParametricStrategyBlueprint,
+        )
+
+        client = resolve_port("model_provider_port", ModelProviderGatewayPort).resolve_client_for_role(
+            "strategy_discovery", self.settings
+        )
+        if client is None:
+            return None
+        d2_client = resolve_native_decision_client(
+            settings=self.settings,
+            gateway_role="decision_trigger_validator",
+            task_role="decision_trigger_validator",
+        )
+        manifest_lines = format_grounded_manifest_lines(grounded_factors)
+        valid_names = {str(f.get("name")) for f in grounded_factors}
+        ledger_snap = self.catalog_store.snapshot().get("ledgers", {})
+        pivot_feedback: Optional[str] = None
+
+        for attempt in range(2):
+            user_prompt = build_discovery_user_prompt(
+                objective=objective,
+                basket_hint=basket_hint,
+                portfolio_gap_brief=portfolio_gap_brief,
+                trial_ledger_status=str(ledger_snap),
+                failure_memory=failure_memory,
+                grounded_manifest_lines=manifest_lines,
+                pivot_feedback=pivot_feedback,
+            )
+            raw = await client.generate(
+                user_prompt,
+                system_prompt=QUANT_DISCOVERY_SYSTEM_PROMPT_V51,
+                temperature=0.25 if attempt == 0 else 0.35,
+                max_tokens=2400,
+                response_schema=BLUEPRINT_RESPONSE_SCHEMA,
+            )
+            try:
+                parsed = json.loads(str(raw or "").strip())
+                bp = ParametricStrategyBlueprint.model_validate(parsed)
+            except Exception as exc:
+                pivot_feedback = f"Schema validation error: {exc}"
+                continue
+            if valid_names and any(r.factor_name not in valid_names for r in bp.entry_rules):
+                pivot_feedback = "Hallucinated factor_name not in [GROUNDED_ALPHA_ZOO_MANIFEST]."
+                continue
+            if d2_client is None:
+                return bp
+            d2_res = await d2_client.classify_json(
+                prompt="",
+                state={"portfolio_gap": portfolio_gap_brief, "blueprint": bp.model_dump()},
+                decision_questions=build_discovery_pre_backtest_questions(),
+                task_role="decision_trigger_validator",
+            )
+            if not isinstance(d2_res, Mapping):
+                return bp
+            p_m = extract_binary_prob(d2_res, "has_coherent_economic_mechanism") or 0.0
+            p_d = extract_binary_prob(d2_res, "is_duplicate_of_core_or_rejected") or 0.0
+            p_r = extract_binary_prob(d2_res, "regime_spec_is_honest_and_selective") or 0.0
+            verdict = evaluate_atomic_discovery_verdict(p_mechanism=p_m, p_duplicate=p_d, p_regime_honest=p_r)
+            if verdict == "APPROVE_FOR_BACKTEST":
+                return bp
+            pivot_feedback = (
+                f"D2 Skeptic verdict={verdict} (mech={p_m:.2f}, dup={p_d:.2f}, reg={p_r:.2f}). Pivot structurally."
+            )
+        return None
 
     async def synthesize_code(self, symbol: str, concept: str) -> Optional[tuple[str, str, str]]:
         """Synthesizes code for a new EdgeStrategy subclass. Returns (strategy_id, class_name, code_str)."""

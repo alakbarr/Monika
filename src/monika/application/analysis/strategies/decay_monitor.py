@@ -180,6 +180,7 @@ class StrategyDecayMonitor(metaclass=ContainerSingletonMeta):
     def __init__(self, min_incubation_trades: Optional[int] = None):
         self.min_incubation_trades = min_incubation_trades or self.MIN_INCUBATION_TRADES
         self._health_map: Dict[tuple[str, bool], StrategyHealth] = {}
+        self._sprt_states: Dict[tuple[str, bool], Any] = {}
         self._seen_trade_keys: set[tuple[str, bool, str]] = set()
         self._seen_trade_order: deque[tuple[str, bool, str]] = deque()
         self._db_loaded: bool = False
@@ -405,6 +406,17 @@ class StrategyDecayMonitor(metaclass=ContainerSingletonMeta):
                 health.warning_count = max(0, health.warning_count - 1)
 
         if profit is not None and math.isfinite(float(profit)):
+            from monika.application.analysis.strategies.sprt_remediation import (
+                SprtStrategyState,
+                update_trend_aware_sprt,
+            )
+
+            sprt_key = (sid_norm, mode_flag)
+            sprt_st = self._sprt_states.get(sprt_key)
+            if sprt_st is None:
+                sprt_st = SprtStrategyState(strategy_id=sid_norm)
+                self._sprt_states[sprt_key] = sprt_st
+            update_trend_aware_sprt(sprt_st, float(profit))
             health.rolling_live_pnls.append(float(profit))
             if len(health.rolling_live_pnls) > 20:
                 health.rolling_live_pnls = health.rolling_live_pnls[-20:]
@@ -586,3 +598,13 @@ class StrategyDecayMonitor(metaclass=ContainerSingletonMeta):
 
 def get_strategy_decay_monitor() -> StrategyDecayMonitor:
     return StrategyDecayMonitor.get_instance()
+
+
+def evaluate_sprt_decay_and_remediation_gate(
+    state: Any,
+    realized_r: float,
+) -> tuple[bool, str]:
+    """Delegate trend-aware two-speed Page-CUSUM/SPRT evaluation to sprt_remediation SSOT."""
+    from monika.application.analysis.strategies.sprt_remediation import update_trend_aware_sprt
+
+    return update_trend_aware_sprt(state, realized_r)

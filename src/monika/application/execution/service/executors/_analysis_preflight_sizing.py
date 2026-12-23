@@ -41,6 +41,31 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("TradingAgent.ExecutionService.OrderExecutor")
 
+_SLOT_DECAY_QUANT_SLEEVES: frozenset[str] = frozenset(
+    {
+        "connors_rsi2_equity",
+        "equity_intraday_gap_fade",
+        "equity_gap_fade_bear_short",
+        "index_ibs_pullback",
+        "metals_donchian_trend",
+        "london_gold_breakout",
+        "fx_yield_carry_jpy",
+        "crypto_asymmetric_trend",
+        "crypto_donchian_h4",
+    }
+)
+
+
+def _resolve_timesfm_meta_with_outage(t_meta: dict[str, Any]) -> Any:
+    """Return TimesFM 3-frame/forecast metadata or preserve fail-closed outage multiplier."""
+    meta = t_meta.get("timesfm_3frame") or t_meta.get("timesfm_forecast")
+    if meta is not None or t_meta.get("timesfm_risk_multiplier") is None:
+        return meta
+    return {
+        "risk_multiplier": float(t_meta["timesfm_risk_multiplier"]),
+        "outage_policy": str(t_meta.get("timesfm_outage_policy") or "outage_preserved"),
+    }
+
 
 @dataclass
 class PreflightSizingOutcome:
@@ -411,7 +436,7 @@ async def run_preflight_entry_and_sizing(
             "enforce_risk_ceiling": True,
             "source_strategy_id": ana_strat_id,
             "decision_source": getattr(analysis, "decision_source", None),
-            "timesfm_meta": t_meta.get("timesfm_3frame") or t_meta.get("timesfm_forecast"),
+            "timesfm_meta": _resolve_timesfm_meta_with_outage(t_meta),
         }
         if signal_risk_mult is not None:
             sizing_kwargs["signal_risk_multiplier"] = signal_risk_mult
@@ -422,13 +447,7 @@ async def run_preflight_entry_and_sizing(
             slot_decay_mult: float | None = None
             if "slot_decay_multiplier" in t_meta and t_meta["slot_decay_multiplier"] is not None:
                 slot_decay_mult = float(t_meta["slot_decay_multiplier"])
-            elif ana_strat_id in (
-                "connors_rsi2_equity",
-                "equity_intraday_gap_fade",
-                "index_ibs_pullback",
-                "metals_donchian_trend",
-                "crypto_donchian_h4",
-            ):
+            elif ana_strat_id in _SLOT_DECAY_QUANT_SLEEVES:
                 from monika.domain.risk._sizing_core import resolve_quant_sleeve_multiplier
 
                 group_sids = (

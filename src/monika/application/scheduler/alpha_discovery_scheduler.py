@@ -168,6 +168,20 @@ class AlphaDiscoveryScheduler:
         """Sets or updates the active EdgeStrategyRunner instance for hot-reloading."""
         self.edge_strategy_runner = runner
 
+    @staticmethod
+    def validate_blueprint_and_select_roster(
+        raw_blueprint: Dict[str, Any],
+        catalog: Any,
+        umre_snapshot: Any,
+    ) -> tuple[Any, list[Any]]:
+        """Validate a ParametricStrategyBlueprint (0 eval) and materialize Top-K orthogonal roster."""
+        from monika.application.analysis.strategies.adaptive_selector import materialize_orthogonal_roster
+        from monika.domain.strategies.parametric_blueprint import ParametricStrategyBlueprint
+
+        bp = ParametricStrategyBlueprint.model_validate(raw_blueprint)
+        roster = materialize_orthogonal_roster(catalog, umre_snapshot)
+        return bp, roster
+
     def generate_hypotheses(self, symbols: Optional[List[str]] = None) -> List[AlphaHypothesis]:
         """
         Generates a diverse set of parameter variations and rule hypotheses

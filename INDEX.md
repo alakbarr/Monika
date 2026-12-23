@@ -48,6 +48,7 @@
 - [`src/monika/domain/risk/evaluators`](#folder-srcmonikadomainriskevaluators)
 - [`src/monika/domain/risk/instruments`](#folder-srcmonikadomainriskinstruments)
 - [`src/monika/domain/risk/invariants`](#folder-srcmonikadomainriskinvariants)
+- [`src/monika/domain/strategies`](#folder-srcmonikadomainstrategies)
 - [`src/monika/application`](#folder-srcmonikaapplication)
 - [`src/monika/application/agent`](#folder-srcmonikaapplicationagent)
 - [`src/monika/application/agent/chat`](#folder-srcmonikaapplicationagentchat)
@@ -7093,6 +7094,16 @@
 - **Top-Level Functions**:
   - `resolve_max_spread_points_limit(symbol: str, cfg_map: Mapping[str, Any] | None) -> float | None`: Resolve configured max_spread_points for ``symbol`` with per-symbol fail-closed sanity cap.
 
+#### `three_track_isolation.py` - *Zero-Core-Harm 3-Track Portfolio Isolation, Track-Local CPPI, and Core Currency Reserve.*
+- **Path**: [`src/monika/domain/risk/three_track_isolation.py`](src/monika/domain/risk/three_track_isolation.py)
+- **Classes**:
+  - `class ThreeTrackBudget`: Immutable per-track risk and concurrency ceilings (pure Decimal).
+- **Top-Level Functions**:
+  - `classify_three_track(source_strategy_id: str | None, decision_source: str | None) -> TrackId`: Classify a signal or open position into its isolated 3-track partition.
+  - `check_core_currency_reserve(open_entries: Sequence[Any]) -> tuple[bool, str]`: Enforce Core Currency Reserve: Core exclusively owns JPY/USD priority; Non-Core gets 0 JPY and <=1 USD if total USD==0.
+  - `check_three_track_admission(open_entries: Sequence[Any]) -> tuple[bool, str]`: Fail-closed admission check across 3-track concurrency, daily/open heat, and Core Currency Reserve.
+  - `evaluate_track_local_cppi() -> CppiDecision`: Evaluate Track-Local CPPI strictly isolated per track (zero cross-track drawdown bleed).
+
 #### `timesfm_math.py` - *Pure domain math primitives for TimesFM 3.0 SOTA calibration, 3-frame scoring, and risk gates.*
 - **Path**: [`src/monika/domain/risk/timesfm_math.py`](src/monika/domain/risk/timesfm_math.py)
 - **Top-Level Functions**:
@@ -7120,6 +7131,16 @@
     - `from_analysis(symbol: str, decision: str, entry_price: float, ...) -> TradeProposal` - *Factory helper creating a validated TradeProposal with automated reasoning hash.*
   - `class FortressAdmissionValidator`: Independent Financial Fortress Gatekeeper.
     - `validate_proposal(proposal: TradeProposal, max_age_seconds: float, require_provenance: bool, ...) -> tuple[bool, list[str]]` - *Validates that a proposal satisfies Financial Fortress admission rules:*
+
+#### `umre_regime.py` - *2-Layer Factorized UMRE Regime Engine, Conservative Fail-Closed Prior & Stale-Feed Guard.*
+- **Path**: [`src/monika/domain/risk/umre_regime.py`](src/monika/domain/risk/umre_regime.py)
+- **Classes**:
+  - `class UmreSnapshot`: Immutable 2-layer regime classification snapshot.
+- **Top-Level Functions**:
+  - `classify_macro_stress(vix: float | None, vix_term_ratio: float | None) -> MacroStressState`: Classify macro stress state with fail-closed DEGRADED_DEFENSIVE on stale or invalid feed.
+  - `classify_asset_umre() -> AssetRegime`: Classify asset-level causal UMRE state with Schmitt hysteresis and fail-closed VOL_SHOCK.
+  - `build_umre_snapshot() -> UmreSnapshot`: Build combined 2-layer UMRE snapshot with fail-closed degraded detection.
+  - `compute_2layer_regime_weight() -> tuple[float, str]`: Compute Conservative Fail-Closed Prior × Macro Stress × Tail-Only TimesFM Vol-Shock weight.
 
 ### Folder: `src/monika/domain/risk/evaluators` <a id="folder-srcmonikadomainriskevaluators"></a>
 
@@ -7324,6 +7345,18 @@
 - **Top-Level Functions**:
   - `compute_state_digest(state: dict[str, Any], protected_keys: tuple) -> str`: Computes a deterministic hash of protected state keys.
   - `assert_state_immutability(initial_state: dict[str, Any], current_state: dict[str, Any], protected_keys: tuple) -> None`: Asserts that protected keys in current_state match initial_state.
+
+### Folder: `src/monika/domain/strategies` <a id="folder-srcmonikadomainstrategies"></a>
+
+#### `parametric_blueprint.py` - *Typed Parametric Factor-DSL Blueprint (ZERO eval/exec, strict extra='forbid').*
+- **Path**: [`src/monika/domain/strategies/parametric_blueprint.py`](src/monika/domain/strategies/parametric_blueprint.py)
+- **Classes**:
+  - `class FactorRule(BaseModel)`: Single declarative causal factor condition over a normalized Alpha Zoo series.
+  - `class ParametricStrategyBlueprint(BaseModel)`: Hypothesis-first, multi-asset declarative strategy blueprint with hard R:R and regime invariants.
+    - `blueprint_hash() -> str` - *Return deterministic 16-char SHA-256 content digest.*
+- **Top-Level Functions**:
+  - `apply_causal_factor_transform(series: np.ndarray, mode: Literal['zscore_60', 'pctile_120']) -> np.ndarray`: Strictly causal rolling normalization using only historical window up to index ``i`` (no lookahead).
+  - `evaluate_blueprint_rules_at_bar(blueprint: ParametricStrategyBlueprint, transformed_factors: dict[str, np.ndarray], bar_idx: int) -> bool`: Evaluate all FactorRules strictly on closed bar ``bar_idx - 1`` (fail-closed on missing/NaN).
 
 ### Folder: `src/monika/application` <a id="folder-srcmonikaapplication"></a>
 
@@ -9092,7 +9125,7 @@
 - **Path**: [`src/monika/application/analysis/calculators/timesfm_alpha.py`](src/monika/application/analysis/calculators/timesfm_alpha.py)
 - **Classes**:
   - `class TimesFMAlphaCalculator`: Kalkulator Alpha Mikrostruktur berbasis Quantile Asymmetry dari Google TimesFM 3.0.
-    - `calculate_skew_from_quantiles(quantiles: Dict[str, Union[List[float], float]], current_price: Optional[float]) -> Dict[str, Any]` - *Hitung skew ratio dari kamus kuantil TimesFM.*
+    - `calculate_skew_from_quantiles(quantiles: Dict[str, Union[List[float], float]], current_price: Optional[float], sota_meta: Optional[Dict[str, Any]]) -> Dict[str, Any]` - *Hitung skew ratio dari kamus kuantil TimesFM.*
     - `get_sizing_multiplier(alpha_result: Dict[str, Any], direction: str) -> float` - *Hitung pengali ukuran posisi (sizing multiplier) berdasarkan konfluensi arah trade vs skewness TimesFM.*
     - `format_for_prompt(alpha_result: Dict[str, Any]) -> str` - *Format hasil kalkulasi TimesFM alpha untuk diinjeksi ke prompt Stage 2.*
 
@@ -9161,6 +9194,18 @@
 - **Top-Level Functions**:
   - `resolve_cognitive_track(strategy_id: str) -> Literal['track1_text', 'track2_multimodal']`: Route S1/S2/S5 to Track 1 text-only audit and S3/S4 to Track 2 multimodal multi-TF audit.
   - `async audit_edge_candidate(candidate: Mapping[str, Any]) -> dict[str, Any]`: Run full-role cognitive audit (Track 1 text or Track 2 Multi-TF visual) on an S1-S5 candidate.
+
+#### `macro_council_runner.py` - *Live Track A+ Macro Council Runner (Opt3D), 3-Probe Debate Lie-Detector & Normalized vol_ratio Telemetry.*
+- **Path**: [`src/monika/application/analysis/council/macro_council_runner.py`](src/monika/application/analysis/council/macro_council_runner.py)
+- **Classes**:
+  - `class TrackACouncilDecision`: Deterministic admission & sizing decision for a Track A+ Macro Council proposal.
+  - `class TrackACouncilRunner`: Production runtime gate for upgraded Track A+ Macro Council (Opt3D).
+    - `evaluate_proposal() -> TrackACouncilDecision` - *Apply EMA50>SMA200 guard, UMRE VOL_SHOCK veto, and normalized vol_ratio sizing.*
+- **Top-Level Functions**:
+  - `compute_normalized_vol_ratio() -> float | None`: Compute dimensionless normalized TimesFM volatility ratio (fail-closed None on invalid inputs).
+  - `build_normalized_vol_ratio_questions() -> dict[str, Any]`: Build calibrated `gemini-decision-2` coherence questions using dimensionless normalized `vol_ratio`.
+  - `build_debate_lie_detector_questions() -> dict[str, Any]`: Build 3-Probe Debate Lie-Detector for `gemini-decision-2` (WAIT-safe geometry criteria).
+  - `evaluate_debate_lie_detector() -> tuple[bool, list[str]]`: Evaluate 3-Probe Lie-Detector with structural gating (geometry probe active ONLY on BUY/SELL).
 
 ### Folder: `src/monika/application/analysis/debate` <a id="folder-srcmonikaapplicationanalysisdebate"></a>
 
@@ -10362,6 +10407,18 @@
   - `is_loading_strategies() -> bool`: Return True while built-in strategy modules are actively being imported.
   - `load_all_strategies() -> None`: Eagerly import and register all built-in quantitative strategies once per process.
 
+#### `adaptive_selector.py` - *2-Stage Adaptive Runtime Selector, BUY-vs-SELL Conflict Arbitration & Graceful Drain Policy.*
+- **Path**: [`src/monika/application/analysis/strategies/adaptive_selector.py`](src/monika/application/analysis/strategies/adaptive_selector.py)
+- **Classes**:
+  - `class RosterSelection`: Selected strategy entry with its computed 2-layer regime weight.
+  - `class CandidateTradeSignal`: Directional signal emitted by an active roster strategy for a single symbol.
+  - `class ConflictArbitrationResult`: Deterministic outcome of BUY-vs-SELL arbitration on a single symbol (0 self-hedging).
+  - `class GracefulDrainAction`: Deterministic position-drain action on regime flip (0 panic market close, 0 orphan).
+- **Top-Level Functions**:
+  - `materialize_orthogonal_roster(catalog: Sequence[CatalogEntry], snapshot: UmreSnapshot) -> list[RosterSelection]`: Stage 1: Materialize Top-K orthogonal active strategies on bar/regime transition.
+  - `arbitrate_symbol_signals(signals: Sequence[CandidateTradeSignal]) -> ConflictArbitrationResult`: Stage 2: Resolve BUY-vs-SELL conflicts on the same symbol (gap < 15% cancels both; 0 self-hedging).
+  - `evaluate_graceful_drain() -> GracefulDrainAction`: Compute non-panic graceful drain policy when an active strategy becomes deactivated/toxic.
+
 #### `asia_brk_metals.py`
 - **Path**: [`src/monika/application/analysis/strategies/asia_brk_metals.py`](src/monika/application/analysis/strategies/asia_brk_metals.py)
 - **Classes**:
@@ -10430,6 +10487,32 @@
   - `class BTCUSDDynamicDonchianStrategy(EdgeStrategy)`: Empirically Promoted Dynamic Donchian Breakout Strategy for Bitcoin (BTCUSD).
     - `__init__(settings: Optional[Dict[str, Any]]) -> None`
     - `async evaluate(session: Any, symbol: str, settings: Dict[str, Any], ...) -> EdgeSignal`
+
+#### `catalog_store.py` - *StrategyCatalogStore: 7-State Lifecycle, Persistent Welford N_trials Ledger & Clone Dedup Gate.*
+- **Path**: [`src/monika/application/analysis/strategies/catalog_store.py`](src/monika/application/analysis/strategies/catalog_store.py)
+- **Classes**:
+  - `class CatalogLifecycleState(str, Enum)`: Strict 7-state lifecycle state machine (RETIRED is immutable terminal).
+  - `class TrialLedgerState`: Online Welford cross-trial Sharpe Ratio variance ledger (prevents data-snooping amnesia).
+    - `record_trial(trial_sr: float) -> None`
+    - `empirical_sr_std() -> float`
+  - `class PaperIncubationTelemetry`: Paper-incubation parity metrics required before ACTIVE_TIER1 / RESERVE_TIER2 promotion.
+  - `class CatalogEntry`: In-memory / DB-backed strategy catalog record.
+  - `class StrategyCatalogStore`: Composed SSOT store managing catalog entries, Welford N_trials ledgers, and |corr|>0.75 clone dedup.
+    - `__init__() -> None`
+    - `record_discovery_trial(family: str, trial_sr: float) -> TrialLedgerState`
+    - `get_ledger(family: str) -> TrialLedgerState`
+    - `register_certified_candidate(candidate: CatalogEntry) -> tuple[bool, str]` - *Insert candidate with |corr|>0.75 clone deduplication (strictly superior PF_2x replaces clone).*
+    - `transition(strategy_id: str, target_state: CatalogLifecycleState) -> tuple[bool, str]`
+    - `promote_from_paper(strategy_id: str, telemetry: PaperIncubationTelemetry) -> tuple[bool, str]`
+    - `list_by_states(states: Sequence[CatalogLifecycleState]) -> list[CatalogEntry]`
+    - `get(strategy_id: str) -> CatalogEntry | None`
+    - `snapshot() -> dict[str, Any]`
+    - `to_persisted_dict() -> dict[str, Any]` - *Serialize full catalog entries & Welford N_trials ledgers for crash-safe DB persistence.*
+    - `load_persisted_dict(payload: Mapping[str, Any]) -> None` - *Restore catalog entries & Welford N_trials ledgers atomically after restart.*
+- **Top-Level Functions**:
+  - `can_transition_state(src: CatalogLifecycleState, dst: CatalogLifecycleState) -> bool`: Return True iff transitioning ``src -> dst`` is permitted by the 7-state lifecycle machine.
+  - `evaluate_paper_promotion_gate(strategy_id: str, telemetry: PaperIncubationTelemetry) -> tuple[bool, str]`: Enforce PAPER_INCUBATING quantitative parity gate (FR-5.3 exempts Core HF9 from deadlock).
+  - `compute_abs_return_corr(vec_a: Sequence[float], vec_b: Sequence[float]) -> float`: Compute absolute Pearson correlation between two aligned return vectors (fail-closed 0.0 if too short).
 
 #### `connors_rsi2_equity.py`
 - **Path**: [`src/monika/application/analysis/strategies/connors_rsi2_equity.py`](src/monika/application/analysis/strategies/connors_rsi2_equity.py)
@@ -10509,6 +10592,15 @@
 - **Top-Level Functions**:
   - `safe_call_decay(fn: Any) -> Any`: Call a decay/registry method with optional partition kwargs, falling back for legacy stubs.
   - `get_strategy_decay_monitor() -> StrategyDecayMonitor`
+  - `evaluate_sprt_decay_and_remediation_gate(state: Any, realized_r: float) -> tuple[bool, str]`: Delegate trend-aware two-speed Page-CUSUM/SPRT evaluation to sprt_remediation SSOT.
+
+#### `discovery_prompts.py` - *V5.1 Prompt Engineering SSOT for Strategy Discovery & Atomic-Noul Pre-Backtest Skeptic.*
+- **Path**: [`src/monika/application/analysis/strategies/discovery_prompts.py`](src/monika/application/analysis/strategies/discovery_prompts.py)
+- **Top-Level Functions**:
+  - `build_discovery_user_prompt() -> str`: Assemble dynamic per-cycle Discovery prompt suffix keeping static system prefix cache-warm.
+  - `build_discovery_pre_backtest_questions() -> dict[str, Any]`: Build calibrated Atomic-Noul `gemini-decision-2` pre-backtest Skeptic Gate questions.
+  - `evaluate_atomic_discovery_verdict() -> DiscoveryDispatchVerdict`: Derive deterministic pre-backtest verdict strictly from calibrated Atomic-Noul probabilities.
+  - `format_grounded_manifest_lines(factors: Sequence[Mapping[str, Any]]) -> list[str]`: Format curated, verified OHLCV Alpha Zoo factor metadata into concise grounded prompt lines.
 
 #### `equity_gap_fade_bear_short.py` - *E8 Bearish Equity 3-5D SMA5 Swing Short Strategy (US Equities 303, 09:30-09:38 ET, mandatory Track 1).*
 - **Path**: [`src/monika/application/analysis/strategies/equity_gap_fade_bear_short.py`](src/monika/application/analysis/strategies/equity_gap_fade_bear_short.py)
@@ -10651,6 +10743,20 @@
 - **Classes**:
   - `class SMTDivergenceStrategy(EdgeStrategy)`
     - `async evaluate(session, symbol: str, settings: dict, ...) -> EdgeSignal`
+
+#### `sprt_remediation.py` - *Two-Speed Trend-Aware Page-CUSUM/SPRT, Post-Trade Forensic V5 & Step 7 Remediation V5.1 Skeptic Gate.*
+- **Path**: [`src/monika/application/analysis/strategies/sprt_remediation.py`](src/monika/application/analysis/strategies/sprt_remediation.py)
+- **Classes**:
+  - `class SprtStrategyState`: Two-speed Page-CUSUM/SPRT decay state per strategy.
+    - `min_trades() -> int`
+    - `threshold() -> float`
+- **Top-Level Functions**:
+  - `update_trend_aware_sprt(state: SprtStrategyState, realized_r: float) -> tuple[bool, str]`: Update Page-CUSUM/SPRT score; Core HF9 is FR-5.3 protected and NEVER retired.
+  - `select_reserve_replacement(catalog: Sequence[CatalogEntry]) -> CatalogEntry | None`: Pick the highest-PF_2x certified RESERVE_TIER2 replacement matching family (or best overall reserve).
+  - `build_quant_post_trade_audit_questions() -> dict[str, Any]`: Build `gemini-decision-2` Anti-Hindsight audit questions for Step 6 Quant post-trade reflections.
+  - `resolve_quant_reflection_prompt(base_prompt: str, strategy_id: str | None) -> str`: Append V5 Quant Forensic instructions when reflecting on a Pipeline 2 Quant trade.
+  - `build_remediation_skeptic_questions() -> dict[str, Any]`: Build 5-Stage Remediation Skeptic Gate atomic questions for `gemini-decision-2`.
+  - `evaluate_remediation_skeptic_verdict() -> tuple[bool, list[str]]`: Fail-closed 5-Stage Skeptic Gate verdict combining deterministic plan flags + D2 atomic probes.
 
 #### `tokyo_range_fade.py` - *Tokyo Range Fade Strategy.*
 - **Path**: [`src/monika/application/analysis/strategies/tokyo_range_fade.py`](src/monika/application/analysis/strategies/tokyo_range_fade.py)
@@ -15083,6 +15189,7 @@
   - `class AlphaDiscoveryScheduler`: Autonomous scheduler loop that generates and backtests alpha hypotheses.
     - `__init__(settings: dict, interval_hours: float, lookback_days: int, ...)`
     - `set_edge_strategy_runner(runner: Any) -> None` - *Sets or updates the active EdgeStrategyRunner instance for hot-reloading.*
+    - `validate_blueprint_and_select_roster(raw_blueprint: Dict[str, Any], catalog: Any, umre_snapshot: Any) -> tuple[Any, list[Any]]` - *Validate a ParametricStrategyBlueprint (0 eval) and materialize Top-K orthogonal roster.*
     - `generate_hypotheses(symbols: Optional[List[str]]) -> List[AlphaHypothesis]` - *Generates a diverse set of parameter variations and rule hypotheses*
     - `async evaluate_hypothesis(hypothesis: AlphaHypothesis) -> Optional[CandidateAlphaProposal]` - *Evaluates a single alpha hypothesis using IsolatedStrategyBacktestHarness over historical window.*
     - `async promote_to_paper_active(proposal_id: str) -> bool` - *Promotes a candidate proposal to PAPER_ACTIVE and hot-reloads into EdgeStrategyRunner.*
@@ -15425,6 +15532,7 @@
     - `run_backtest_sandbox(strategy_cls: Type[EdgeStrategy], symbol: str, simulated_returns: Optional[List[float]], ...) -> Dict[str, float]` - *Tests the strategy in an institutional backtest sandbox.*
     - `async run_historical_simulation(strategy_cls: Type[EdgeStrategy], symbol: str, lookback_candles: int, ...) -> List[float]` - *Simulates candidate EdgeStrategy bar-by-bar across real historical PriceOHLCV candles.*
     - `run_walk_forward_validation(strategy_cls: Type[EdgeStrategy], symbol: str, returns: Optional[List[float]], ...) -> Dict[str, Any]` - *Institutional Walk-Forward Validation splitting returns into IS (60%) and OOS (40%).*
+    - `async synthesize_parametric_blueprint() -> Optional[Any]` - *V5.1 Hypothesis-First Factor-DSL synthesis with native response_schema + Atomic-Noul D2 Skeptic + 1-shot pivot.*
     - `async synthesize_code(symbol: str, concept: str) -> Optional[tuple[str, str, str]]` - *Synthesizes code for a new EdgeStrategy subclass. Returns (strategy_id, class_name, code_str).*
     - `async evaluate_and_register_candidate(strategy_id: str, class_name: str, code_str: str, ...) -> Optional[SynthesizedStrategyCandidate]` - *Compiles the candidate, runs sandbox backtest, and if Sharpe > 1.5 and Max DD < 10%,*
     - `async run_synthesis_cycle() -> List[SynthesizedStrategyCandidate]` - *Runs one synthesis cycle across target symbols.*
@@ -20716,7 +20824,7 @@
 - **Path**: [`src/monika/infrastructure/llm/rate_limiting/_payload_pacing.py`](src/monika/infrastructure/llm/rate_limiting/_payload_pacing.py)
 - **Top-Level Functions**:
   - `prune_key_windows_locked(rpm_win: deque[Any], tpm_map: dict[str, tuple[float, int]], daily_counts: dict[Any, dict[str, Any]], ...) -> None`: Prune expired RPM timestamps, TPM leases, and roll over PT-day counts.
-  - `compute_payload_qps_and_pace_wait() -> tuple[float, float]`: Return `(fp_qps_wait, fp_pace_wait)` for the given model and payload fingerprint.
+  - `compute_payload_qps_and_pace_wait() -> tuple[float, float]`: Return `(fp_qps_wait, fp_pace_wait)` scaled cleanly by active multi-key pool size.
   - `record_payload_qps_cooldown() -> None`: Record per-payload QPS burst cooldown floor.
   - `mirror_provider_cooldown(api_key: str, canon_model: str, until_wall: float) -> None`: Mirror key cooldown timestamps onto shared GeminiProvider cooldown map.
   - `provider_cooldown_remaining(api_key: str, canon_model: str, now_wall: float) -> tuple[bool, float]`: Return `(is_forbidden, remaining_seconds)` from shared GeminiProvider cooldown map.
@@ -21104,6 +21212,7 @@
     - `async save_forecast(session: AsyncSession, forecast_dict: Dict[str, Any]) -> TimesFMForecast`
     - `async get_latest_forecast(session: AsyncSession, symbol: str, timeframe: str, ...) -> Optional[Dict[str, Any]]`
     - `async get_or_generate_forecast(session: AsyncSession, symbol: str, timeframe: str, ...) -> Optional[Dict[str, Any]]` - *Retrieve latest valid forecast or compute and persist a neural forecast.*
+    - `predict_batch_contexts(model: Any, contexts: List[np.ndarray]) -> List[Any]` - *Run cross-symbol native `model.predict_batch()` (5.15x speedup, 0.000000000 parity).*
     - `async generate_and_store_universe_forecasts(session: AsyncSession, symbols: List[str], timeframe: str, ...) -> Dict[str, Any]` - *Batch generation across all symbols in the asset universe with per-symbol savepoint isolation.*
 
 #### `in_process.py` - *In-process PyTorch/TimesFM neural inference fallback helper.*

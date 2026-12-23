@@ -56,6 +56,7 @@ from monika.infrastructure.database.domain_models import (
     DecisionMemory,
     DecisionReflection,
     DeliveryRecord,
+    DiscoveryTrialsLedger,
     DXYData,
     EconomicCalendar,
     EconomicReportDecomposition,
@@ -100,6 +101,7 @@ from monika.infrastructure.database.domain_models import (
     SharedTask,
     SkillConsumerBinding,
     SRZone,
+    StrategyCatalog,
     StructureBreak,
     SubagentRun,
     SwingPoint,
@@ -264,5 +266,7 @@ __all__ = [
     "TaskHistory",
     "TurnJournalEntry",
     "TradeCloseOutbox",
+    "DiscoveryTrialsLedger",
+    "StrategyCatalog",
     "WebhookNonce",
 ]

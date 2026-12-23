@@ -147,6 +147,31 @@ def check_per_leg_position_cap(
 
     if leg_count >= cap:
         return False, f"Per-leg max concurrent reached for {leg_label}: {leg_count}/{cap}"
+    if bool(cfg.get("three_track_isolation_enabled", False)):
+        from decimal import Decimal
+        from monika.domain.risk.three_track_isolation import check_three_track_admission, classify_three_track
+
+        req_track = classify_three_track(source_strategy_id, decision_source)
+        open_heat = Decimal("0")
+        for entry in entries:
+            e_sym, e_strat, e_dec = _extract_entry_fields(entry)
+            if classify_three_track(e_strat, e_dec) == req_track:
+                raw_rp = (
+                    entry.get("risk_percent", entry.get("risk_pct", 0))
+                    if isinstance(entry, dict)
+                    else getattr(entry, "risk_percent", 0)
+                )
+                if raw_rp is not None and not isinstance(raw_rp, bool):
+                    open_heat += Decimal(str(raw_rp))
+        ok_3t, reason_3t = check_three_track_admission(
+            entries,
+            symbol=symbol or "",
+            source_strategy_id=source_strategy_id,
+            decision_source=decision_source,
+            track_open_heat_pct=open_heat,
+        )
+        if not ok_3t:
+            return False, reason_3t
     return True, f"per_leg_ok({leg_label}={leg_count}/{cap})"
 
 

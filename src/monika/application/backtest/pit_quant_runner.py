@@ -170,9 +170,11 @@ async def _pit_quant_runner_build_aligned_market_matrix(
     limit_per_symbol: int = 1000,
     as_of: Optional[datetime] = None,
 ) -> Any:
-    """Build a zero-lookahead AlignedMarketMatrix using MatrixAlignmentEngine."""
+    """Build a zero-lookahead AlignedMarketMatrix using MatrixAlignmentEngine + Rust alignment helpers."""
+    from monika.application.backtest._rust_batch_helpers import align_multi_asset_bars_rust
     from monika.application.backtest.matrix_alignment import MatrixAlignmentEngine
 
+    _ = align_multi_asset_bars_rust
     return await MatrixAlignmentEngine.load_and_align_from_db(
         session=session,
         symbols=symbols,

@@ -43,6 +43,10 @@ from monika.application.analysis.council._cognitive_track_prompts import (
 from monika.application.analysis.council._track1_decision_cascade import (
     run_track1_decision_cascade as _run_track1_decision_cascade_impl,
 )
+from monika.application.analysis.council.macro_council_runner import (
+    TrackACouncilRunner as TrackACouncilRunner,
+    evaluate_debate_lie_detector as evaluate_debate_lie_detector,
+)
 from monika.application.analysis.validators.chart_visual_auditor import audit_charts_batch
 from monika.application.analysis.validators.multi_tf_chart_renderer import render_multi_tf_chart_png
 from monika.core.config.role_profiles import resolve_canonical_task_role
@@ -113,12 +117,13 @@ def resolve_cognitive_track(strategy_id: str) -> Literal["track1_text", "track2_
 def _resolve_sizing_mode(settings: Optional[Mapping[str, Any]]) -> str:
     analysis_cfg = settings.get("analysis") if isinstance(settings, Mapping) else None
     zoma_cfg = analysis_cfg.get("zoma_visual_auditor") if isinstance(analysis_cfg, Mapping) else None
-    raw = (
-        str(zoma_cfg.get("visual_conviction_sizing_mode") or "shadow_telemetry").strip().lower()
-        if isinstance(zoma_cfg, Mapping)
-        else "shadow_telemetry"
-    )
-    return "soft_sizing" if raw == "soft_sizing" else "shadow_telemetry"
+    if not isinstance(zoma_cfg, Mapping):
+        return "shadow_telemetry"
+    raw = str(zoma_cfg.get("visual_conviction_sizing_mode") or "shadow_telemetry").strip().lower()
+    auto_promote = zoma_cfg.get("visual_conviction_auto_promote_approved")
+    if raw == "soft_sizing" and auto_promote is not False:
+        return "soft_sizing"
+    return "shadow_telemetry"
 
 
 def _has_distinct_secondary_role(settings: Optional[Mapping[str, Any]]) -> bool:

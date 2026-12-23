@@ -475,12 +475,18 @@ class OutputVerifier:
             # Check 4b: TimesFM 3.0 Reachability Envelope Compliance (exempt frozen Council & swing sleeves)
             if session and not is_council_out:
                 try:
+                    from monika.core.risk.sleeve_policy import SLEEVE_POLICIES
                     from monika.domain.ports.runtime_ports import get_timesfm_engine
 
                     _tfm_cls = get_timesfm_engine()
                     tfm_engine = _tfm_cls(settings) if _tfm_cls is not None else None
+                    _sid_ov = str(output.get("source_strategy_id") or "").strip().lower()
+                    _pol_ov = SLEEVE_POLICIES.get(_sid_ov)
+                    _tfm_tf = (
+                        _pol_ov.timesfm_tf if _pol_ov is not None else str(output.get("timeframe") or "H1").upper()
+                    )
                     tfm_fc = (
-                        await tfm_engine.get_latest_forecast(session, symbol, timeframe="H1", max_age_hours=8.0)
+                        await tfm_engine.get_latest_forecast(session, symbol, timeframe=_tfm_tf, max_age_hours=8.0)
                         if tfm_engine is not None
                         else None
                     )

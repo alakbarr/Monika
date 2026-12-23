@@ -149,6 +149,14 @@ _DECISION_MICRO_ROLES = frozenset(
         "decision_position_guard",
         "decision_chat_intent",
         "decision_exit_prescreen",
+        "adjudication_verifier",
+        "adversarial_check",
+        "fundamental_verifier",
+        "news_classification",
+        "news_classification_verifier",
+        "pattern_context_verifier",
+        "stage1_shadow_check",
+        "stage2_prescreen",
     }
 )
 NATIVE_DECISION_MODEL_CHAIN: tuple[str, ...] = (
@@ -547,14 +555,6 @@ class ProfileApplicator:
                     2048,
                     0.0,
                 )
-            elif role in _HEAVY_ROLES:
-                p_mod, fb_mod = heavy_primary, heavy_fallback
-                tokens = 16384 if role in _ULTRA_HEAVY_ROLES else 8192
-                temp = 0.0
-            elif role in _DEBATER_ROLES:
-                p_mod, fb_mod = debater_primary, debater_fallback
-                tokens = 8192 if role in {"repo_researcher", "cua_desktop_operator"} else 4096
-                temp = 0.1 if "debate" in role else 0.0
             elif role in _DECISION_MICRO_ROLES:
                 if normalized_provs.get("gemini"):
                     role_entry: dict[str, Any] = {
@@ -576,6 +576,14 @@ class ProfileApplicator:
                     }
                     continue
                 p_mod, fb_mod, tokens, temp = fast_primary, fast_fallback, 1024, 0.0
+            elif role in _HEAVY_ROLES:
+                p_mod, fb_mod = heavy_primary, heavy_fallback
+                tokens = 16384 if role in _ULTRA_HEAVY_ROLES else 8192
+                temp = 0.0
+            elif role in _DEBATER_ROLES:
+                p_mod, fb_mod = debater_primary, debater_fallback
+                tokens = 8192 if role in {"repo_researcher", "cua_desktop_operator"} else 4096
+                temp = 0.1 if "debate" in role else 0.0
             else:
                 p_mod, fb_mod = fast_primary, fast_fallback
                 tokens = (

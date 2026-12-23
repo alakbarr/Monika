@@ -166,6 +166,7 @@ class RiskConfig(SubscriptableConfig):
     max_portfolio_heat_pct: float | None = Field(default=4.0, ge=0.5, le=25.0)
     max_daily_new_entry_heat_pct: float | None = Field(default=6.5, ge=1.0, le=25.0)
     cppi_governor: CppiGovernorConfig | None = None
+    three_track_isolation_enabled: bool = False
     selective_vix_shield: SelectiveVixShieldConfig | None = None
     max_usd_exposure: int | None = Field(default=None, ge=1, le=20)
     max_jpy_exposure: int | None = Field(default=None, ge=1, le=20)

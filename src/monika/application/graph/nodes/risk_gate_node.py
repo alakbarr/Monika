@@ -162,7 +162,18 @@ async def _presize_candidate_or_reject(
                 normalize_cent=not (
                     isinstance(acc, dict) and acc.get("is_cent_account") and acc.get("normalized_equity") is not None
                 ),
-                timesfm_meta=r.get("timesfm_3frame") or r.get("timesfm_forecast"),
+                timesfm_meta=(
+                    r.get("timesfm_3frame")
+                    or r.get("timesfm_forecast")
+                    or (
+                        {
+                            "risk_multiplier": float(r["timesfm_risk_multiplier"]),
+                            "outage_policy": str(r.get("timesfm_outage_policy") or "outage_preserved"),
+                        }
+                        if r.get("timesfm_risk_multiplier") is not None
+                        else None
+                    )
+                ),
             )
         except Exception as sizer_err:
             logger.warning("[RiskGate] Pre-sizing failed for %s (fail-closed reject): %s", sym, sizer_err)
