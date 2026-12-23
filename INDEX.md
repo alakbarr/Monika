@@ -8934,6 +8934,11 @@
 #### `__init__.py` - *Monika Enterprise Statistical & Econometric Calculators Package.*
 - **Path**: [`src/monika/application/analysis/calculators/__init__.py`](src/monika/application/analysis/calculators/__init__.py)
 
+#### `_track_a_champion_detector.py` - *Strictly causal 4-archetype Champion Track A D1 detector (A1, A2, A4, A5).*
+- **Path**: [`src/monika/application/analysis/calculators/_track_a_champion_detector.py`](src/monika/application/analysis/calculators/_track_a_champion_detector.py)
+- **Top-Level Functions**:
+  - `detect_track_a_champion_setup(symbol: str) -> Optional[dict[str, Any]]`: Detect one of the 4 Champion Track A D1 archetypes on strictly closed prior D1 bars.
+
 #### `adaptive_policy.py`
 - **Path**: [`src/monika/application/analysis/calculators/adaptive_policy.py`](src/monika/application/analysis/calculators/adaptive_policy.py)
 - **Classes**:

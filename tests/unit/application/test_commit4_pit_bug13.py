@@ -770,3 +770,87 @@ async def test_build_grounding_packet_hybrid_track_a_paths() -> None:
     assert pkt is not None
     assert pkt["archetype_id"] == "A1_METALS_PB"
     assert pkt["trailing_override"]["mode"] == "equity_sma5_d1"
+
+
+@pytest.mark.asyncio
+async def test_s5_d1_eod_same_session_exit_catalog_v5_and_guardian_budget_bypass(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from monika.core.config.strategy_profiles import StrategyProfileService
+    from monika.infrastructure.providers.failover import slot_runner
+
+    # 1. HF9 catalog preserves calibrated v5.0 S5/E8/E5/E3 params (no stale override)
+    strats = StrategyProfileService.get_profile("hyper_fortress_9").strategies
+    assert strats["equity_intraday_gap_fade"]["atr_sl_mult"] == 1.6
+    assert strats["equity_intraday_gap_fade"]["max_vol_shock"] == 1.70
+    assert strats["equity_gap_fade_bear_short"]["atr_sl_mult"] == 2.5
+    assert strats["equity_gap_fade_bear_short"]["max_hold_trading_days"] == 5
+    assert strats["fx_yield_carry_jpy"]["atr_tp_mult"] == 4.5
+    assert strats["fx_yield_carry_jpy"]["trail_trigger_r"] == 1.6
+    assert strats["crypto_asymmetric_trend"]["trail_trigger_r"] == 1.8
+
+    # 2. equity_intraday_eod on MT5 D1 fallback exits on Day-0 session close (NEVER holds into Day-1 overnight!)
+    entry_dt = datetime(2026, 7, 1, 13, 35, tzinfo=timezone.utc)
+    d1_bars = [
+        {
+            "timestamp": datetime(2026, 6, 30, 22, 0, tzinfo=timezone.utc),  # July 1 NYSE session
+            "open": 100.0,
+            "high": 103.0,
+            "low": 99.0,
+            "close": 102.5,
+            "volume": 100.0,
+        },
+        {
+            "timestamp": datetime(2026, 7, 1, 22, 0, tzinfo=timezone.utc),  # July 2 overnight crash
+            "open": 85.0,
+            "high": 86.0,
+            "low": 80.0,
+            "close": 82.0,
+            "volume": 100.0,
+        },
+    ]
+    port = _RecordingBacktestPort(ohlcv_by_tf={"M15": [], "H1": [], "D1": d1_bars})
+    monkeypatch.setattr("monika.application.backtest.outcome_evaluator.get_session", _fake_session_scope)
+    prev_factory = backtest_port_mod._BACKTEST_DATA_PORT_FACTORY
+    backtest_port_mod.register_backtest_data_port_factory(lambda _s=None: port)
+    try:
+        ev = OutcomeEvaluator(settings={"backtest": {"apply_costs": False}})
+        trade = SimpleNamespace(
+            symbol="#KLAC",
+            direction="buy",
+            entry_time=entry_dt,
+            entry_price=100.0,
+            stop_loss=95.0,
+            take_profit=110.0,
+            executed_lots=1.0,
+            source_strategy_id="equity_intraday_gap_fade",
+        )
+        out = await ev.evaluate_trade(trade, timeframe="M15", exit_mode="equity_intraday_eod", apply_costs=False)
+        assert out["exit_reason"] == "equity_intraday_eod"
+        assert out["exit_price"] == 102.5
+    finally:
+        backtest_port_mod._BACKTEST_DATA_PORT_FACTORY = prev_factory
+
+    # 3. decision_position_guard bypasses trading AI budget-pause in slot_runner
+    seen_bypass: list[bool] = []
+
+    class _FakeWrapper:
+        task_role = "decision_position_guard"
+        primary = "gemini-decision-2"
+        role_config: dict[str, Any] = {}
+        _budget_bucket = "trading"
+        _slot_cooldowns: dict[str, float] = {}
+        _primary_cooldown_until = 0.0
+
+        def _maybe_restore_primary(self) -> None:
+            return None
+
+        def _is_budget_paused_now(self, bypass: bool, bucket: str = "trading") -> bool:
+            _ = bucket
+            seen_bypass.append(bypass)
+            return False if bypass else True
+
+    monkeypatch.setattr(slot_runner, "sync_runtime_hot_models", lambda _w: None)
+    monkeypatch.setattr(slot_runner, "resolve_candidate_models", lambda _w: [])
+    await slot_runner.execute_with_fallback(_FakeWrapper(), "classify_json")
+    assert seen_bypass == [True]

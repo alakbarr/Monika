@@ -499,6 +499,8 @@ async def execute_with_fallback(wrapper: Any, method_name: str, *args: Any, **kw
     bypass_budget = kwargs.pop("_bypass_budget_check", False)
     explicit_timeout = kwargs.pop("_per_model_timeout", None)
     eff_task_role = str(kwargs.get("task_role") or wrapper.task_role)
+    if not bypass_budget and eff_task_role.strip().lower() in ("position_guardian", "decision_position_guard"):
+        bypass_budget = True
     eff_bucket = (
         wrapper._resolve_budget_bucket(eff_task_role)
         if eff_task_role != wrapper.task_role and hasattr(wrapper, "_resolve_budget_bucket")

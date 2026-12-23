@@ -144,6 +144,7 @@ Monika/
 │       │   │   │   └── signal_arbitrator.py
 │       │   │   ├── calculators/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _track_a_champion_detector.py
 │       │   │   │   ├── adaptive_policy.py
 │       │   │   │   ├── causal_telemetry.py
 │       │   │   │   ├── confluence_calculator.py
@@ -5004,4 +5005,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4505
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4506

@@ -566,10 +566,11 @@ class OutcomeEvaluator:
                         if cand < cur_sl and cand > b_close:
                             cur_sl = cand
             elif eff_exit_mode == "equity_intraday_eod":
-                if is_equity_intraday_eod_due(bar_dt, trade_entry_time):
+                if req_tf == "D1" or is_equity_intraday_eod_due(bar_dt, trade_entry_time):
+                    eod_ts = trade_entry_time + timedelta(hours=6, minutes=20) if req_tf == "D1" else bar.timestamp
                     outcome = self._calculate_outcome(
                         trade,
-                        bar.timestamp,
+                        eod_ts,
                         float(bar.close),
                         "equity_intraday_eod",
                         bar=bar,
