@@ -15716,6 +15716,8 @@
 - **Classes**:
   - `class AgentMemoryValidationError(ValueError)`: Raised when agent_id, key, or value violates memory isolation or security rules.
   - `class AgentMemoryService`: Per-agent isolated memory CRUD, read-through prompt cache, legacy migration, and core layers.
+    - `get_snapshot_revision() -> int`
+    - `bump_snapshot_revision() -> int`
     - `clear_cache() -> None`
     - `get_cached_memories(agent_id: str) -> list[dict[str, object]]`
     - `format_agent_memory_notes(agent_id: str) -> str` - *Synchronously render cached per-agent memory notes for Block 3 user_message injection.*
@@ -20697,6 +20699,7 @@
 #### `embedding.py` - *Gemini Embedding Generation Service.*
 - **Path**: [`src/monika/infrastructure/llm/embedding.py`](src/monika/infrastructure/llm/embedding.py)
 - **Top-Level Functions**:
+  - `format_gemini_embedding_text(text: str) -> str`: Format text using official Gemini Embedding 2 asymmetric retrieval prefixes.
   - `async generate_gemini_embedding(text: str, model: Optional[str], settings: Optional[dict], ...) -> Optional[List[float]]`: Generate dense vector embedding using Gemini Embedding API (Gemini Embedding 2).
 
 #### `instruction_budgeter.py` - *Instruction File Byte-Budgeting & UTF-8 Slicing Engine.*

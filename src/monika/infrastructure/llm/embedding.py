@@ -5,7 +5,7 @@ Generates dense vector embeddings using Google Gemini Embedding API (Gemini Embe
 
 import logging
 import os
-from typing import Any, List, Optional
+from typing import Any, List, Literal, Optional
 
 from monika.infrastructure.llm.rate_limiting.http_retry import fetch_with_retry
 
@@ -19,12 +19,33 @@ LEGACY_MODEL_MIGRATIONS = {
 }
 
 
+def format_gemini_embedding_text(
+    text: str,
+    *,
+    purpose: Literal["query", "document", "raw"] = "raw",
+    task_label: str = "search result",
+    title: Optional[str] = None,
+) -> str:
+    """Format text using official Gemini Embedding 2 asymmetric retrieval prefixes."""
+    clean = str(text or "").strip()
+    if not clean or purpose == "raw":
+        return clean
+    if purpose == "query":
+        eff_task = str(task_label or "search result").strip() or "search result"
+        return f"task: {eff_task} | query: {clean}"
+    clean_title = str(title or "").strip() or "none"
+    return f"title: {clean_title} | text: {clean}"
+
+
 async def generate_gemini_embedding(
     text: str,
     model: Optional[str] = None,
     settings: Optional[dict] = None,
     api_key: Optional[str] = None,
     output_dimensionality: Optional[int] = 768,
+    purpose: Literal["query", "document", "raw"] = "raw",
+    task_label: str = "search result",
+    title: Optional[str] = None,
 ) -> Optional[List[float]]:
     """
     Generate dense vector embedding using Gemini Embedding API (Gemini Embedding 2).
@@ -113,8 +134,14 @@ async def generate_gemini_embedding(
 
     url = f"{GEMINI_EMBEDDING_BASE_URL}/{clean_model}:embedContent"
 
-    # Truncate text to reasonable length (e.g. 8000 chars)
-    payload: dict[str, Any] = {"content": {"parts": [{"text": text[:8000].strip()}]}}
+    # Format with official Gemini Embedding 2 prefix when purpose != 'raw', bounded to 8000 chars
+    formatted_text = format_gemini_embedding_text(
+        text[:7800].strip(),
+        purpose=purpose,
+        task_label=task_label,
+        title=title,
+    )
+    payload: dict[str, Any] = {"content": {"parts": [{"text": formatted_text[:8000]}]}}
     effective_dim = output_dimensionality
     if effective_dim is None and settings:
         dim_val = settings.get("embedding_dimensions")

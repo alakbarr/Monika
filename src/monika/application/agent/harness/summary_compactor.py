@@ -655,7 +655,7 @@ class SummaryCompactor:
                 if existing_summary:
                     prompt_parts.append(f"PREVIOUS CONTEXT SUMMARY:\n{existing_summary}")
                 prompt_parts.append(f"{self.build_summarization_directive(resolved_profile)}\n\n{chunk}")
-                summary = await client.generate("\n\n".join(prompt_parts), max_tokens=450)
+                summary = await client.generate("\n\n".join(prompt_parts), max_tokens=4096)
                 if summary and len(summary.strip()) > 30:
                     return self.append_profile_meta_blocks(
                         summary.strip(),
@@ -672,7 +672,7 @@ class SummaryCompactor:
             "<compacted-summary>",
         ]
         if existing_summary:
-            lines.append(f"  • Prior Summary: {existing_summary[:200]}")
+            lines.append(f"  • Prior Summary: {existing_summary[:4000]}")
         for sec in section_order:
             items = categorized.get(sec, [])
             if items:
@@ -719,7 +719,7 @@ class SummaryCompactor:
         compaction_directive = self.build_summarization_directive(resolved_profile, replay_mode=True)
         replay_messages = list(head) + list(clean_middle) + [{"role": "user", "content": compaction_directive}]
         try:
-            resp = await generate_fn(messages=replay_messages, max_tokens=450)
+            resp = await generate_fn(messages=replay_messages, max_tokens=4096)
             summary_text = getattr(resp, "content", str(resp))
             if isinstance(summary_text, list):
                 summary_text = " ".join(

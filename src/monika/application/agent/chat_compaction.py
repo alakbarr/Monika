@@ -105,9 +105,10 @@ class ChatMicroCompactor:
         if assistant_contents:
             combined = "\n".join(assistant_contents)
             summary = self._summarize_assistant(combined)
-            summary_role = "system" if (result and result[-1].get("role") == "assistant") else "assistant"
+            # Never emit a trailing model/assistant turn (rejected with HTTP 400 on Gemini 3.5+);
+            # keep boundary as "system" so verbatim user message count remains invariant.
             summary_msg = {
-                "role": summary_role,
+                "role": "system",
                 "content": f"[Ringkasan respons sebelumnya: {summary}]",
                 "_compacted": True,
                 "_summary_boundary": True,

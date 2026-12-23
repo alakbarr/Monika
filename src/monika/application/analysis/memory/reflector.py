@@ -481,7 +481,7 @@ class TradeReflector:
             client=client,
             settings=getattr(self, "settings", None),
             domain_profile="trading",
-            force_anchor_for_capable=True,
+            force_anchor_for_capable=False,
         )
 
         if hasattr(client, "generate_content"):

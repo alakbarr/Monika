@@ -688,12 +688,15 @@ class PromptBuilderComponent(_ChatAgentBase):
                 )
 
             try:
+                from monika.application.services.agent_memory_service import AgentMemoryService
+
                 caller_uid = str(getattr(self, "principal_id", None) or getattr(self, "user_id", "") or "")
                 cache = getattr(self, "_frozen_memory_snapshots", None)
                 if not isinstance(cache, dict):
                     cache = {}
                     setattr(self, "_frozen_memory_snapshots", cache)
-                cache_key = caller_uid or "__default__"
+                mem_rev = AgentMemoryService.get_snapshot_revision()
+                cache_key = f"{caller_uid or '__default__'}::rev{mem_rev}"
                 if cache_key in cache:
                     user_memory_notes = list(cache[cache_key])
                 else:

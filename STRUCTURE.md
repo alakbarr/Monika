@@ -4584,6 +4584,7 @@ Monika/
 │   │   │   │   ├── test_gemini_qps_burst_hardening.py
 │   │   │   │   ├── test_gemini_schema_normalization.py
 │   │   │   │   ├── test_gemini_token_governance.py
+│   │   │   │   ├── test_gemini_wire_protocol_v2.py
 │   │   │   │   ├── test_json_recovery_performance.py
 │   │   │   │   ├── test_llm_factory.py
 │   │   │   │   ├── test_llm_memory_cache_enhancements.py
@@ -5024,4 +5025,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4524
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4525

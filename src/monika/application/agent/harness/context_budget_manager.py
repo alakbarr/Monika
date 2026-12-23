@@ -171,6 +171,13 @@ class ContextBudgetManager:
                                 _ingest_dict(parsed)
                         except Exception as exc:
                             logger.debug("Context budget tool payload JSON parse skipped: %s", exc)
+            elif m.get("role") == "tool" and isinstance(content, str) and content.strip():
+                try:
+                    parsed_tool = json.loads(content)
+                    if isinstance(parsed_tool, dict):
+                        _ingest_dict(parsed_tool)
+                except Exception as exc:
+                    logger.debug("Context budget role=tool JSON parse skipped: %s", exc)
 
         section_parts = [f"{sec}: " + "; ".join(items) for sec, items in sections.items() if items]
         all_parts = facts + [p for p in section_parts if p not in facts]

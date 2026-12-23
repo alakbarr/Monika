@@ -63,17 +63,31 @@ class AgentMemoryService:
 
     _lock = threading.Lock()
     _cache: dict[str, list[dict[str, object]]] = {}
+    _snapshot_revision: int = 0
+
+    @classmethod
+    def get_snapshot_revision(cls) -> int:
+        with cls._lock:
+            return cls._snapshot_revision
+
+    @classmethod
+    def bump_snapshot_revision(cls) -> int:
+        with cls._lock:
+            cls._snapshot_revision += 1
+            return cls._snapshot_revision
 
     @classmethod
     def clear_cache(cls) -> None:
         with cls._lock:
             cls._cache.clear()
+            cls._snapshot_revision += 1
 
     @classmethod
     def _set_agent_cache(cls, agent_id: str, rows: list[dict[str, object]]) -> None:
         active = [dict(r) for r in rows if r.get("is_active", True)]
         with cls._lock:
             cls._cache[agent_id] = active
+            cls._snapshot_revision += 1
 
     @classmethod
     def get_cached_memories(cls, agent_id: str) -> list[dict[str, object]]:
@@ -84,12 +98,18 @@ class AgentMemoryService:
             return [dict(r) for r in cls._cache.get(norm, [])]
 
     @classmethod
-    def format_agent_memory_notes(cls, agent_id: str, *, max_chars: int = 2000) -> str:
+    def format_agent_memory_notes(
+        cls,
+        agent_id: str,
+        *,
+        max_chars: int = 2000,
+        query: Optional[str] = None,
+    ) -> str:
         """
         Synchronously render cached per-agent memory notes for Block 3 user_message injection.
 
-        Returns empty string when the agent has no cached active memories so prompt
-        templates remain completely unchanged when unused.
+        Ranks active memories by lightweight lexical relevance (when ``query`` is provided) plus
+        confidence so high-signal notes survive tight character budgets instead of blind FIFO.
         """
         norm = normalize_agent_id(agent_id)
         if norm is None:
@@ -97,6 +117,18 @@ class AgentMemoryService:
         rows = cls.get_cached_memories(norm)
         if not rows:
             return ""
+
+        q_tokens = {tok for tok in re.findall(r"[a-z0-9_]+", (query or "").lower()) if len(tok) >= 3}
+        if q_tokens:
+
+            def _rank_key(row: dict[str, object]) -> tuple[int, float]:
+                hay = f"{row.get('category', '')} {row.get('key', '')} {row.get('value', '')}".lower()
+                overlap = sum(1 for tok in q_tokens if tok in hay)
+                raw_conf = row.get("confidence", 1.0)
+                conf_val = float(raw_conf) if isinstance(raw_conf, (int, float)) else 1.0
+                return (overlap, conf_val)
+
+            rows = sorted(rows, key=_rank_key, reverse=True)
 
         lines: list[str] = [f'<agent_memory_notes agent="{norm}" read_only="true">']
         used = len(lines[0])
