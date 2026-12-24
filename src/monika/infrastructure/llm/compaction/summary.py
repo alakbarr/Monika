@@ -370,10 +370,14 @@ async def score_turns_salience_with_decision_model(
     if not isinstance(res, Mapping) or not res:
         return []
 
+    from monika.core.primitives.decision_primitives import extract_binary_prob
+
     scored: List[Dict[str, Any]] = []
     for orig_idx, tid, preview in turn_entries:
         q_key = f"keep__{tid}"
-        inj_prob = safe_finite_float(res.get(f"inj__{tid}"))
+        inj_prob = extract_binary_prob(res, f"inj__{tid}")
+        if inj_prob is None:
+            inj_prob = safe_finite_float(res.get(f"inj__{tid}"))
         if inj_prob is not None and inj_prob >= 0.50:
             scored.append(
                 {
