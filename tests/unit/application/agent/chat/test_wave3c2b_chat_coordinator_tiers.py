@@ -711,10 +711,10 @@ async def test_prompt_builder_full_branches(monkeypatch: pytest.MonkeyPatch) -> 
     assert agent._prepare_cache_invariant_prompt("plain", "hi") == ("plain", "hi")
 
     assert agent._format_user_message_payload("hi", None) == "hi"
-    assert agent._format_user_message_payload("hi", b"\x89PNG\r\n\x1a\n...")[1]["source"]["media_type"] == "image/png"
-    assert agent._format_user_message_payload("hi", b"RIFF1234WEBP")[1]["source"]["media_type"] == "image/webp"
-    assert agent._format_user_message_payload("hi", b"GIF89a...")[1]["source"]["media_type"] == "image/gif"
-    assert agent._format_user_message_payload("hi", b"\xff\xd8\xff")[1]["source"]["media_type"] == "image/jpeg"
+    assert agent._format_user_message_payload("hi", b"\x89PNG\r\n\x1a\n...")[0]["source"]["media_type"] == "image/png"
+    assert agent._format_user_message_payload("hi", b"RIFF1234WEBP")[0]["source"]["media_type"] == "image/webp"
+    assert agent._format_user_message_payload("hi", b"GIF89a...")[0]["source"]["media_type"] == "image/gif"
+    assert agent._format_user_message_payload("hi", b"\xff\xd8\xff")[0]["source"]["media_type"] == "image/jpeg"
     assert agent._safe_client_model_provider(None) == ("", "")
     assert agent._safe_client_model_provider(
         SimpleNamespace(model_name=123, model="m1", provider_name=456, provider="p1")

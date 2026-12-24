@@ -182,7 +182,7 @@ async def test_m3_d14_dataframe_zoma_v2_and_cognitive_cascade() -> None:
         for blk in state:
             if blk.get("type") == "image":
                 seen_resolutions.append(blk.get("resolution", ""))
-        if "FAST_VETO_SYM" in state[0]["text"]:
+        if any("FAST_VETO_SYM" in str(blk.get("text") or "") for blk in state):
             return {
                 "_noul_probs": {
                     "c1_sr_wall_blocking": 0.91,

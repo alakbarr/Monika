@@ -68,7 +68,7 @@ class TestCentralBanksFramework(unittest.TestCase):
         composed = compose_system_prompt("central_banks_framework", "macro_analysis_framework")
         self.assertIn("Dual Mandate", composed)
         self.assertIn("Data Priority Hierarchy", composed)
-        self.assertIn("Relative Currency Attractiveness", composed)
+        self.assertIn("Context-Aware Synthesis Mandate", composed)
 
 
 if __name__ == "__main__":
